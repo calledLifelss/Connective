@@ -15,6 +15,10 @@ class Notifier {
       const settings = InitializationSettings(
         linux: LinuxInitializationSettings(
             defaultActionName: 'Open Connective'),
+        // Android: status transitions (connect/failover). The VPN
+        // foreground notification itself is owned by the VpnService.
+        android: AndroidInitializationSettings(
+            '@mipmap/ic_launcher'),
       );
       await _plugin.initialize(settings: settings);
       _ready = true;
@@ -32,6 +36,11 @@ class Notifier {
         body: body,
         notificationDetails: const NotificationDetails(
           linux: LinuxNotificationDetails(),
+          android: AndroidNotificationDetails(
+            'connective-status',
+            'Status',
+            importance: Importance.low,
+          ),
         ),
       );
     } catch (_) {}

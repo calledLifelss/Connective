@@ -44,5 +44,8 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Local machine paths (SDK locations); never commit.
+android/local.properties
+
 # Widget Preview related
 .widget_preview/

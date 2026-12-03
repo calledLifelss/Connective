@@ -1,0 +1,408 @@
+package com.connective.app
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+
+/**
+ * Flutter entry activity. Owns the MethodChannel/EventChannel pair
+ * ("connective/backend", "connective/events") and the system VPN
+ * consent flow. It never owns VPN state itself: the VpnService owns
+ * the session, the Go engine owns business truth.
+ *
+ * Lifecycle contract (prototype requirement):
+ * - backgrounding / activity recreation: nothing happens to the VPN;
+ * - explicit "Close app": [closeApp] disconnects, stops the service,
+ *   removes the task;
+ * - no boot receiver exists anywhere in the manifest.
+ */
+class MainActivity : FlutterActivity() {
+    companion object {
+        private const val TAG = "Connective"
+        private const val METHODS = "connective/backend"
+        private const val EVENTS = "connective/events"
+        private const val CONSENT_REQUEST = 0xC0
+    }
+
+    private val background = Executors.newCachedThreadPool()
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        DebugLog.init(this)
+        DebugLog.i("Flutter-Activity", "configureFlutterEngine (channels binding)")
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENTS)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(args: Any?, events: EventChannel.EventSink) {
+                    DebugLog.i("Kotlin", "EventChannel listener attached")
+                    EngineHolder.attachSink(events)
+                }
+
+                override fun onCancel(args: Any?) {
+                    DebugLog.i("Kotlin", "EventChannel listener detached")
+                    EngineHolder.detachSink()
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHODS)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "backend.ping" -> {
+                        try {
+                            EngineHolder.ensure(this)
+                            result.success(mapOf("version" to "1"))
+                        } catch (e: Exception) {
+                            DebugLog.e("Kotlin", "backend.ping FAILED err=${e.message}", e)
+                            result.error("UNAVAILABLE", e.message, null)
+                        }
+                    }
+                    "backend.call" -> {
+                        val method = call.argument<String>("method")
+                        @Suppress("UNCHECKED_CAST")
+                        val payload = call.argument<Map<String, Any?>>("payload")
+                        if (method == null) {
+                            result.error("BAD_ARGS", "missing method", null)
+                            return@setMethodCallHandler
+                        }
+                        if (method !in noisyMethods) {
+                            DebugLog.d("Kotlin", "backend.call $method keys=${payload?.keys?.toList()}")
+                        }
+                        // The engine performs real network I/O (tests,
+                        // subscription fetch, traffic verification) — never
+                        // on the UI thread. Replies may arrive later; the
+                        // Dart side budgets per-method timeouts.
+                        background.execute {
+                            val t0 = System.currentTimeMillis()
+                            try {
+                                val engine = EngineHolder.ensure(this)
+                                val out = engine.handle(method, toJson(payload))
+                                val dt = System.currentTimeMillis() - t0
+                                if (method !in noisyMethods) {
+                                    DebugLog.d("Kotlin", "backend.call $method ok in ${dt}ms outBytes=${out.length}")
+                                }
+                                runOnUiThread {
+                                    result.success(mapOf("payload" to fromJson(out)))
+                                }
+                            } catch (e: Exception) {
+                                // Engine errors are application errors (bad
+                                // link, no servers, core failure): surface
+                                // the message, never fake success.
+                                DebugLog.w(
+                                    "Kotlin",
+                                    "backend.call $method FAILED in ${System.currentTimeMillis() - t0}ms " +
+                                        "err=${DebugLog.redact(e.message ?: e.toString())}",
+                                )
+                                runOnUiThread {
+                                    result.success(mapOf("error" to (e.message ?: e.toString())))
+                                }
+                            }
+                        }
+                    }
+                    "vpn.prepare" -> {
+                        val intent = VpnService.prepare(this)
+                        if (intent == null) {
+                            // Consent already granted: make sure the
+                            // service object exists for engine calls.
+                            DebugLog.i("Kotlin", "vpn.prepare: consent already granted")
+                            ConnectiveVpnService.ensureRunning(this)
+                            result.success(mapOf("granted" to true, "consentRequired" to false))
+                        } else {
+                            DebugLog.i("Kotlin", "vpn.prepare: consent REQUIRED (system dialog needed)")
+                            result.success(mapOf("granted" to false, "consentRequired" to true))
+                        }
+                    }
+                    "vpn.requestConsent" -> {
+                        val intent = VpnService.prepare(this)
+                        if (intent == null) {
+                            DebugLog.i("Kotlin", "vpn.requestConsent: already granted, no dialog")
+                            ConnectiveVpnService.ensureRunning(this)
+                            EngineHolder.emit("event.vpnConsent", mapOf("granted" to true))
+                            result.success(true)
+                        } else {
+                            try {
+                                DebugLog.i("Kotlin", "vpn.requestConsent: launching system consent activity")
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, CONSENT_REQUEST)
+                                result.success(true)
+                            } catch (e: Exception) {
+                                DebugLog.e("Kotlin", "vpn.requestConsent FAILED err=${e.message}", e)
+                                result.error("CONSENT", e.message, null)
+                            }
+                        }
+                    }
+                    "android.apps" -> {
+                        try {
+                            val apps = installedLaunchableApps()
+                            DebugLog.i("Kotlin", "android.apps: ${apps.size} launchable apps listed")
+                            result.success(apps)
+                        } catch (e: Exception) {
+                            DebugLog.e("Kotlin", "android.apps FAILED err=${e.message}", e)
+                            result.error("APPS", e.message, null)
+                        }
+                    }
+                    "system.vpnSettings" -> {
+                        try {
+                            DebugLog.i("Kotlin", "opening system VPN settings (Always-on lockdown is OS-controlled)")
+                            startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            DebugLog.e("Kotlin", "system.vpnSettings FAILED err=${e.message}", e)
+                            result.error("SETTINGS", e.message, null)
+                        }
+                    }
+                    "app.close" -> {
+                        DebugLog.i("Kotlin", "app.close requested (explicit full close)")
+                        closeApp()
+                        result.success(true)
+                    }
+                    "debug.info" -> {
+                        result.success(debugInfo())
+                    }
+                    "debug.logpath" -> {
+                        DebugLog.flush()
+                        result.success(
+                            mapOf(
+                                "session" to DebugLog.sessionPath(),
+                                "rolling" to DebugLog.rollingPath(),
+                            ),
+                        )
+                    }
+                    "debug.recent" -> {
+                        val n = (call.argument<Int>("n") ?: 300).coerceIn(1, 2000)
+                        result.success(DebugLog.recent(n).map { DebugLog.entryToMap(it) })
+                    }
+                    "debug.export" -> {
+                        background.execute {
+                            try {
+                                val dest = exportDebugLog()
+                                runOnUiThread { result.success(mapOf("path" to dest)) }
+                            } catch (e: Exception) {
+                                DebugLog.e("Kotlin", "debug.export FAILED err=${e.message}", e)
+                                runOnUiThread { result.error("EXPORT", e.message, null) }
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DebugLog.i("Flutter-Activity", "onResume (app foregrounded)")
+    }
+
+    override fun onPause() {
+        DebugLog.i("Flutter-Activity", "onPause (app backgrounded; VPN keeps running)")
+        DebugLog.flush()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        DebugLog.i("Flutter-Activity", "onDestroy (activity destroyed; VPN session owned by service, unaffected)")
+        DebugLog.flush()
+        super.onDestroy()
+    }
+
+    @Deprecated("Activity result for VPN consent")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CONSENT_REQUEST) {
+            val granted = resultCode == RESULT_OK
+            DebugLog.i("Kotlin", "vpn consent result granted=$granted resultCode=$resultCode")
+            if (granted) ConnectiveVpnService.ensureRunning(this)
+            EngineHolder.emit("event.vpnConsent", mapOf("granted" to granted))
+        }
+    }
+
+    /** Channel chatter excluded from per-call DEBUG lines. */
+    private val noisyMethods = setOf("stats.get", "state.get", "ping", "logs.get")
+
+    /** Build/runtime identification for `debug.info`. Engine fields
+     * come from Go (debug.info); the rest is runtime truth. */
+    private fun debugInfo(): Map<String, Any?> {
+        val engineInfo: Map<String, Any?> = try {
+            val raw = EngineHolder.ensure(this).debugInfo()
+            org.json.JSONObject(raw).toMapAny()
+        } catch (e: Exception) {
+            DebugLog.w("Kotlin", "debug.info: engine meta unavailable err=${e.message}")
+            mapOf("engineError" to (e.message ?: e.toString()))
+        }
+        val pm = packageManager
+        val pkg = try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, 0)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val vpnPrepared = try {
+            VpnService.prepare(this) == null
+        } catch (_: Exception) {
+            false
+        }
+        val (libboxVersion, libboxGo) = try {
+            connective.libbox.Libbox.version() to connective.libbox.Libbox.goVersion()
+        } catch (_: Exception) {
+            "unknown" to "unknown"
+        }
+        // longVersionCode is API 28+; minSdk is 26.
+        val versionCode: Long = if (pkg == null) {
+            -1L
+        } else if (android.os.Build.VERSION.SDK_INT >= 28) {
+            pkg.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            pkg.versionCode.toLong()
+        }
+        return mapOf(
+            "package" to packageName,
+            "versionName" to (pkg?.versionName ?: "?"),
+            "versionCode" to versionCode,
+            "appVersion" to DebugMeta.APP_VERSION,
+            "flavor" to DebugMeta.FLAVOR,
+            "gitCommit" to DebugMeta.GIT_COMMIT,
+            "buildTime" to DebugMeta.BUILD_TIME,
+            "flutter" to DebugMeta.FLUTTER,
+            "agp" to DebugMeta.AGP,
+            "singBoxPinned" to DebugMeta.SINGBOX,
+            "libboxVersion" to libboxVersion,
+            "libboxGo" to libboxGo,
+            "engine" to engineInfo,
+            "androidApi" to android.os.Build.VERSION.SDK_INT,
+            "androidRelease" to android.os.Build.VERSION.RELEASE,
+            "device" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+            "abi" to (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?"),
+            "abis" to android.os.Build.SUPPORTED_ABIS.toList(),
+            "vpnPrepared" to vpnPrepared,
+            "serviceAlive" to (ConnectiveVpnService.instance != null),
+        )
+    }
+
+    /** Copies the session log to shared storage so it survives
+     * uninstall-adjacent flows and plain `adb pull /sdcard/...`.
+     * Returns the destination display path. */
+    private fun exportDebugLog(): String {
+        DebugLog.flush()
+        val src = DebugLog.sessionPath() ?: error("no session log yet")
+        val name = java.io.File(src).name
+        return if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/Connective")
+            }
+            val uri = contentResolver.insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values,
+            ) ?: error("MediaStore insert failed")
+            contentResolver.openOutputStream(uri)?.use { out ->
+                java.io.File(src).inputStream().use { it.copyTo(out) }
+            } ?: error("MediaStore write failed")
+            DebugLog.i("Kotlin", "debug.export ok -> Download/Connective/$name")
+            "Download/Connective/$name"
+        } else {
+            @Suppress("DEPRECATION")
+            val dl = android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS,
+            )
+            val dir = java.io.File(dl, "Connective").apply { mkdirs() }
+            val dest = java.io.File(dir, name)
+            java.io.File(src).copyTo(dest, overwrite = true)
+            DebugLog.i("Kotlin", "debug.export ok -> ${dest.absolutePath}")
+            dest.absolutePath
+        }
+    }
+
+    /** Launchable apps only: no QUERY_ALL_PACKAGES, no broad
+     * visibility. Manual package entry covers the rest. */
+    private fun installedLaunchableApps(): List<Map<String, String>> {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolve = if (Build.VERSION.SDK_INT >= 33) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+        return resolve
+            .mapNotNull {
+                val pkg = it.activityInfo?.packageName ?: return@mapNotNull null
+                val label = it.loadLabel(pm).toString()
+                mapOf("packageName" to pkg, "label" to label)
+            }
+            .distinctBy { it["packageName"] }
+            .sortedBy { (it["label"] ?: "").lowercase() }
+    }
+
+    /** Explicit full-close path (the ONLY exit that tears down the
+     * VPN): engine disconnect (backgrounded — core stop takes seconds),
+     * then stop service and remove task on the UI thread. */
+    private fun closeApp() {
+        background.execute {
+            val t0 = System.currentTimeMillis()
+            try {
+                val st = EngineHolder.ensure(this).handle("connection.disconnect", "{}")
+                DebugLog.i("Kotlin", "app.close engine disconnect ok in ${System.currentTimeMillis() - t0}ms -> $st")
+            } catch (e: Exception) {
+                DebugLog.e("Kotlin", "app.close engine disconnect FAILED err=${e.message}", e)
+                Log.w(TAG, "closeApp disconnect: ${e.message}")
+            }
+            DebugLog.flush()
+            DebugLog.close()
+            runOnUiThread {
+                stopService(Intent(this, ConnectiveVpnService::class.java))
+                if (Build.VERSION.SDK_INT >= 21) finishAndRemoveTask() else finish()
+            }
+        }
+    }
+
+    private fun toJson(payload: Map<String, Any?>?): String {
+        if (payload == null) return "{}"
+        return org.json.JSONObject(payload as Map<String, *>).toString()
+    }
+
+    private fun fromJson(raw: String): Any? {
+        val t = raw.trim()
+        if (t.isEmpty()) return null
+        return try {
+            if (t.startsWith("[")) org.json.JSONArray(t).toListAny()
+            else org.json.JSONObject(t).toMapAny()
+        } catch (e: Exception) {
+            t
+        }
+    }
+
+    // StandardMessageCodec accepts only Map/List/String/numbers —
+    // org.json types must be converted DEEPLY (nested objects/arrays
+    // too), or result.success() throws IllegalArgumentException.
+    private fun jsonToAny(v: Any?): Any? = when (v) {
+        is org.json.JSONObject -> v.toMapAny()
+        is org.json.JSONArray -> v.toListAny()
+        org.json.JSONObject.NULL -> null
+        else -> v
+    }
+
+    private fun org.json.JSONArray.toListAny(): List<Any?> =
+        (0 until length()).map { jsonToAny(get(it)) }
+
+    private fun org.json.JSONObject.toMapAny(): Map<String, Any?> {
+        val out = mutableMapOf<String, Any?>()
+        val it = keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            out[k] = jsonToAny(get(k))
+        }
+        return out
+    }
+}

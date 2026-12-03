@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'backend_client.dart';
+
 /// Socket IPC client speaking protocol v1 (docs/IPC_CONTRACT.md).
 ///
 /// Phase-1: full framing, request/response, event stream plumbing.
 /// Wiring into [AppStore] happens in phase 2 alongside the daemon's
 /// remaining method handlers.
-class DaemonClient {
+class DaemonClient extends BackendClient {
   static const protocolVersion = '1';
 
   /// Calls that legitimately outlive the snappy default: connect runs
@@ -30,10 +32,13 @@ class DaemonClient {
   String _buffer = '';
 
   /// Broadcast stream of daemon events (event.state, event.stats, …).
+  @override
   Stream<Map<String, dynamic>> get events => _events.stream;
 
+  @override
   bool get isConnected => _socket != null;
 
+  @override
   Future<void> connect(String socketPath) async {
     final address = InternetAddress(socketPath, type: InternetAddressType.unix);
     _socket = await Socket.connect(address, 0);
@@ -70,6 +75,7 @@ class DaemonClient {
 
   /// One request/response round trip. Returns the decoded payload
   /// (Map or List) or null. Throws on daemon-side errors.
+  @override
   Future<dynamic> call(String method,
       [Map<String, dynamic>? payload]) {
     final socket = _socket;
@@ -109,10 +115,12 @@ class DaemonClient {
 
   /// Drop the socket but keep the client reusable (see reconnect).
   /// Call [dispose] once the client is permanently retired.
+  @override
   Future<void> close() async {
     _drop();
   }
 
+  @override
   Future<void> dispose() async {
     _drop();
     await _events.close();

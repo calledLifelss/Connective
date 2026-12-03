@@ -57,6 +57,28 @@ func DataDir() (string, error) {
 // IsWindows reports whether this is the Windows target.
 func IsWindows() bool { return runtime.GOOS == "windows" }
 
+// IsAndroid reports whether this is the Android target. Android shares
+// the Linux kernel but must never take desktop Linux paths (no
+// ~/.local/share, no unix-socket IPC, no helper, no nftables, no
+// auto_route TUN). Every desktop-only call site that branches on
+// IsLinux must also exclude Android explicitly.
+func IsAndroid() bool { return runtime.GOOS == "android" }
+
+// DataDirFor returns dir as the state directory, creating it. It is the
+// injectable variant of DataDir for Android, where the Kotlin layer
+// passes the app-private files directory (Context.getFilesDir) through
+// the mobile engine instead of relying on $HOME (which does not exist
+// meaningfully in the app sandbox). Desktop code keeps using DataDir.
+func DataDirFor(dir string) (string, error) {
+	if dir == "" {
+		return DataDir()
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
 // SocketPath returns the daemon IPC socket path.
 func SocketPath() (string, error) {
 	dir, err := DataDir()

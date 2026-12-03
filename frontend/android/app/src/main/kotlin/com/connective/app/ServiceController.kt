@@ -1,0 +1,78 @@
+package com.connective.app
+
+import android.content.Context
+import connective.mobile.Controller
+
+/**
+ * Go-engine Controller implementation. Delegates data-plane calls to
+ * the running [ConnectiveVpnService] and fails loudly when it is not
+ * running — the engine must never observe fake success.
+ *
+ * Debug build: every call is timed and logged with outcome, so the
+ * report shows exactly which side of the Go/Kotlin boundary failed.
+ */
+class ServiceController(appContext: Context) : Controller {
+    private val app = appContext
+
+    private fun service(): ConnectiveVpnService =
+        ConnectiveVpnService.instance
+            ?: throw IllegalStateException("vpn service not running")
+
+    override fun startCore(configJSON: String?) {
+        val t0 = System.currentTimeMillis()
+        DebugLog.i("Kotlin", "Controller.startCore begin configBytes=${configJSON?.length ?: 0}")
+        try {
+            service().startCore(configJSON ?: "")
+            DebugLog.i(
+                "Kotlin",
+                "Controller.startCore ok in ${System.currentTimeMillis() - t0}ms " +
+                    "(libbox running, TUN handed over)",
+            )
+        } catch (e: Exception) {
+            DebugLog.e(
+                "Kotlin",
+                "Controller.startCore FAILED after ${System.currentTimeMillis() - t0}ms " +
+                    "serviceAlive=${ConnectiveVpnService.instance != null} err=${e.message}",
+                e,
+            )
+            throw e
+        }
+    }
+
+    override fun stopCore() {
+        val t0 = System.currentTimeMillis()
+        DebugLog.i("Kotlin", "Controller.stopCore begin")
+        try {
+            ConnectiveVpnService.instance?.stopCore()
+            DebugLog.i("Kotlin", "Controller.stopCore ok in ${System.currentTimeMillis() - t0}ms")
+        } catch (e: Exception) {
+            DebugLog.e("Kotlin", "Controller.stopCore FAILED err=${e.message}", e)
+            throw e
+        }
+    }
+
+    // Go int32 maps to Java int in gomobile bindings.
+    override fun protectFd(fd: Int) {
+        val s = ConnectiveVpnService.instance ?: throw IllegalStateException(
+            "vpn service not running (protectFd)",
+        )
+        if (!s.protect(fd)) {
+            DebugLog.w("Kotlin", "Controller.protectFd($fd) refused by VpnService")
+        } else {
+            DebugLog.d("Kotlin", "Controller.protectFd($fd) ok")
+        }
+    }
+
+    override fun fetchStats(): String {
+        val s = ConnectiveVpnService.instance
+            ?: throw IllegalStateException("not connected")
+        try {
+            val out = s.fetchStats()
+            DebugLog.d("Kotlin", "Controller.fetchStats ok bytes=${out.length}")
+            return out
+        } catch (e: Exception) {
+            DebugLog.w("Kotlin", "Controller.fetchStats FAILED err=${e.message}")
+            throw e
+        }
+    }
+}

@@ -1,3 +1,6 @@
+@Tags(['lab'])
+library;
+
 import 'package:connective/main.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:flutter/material.dart';

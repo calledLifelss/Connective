@@ -79,7 +79,13 @@ class BackendLauncher {
 
   /// Ensure a daemon answers; spawn one if needed. Returns true when the
   /// socket answers afterwards.
+  ///
+  /// On Android there is no daemon process to spawn: the Go mobile
+  /// engine runs in-process behind the Kotlin VpnService layer (see
+  /// AndroidBridge). Returns true immediately so the Android boot path
+  /// proceeds to attach via channels.
   Future<bool> ensure(String? explicitPath) async {
+    if (Platform.isAndroid) return true;
     final sock = socketPath();
     if (await socketAlive(sock)) return true;
     final bin = resolveBackend(explicitPath);

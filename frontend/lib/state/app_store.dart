@@ -12,6 +12,7 @@ import '../models/settings.dart';
 import '../models/subscription.dart';
 import '../models/stats.dart';
 import '../models/update.dart';
+import '../services/backend_client.dart';
 import '../services/daemon_client.dart';
 import '../services/notifier.dart';
 
@@ -80,6 +81,7 @@ String friendlyError(Object e) {
     return 'The backend did not answer in time. Is connectived running?';
   }
   if (msg.contains('not connected to daemon') ||
+      msg.contains('not connected to backend') ||
       msg.contains('daemon gone')) {
     return 'Lost connection to the backend. Restart the app.';
   }
@@ -122,11 +124,14 @@ String? normalizeSplitAppId(String raw) {
 }
 
 /// Central UI store. Presentation state only; every mutation goes
-/// through [DaemonClient] and every state change originates from daemon
-/// events (docs/IPC_CONTRACT.md). All backend work stays asynchronous;
-/// the UI thread never blocks (§18).
+/// through [BackendClient] (socket [DaemonClient] on desktop, channel
+/// [AndroidBridge] on Android) and every state change originates from
+/// backend events (docs/IPC_CONTRACT.md). All backend work stays
+/// asynchronous; the UI thread never blocks (§18).
 class AppStore extends ChangeNotifier {
-  final DaemonClient client = DaemonClient();
+  /// Swappable transport: desktop boots with [DaemonClient]; the
+  /// Android entrypoint replaces it with [AndroidBridge] before boot.
+  BackendClient client = DaemonClient();
   StreamSubscription<Map<String, dynamic>>? _events;
   Timer? _uiSaveDebounce;
   bool _disposed = false;
@@ -151,6 +156,17 @@ class AppStore extends ChangeNotifier {
   String selectedServerId = '';
   bool autoMode = true;
   String? lastError;
+
+  /// Session elevation (Linux desktop): the daemon needs a sudo
+  /// password to run privileged helper operations. The app collects it
+  /// once per session in a popup (see [provideAuthPassword]) instead of
+  /// a polkit dialog per action. [authRequired] flips true when a
+  /// privileged operation reports the auth-required marker; the app
+  /// shell shows the popup while it is set.
+  bool authRequired = false;
+
+  /// True once the daemon has validated and cached a session password.
+  bool authCached = false;
 
   /// Routing settings in effect when the running tunnel was built
   /// (captured on every transition into a connected state). Null while
@@ -594,9 +610,56 @@ class AppStore extends ChangeNotifier {
       if (_isTransportError(e)) {
         _backendAlive = false;
       }
+      // Elevation needed and no session password cached: hand off to
+      // the password popup instead of an error banner. The popup's
+      // success path retries the original action.
+      if (e.toString().contains('elevation password required')) {
+        authRequired = true;
+        notifyListeners();
+        return;
+      }
       lastError = friendlyError(e);
       notifyListeners();
     }
+  }
+
+  /// Validates and caches the session sudo password in the daemon.
+  /// Returns true on success; false when the password was rejected
+  /// (the dialog asks again). Other failures (no sudo, not a sudoer)
+  /// land in [lastError] and return false as well — the dialog shows
+  /// them as its error text.
+  Future<bool> provideAuthPassword(String password) async {
+    try {
+      await client.call('auth.set', {'password': password});
+      authCached = true;
+      authRequired = false;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      if (e.toString().contains('password rejected')) {
+        return false;
+      }
+      lastError = friendlyError(e);
+      authRequired = false;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  /// Cancel the elevation prompt (user dismissed the popup).
+  void dismissAuthPrompt() {
+    authRequired = false;
+    lastError = 'Administrator permission is required to manage the VPN.';
+    notifyListeners();
+  }
+
+  /// Drop the daemon's cached session password.
+  Future<void> clearAuthPassword() async {
+    try {
+      await client.call('auth.clear');
+    } catch (_) {}
+    authCached = false;
+    notifyListeners();
   }
 
   /// True when [e] signals a broken IPC channel rather than a
@@ -608,10 +671,12 @@ class AppStore extends ChangeNotifier {
     if (e is StateError) {
       final m = e.message;
       return m.contains('not connected to daemon') ||
+          m.contains('not connected to backend') ||
           m.contains('daemon gone');
     }
     final s = e.toString();
     return s.contains('not connected to daemon') ||
+        s.contains('not connected to backend') ||
         s.contains('daemon gone');
   }
 

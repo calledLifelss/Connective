@@ -9,24 +9,27 @@ import (
 // treated as foreign.
 const OwnTunName = "connective0"
 
-// foreignTunError formats the user-facing safe-failure message. It must
-// stay stable: the Flutter friendlyError() maps on the "Another VPN/TUN"
-// prefix and shows it verbatim.
-func foreignTunError(names []string) error {
-	return fmt.Errorf("Another VPN/TUN interface is active (%s). "+
-		"Connective cannot safely initialize its TUN connection in the current network state. "+
-		"Disconnect the other VPN first, or turn off TUN in Routing settings for proxy-only mode.",
+// sysClassNetDir is the Linux sysfs network-interface directory. It lives
+// in the shared file so the sysfs test also compiles on other platforms;
+// only the Linux detection implementation reads it. It is a variable so
+// tests can point detection at a fake tree.
+var sysClassNetDir = "/sys/class/net"
+
+// foreignTunWarning formats the advisory warning shown when another
+// tunnel is up. It must stay stable: support reports and the Flutter
+// friendlyError() mapping rely on the "Another VPN/TUN" prefix.
+func foreignTunWarning(names []string) string {
+	return fmt.Sprintf("Another VPN/TUN interface is active (%s). "+
+		"Connective will continue and its TUN connection may coexist with the other tunnel, "+
+		"but routing or connectivity can be affected. Disconnect the other VPN if problems occur.",
 		strings.Join(names, ", "))
 }
 
-// CheckSafeForTun fails when a foreign tunnel is up. Callers must abort
-// the connect before starting the core so we never enter a routing
-// conflict. Proxy-only mode (TUN disabled) does not need this check.
-func CheckSafeForTun() error {
-	if others := OtherTunInterfaces(); len(others) > 0 {
-		return foreignTunError(others)
-	}
-	return nil
+// ForeignTunWarning returns the advisory warning for foreign tunnel
+// interfaces. Callers log it and continue: a foreign TUN never blocks a
+// connect.
+func ForeignTunWarning(names []string) string {
+	return foreignTunWarning(names)
 }
 
 // isVirtualNoise reports interfaces that are never VPN tunnels:

@@ -1,0 +1,99 @@
+import 'dart:async';
+
+import 'package:connective/services/backend_client.dart';
+import 'package:connective/state/app_store.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Session-elevation flow, no backend: a fake client replays the exact
+/// daemon error strings. Verifies the auth-required marker opens the
+/// password prompt path instead of an error banner, that a rejected
+/// password keeps the prompt open, and that a cached password clears
+/// the prompt. The daemon-side behavior (sudo validation, helper
+/// wiring) is covered by the Go tests and the lab IPC checks.
+class _FakeClient extends BackendClient {
+  final _events = StreamController<Map<String, dynamic>>.broadcast();
+  Object? errorFor; // thrown by the next guarded call
+  Object? authSetError; // thrown by auth.set
+  bool authAccepted = false;
+
+  @override
+  Stream<Map<String, dynamic>> get events => _events.stream;
+  @override
+  bool get isConnected => true;
+  @override
+  Future<void> connect(String address) async {}
+  @override
+  Future<void> close() async {}
+  @override
+  Future<void> dispose() async => _events.close();
+
+  @override
+  Future<dynamic> call(String method,
+      [Map<String, dynamic>? payload]) async {
+    if (method == 'auth.set') {
+      if (authSetError != null) throw authSetError!;
+      authAccepted = true;
+      return {'ok': true};
+    }
+    if (errorFor != null) throw errorFor!;
+    return null;
+  }
+}
+
+void main() {
+  late AppStore store;
+  late _FakeClient client;
+
+  setUp(() {
+    store = AppStore();
+    client = _FakeClient();
+    store.client = client;
+  });
+
+  tearDown(() => store.dispose());
+
+  test('auth-required marker flips authRequired without a banner',
+      () async {
+    client.errorFor =
+        Exception('could not connect to x: auth: elevation password required');
+    await store.toggleConnection();
+    expect(store.authRequired, isTrue);
+    expect(store.authCached, isFalse);
+    expect(store.lastError, isNull);
+  });
+
+  test('accepted password caches the session and clears the prompt',
+      () async {
+    store.authRequired = true;
+    final ok = await store.provideAuthPassword('hunter2');
+    expect(ok, isTrue);
+    expect(client.authAccepted, isTrue);
+    expect(store.authCached, isTrue);
+    expect(store.authRequired, isFalse);
+  });
+
+  test('rejected password keeps the prompt open', () async {
+    store.authRequired = true;
+    client.authSetError = Exception('auth: password rejected');
+    final ok = await store.provideAuthPassword('wrong');
+    expect(ok, isFalse);
+    expect(store.authCached, isFalse);
+    expect(store.authRequired, isTrue);
+    expect(store.lastError, isNull);
+  });
+
+  test('dismissing the prompt explains the block', () async {
+    store.authRequired = true;
+    store.dismissAuthPrompt();
+    expect(store.authRequired, isFalse);
+    expect(store.lastError, contains('Administrator permission'));
+  });
+
+  test('clearAuthPassword drops the cached flag even if the call fails',
+      () async {
+    store.authCached = true;
+    client.errorFor = Exception('socket gone');
+    await store.clearAuthPassword();
+    expect(store.authCached, isFalse);
+  });
+}

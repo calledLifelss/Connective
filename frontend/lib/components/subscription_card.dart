@@ -3,17 +3,36 @@ import 'package:flutter/material.dart';
 import '../models/subscription.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
+import '../widgets/honey.dart';
 import 'server_row.dart';
 
 /// Header row shared by the management cards and the Dashboard sliver
 /// sections: name + traffic/expiry always visible, per-subscription
 /// update + menu, error indicator, expand chevron.
-class SubscriptionHeader extends StatelessWidget {
+class SubscriptionHeader extends StatefulWidget {
   final AppStore store;
   final Subscription sub;
 
+  /// When true the parent supplies the card shell (used by
+  /// [SubscriptionCard]); otherwise the header paints its own account
+  /// card (used directly by the dashboard sliver).
+  final bool embedded;
+
   const SubscriptionHeader(
-      {super.key, required this.store, required this.sub});
+      {super.key,
+      required this.store,
+      required this.sub,
+      this.embedded = false});
+
+  @override
+  State<SubscriptionHeader> createState() => _SubscriptionHeaderState();
+}
+
+class _SubscriptionHeaderState extends State<SubscriptionHeader> {
+  bool _hover = false;
+
+  AppStore get store => widget.store;
+  Subscription get sub => widget.sub;
 
   @override
   Widget build(BuildContext context) {
@@ -23,115 +42,169 @@ class SubscriptionHeader extends StatelessWidget {
         final expanded = store.isExpandedSub(sub.id);
         final updating = store.updatingSubs[sub.id] ?? false;
         final count = store.serversOf(sub.id).length;
-        return InkWell(
-          borderRadius: BorderRadius.circular(
-              ConnectiveTheme.radiusSmall),
-          onTap: () => store.toggleSubscription(sub.id),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // Account affordance: marks this as subscription /
-                // account info, not another server row.
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: ConnectiveTheme.surfaceElevated,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                        color: ConnectiveTheme.border),
-                  ),
-                  child: const Icon(Icons.person_outline,
-                      size: 18,
-                      color: ConnectiveTheme.textSecondary),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        textBaseline: TextBaseline.alphabetic,
-                        crossAxisAlignment:
-                            CrossAxisAlignment.baseline,
-                        children: [
-                          Flexible(
-                            child: Text(sub.name,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 14,
-                                    height: 1.25,
-                                    color: ConnectiveTheme
-                                        .textPrimary)),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '$count servers',
-                            style: const TextStyle(
-                                fontSize: 12,
-                                color: ConnectiveTheme.textMuted),
-                          ),
-                          if (sub.lastError.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            const Tooltip(
-                              message:
-                                  'Update error — see Logs',
-                              child: Icon(Icons.error_outline,
-                                  color:
-                                      ConnectiveTheme.warning,
-                                  size: 15),
-                            ),
-                          ],
+        final initial = sub.name.trim().isEmpty
+            ? '?'
+            : sub.name.trim().characters.first.toUpperCase();
+
+        final content = Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => store.toggleSubscription(sub.id),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 13, 8, 13),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // Account affordance, never another server row.
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          ConnectiveTheme.accent.withValues(alpha: 0.20),
+                          ConnectiveTheme.accent.withValues(alpha: 0.045),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      TrafficBar(traffic: sub.traffic),
-                    ],
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                          color:
+                              ConnectiveTheme.accent.withValues(alpha: 0.26)),
+                    ),
+                    child: Center(
+                      child: Text(
+                        initial,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: ConnectiveTheme.accent,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                if (updating)
-                  const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2))
-                else ...[
-                  IconButton(
-                    icon: const Icon(Icons.refresh, size: 18),
-                    tooltip: 'Refresh subscription',
-                    onPressed: () =>
-                        store.updateSubscriptions(sub.id),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: Text(sub.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 14,
+                                      height: 1.25,
+                                      letterSpacing: -0.1,
+                                      color: ConnectiveTheme.textPrimary)),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '$count servers',
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  color: ConnectiveTheme.textMuted),
+                            ),
+                            if (sub.lastError.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              const Tooltip(
+                                message: 'Update error — see Logs',
+                                child: Icon(Icons.error_outline_rounded,
+                                    color: ConnectiveTheme.warning, size: 14),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TrafficBar(traffic: sub.traffic),
+                      ],
+                    ),
                   ),
-                  PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_horiz, size: 18),
-                    tooltip: 'Manage subscription',
-                    onSelected: (v) =>
-                        subscriptionMenu(context, store, sub, v),
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                          value: 'test',
-                          child: Text('Test all servers')),
-                      PopupMenuItem(
-                          value: 'edit',
-                          child: Text('Edit subscription')),
-                      PopupMenuItem(
-                          value: 'delete',
-                          child: Text('Delete subscription')),
-                    ],
+                  const SizedBox(width: 4),
+                  if (updating)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 10),
+                      child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                    )
+                  else ...[
+                    IconButton(
+                      icon: const Icon(Icons.refresh_rounded, size: 17),
+                      tooltip: 'Refresh subscription',
+                      onPressed: () => store.updateSubscriptions(sub.id),
+                    ),
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                      tooltip: 'Manage subscription',
+                      onSelected: (v) =>
+                          subscriptionMenu(context, store, sub, v),
+                      itemBuilder: (context) => const [
+                        PopupMenuItem(
+                            value: 'test', child: Text('Test all servers')),
+                        PopupMenuItem(
+                            value: 'edit', child: Text('Edit subscription')),
+                        PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete subscription')),
+                      ],
+                    ),
+                  ],
+                  AnimatedRotation(
+                    turns: expanded ? 0.25 : 0,
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    child: const Icon(Icons.chevron_right_rounded,
+                        size: 18, color: ConnectiveTheme.textMuted),
                   ),
                 ],
-                Icon(
-                    expanded
-                        ? Icons.expand_less
-                        : Icons.chevron_right,
-                    size: 18,
-                    color: ConnectiveTheme.textMuted),
-              ],
+              ),
             ),
+          ),
+        );
+
+        if (widget.embedded) return content;
+
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 230),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              gradient: expanded
+                  ? LinearGradient(colors: [
+                      ConnectiveTheme.accent.withValues(alpha: 0.075),
+                      ConnectiveTheme.surface.withValues(alpha: 0.60),
+                    ])
+                  : ConnectiveTheme.panelGradient,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: expanded
+                    ? ConnectiveTheme.accent.withValues(alpha: 0.30)
+                    : _hover
+                        ? ConnectiveTheme.border
+                        : ConnectiveTheme.borderSubtle,
+              ),
+              boxShadow: expanded
+                  ? [
+                      BoxShadow(
+                        color: ConnectiveTheme.accent.withValues(alpha: 0.05),
+                        blurRadius: 28,
+                        offset: const Offset(0, 10),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: content,
           ),
         );
       },
@@ -139,11 +212,11 @@ class SubscriptionHeader extends StatelessWidget {
   }
 }
 
-/// Traffic quota: plain usage label above a thin 5px meter.
-/// Fill is green while healthy, amber past 80%, red past 95%.
+/// Traffic quota: plain usage label above a thin animated meter.
+/// Fill is honey while healthy, warning past 80%, danger past 95%.
 /// Falls back to the plain text summary when the subscription
-/// reports no quota, and renders nothing when there is no
-/// traffic data at all.
+/// reports no quota, and renders nothing when there is no traffic
+/// data at all.
 class TrafficBar extends StatelessWidget {
   final TrafficInfo traffic;
 
@@ -157,7 +230,7 @@ class TrafficBar extends StatelessWidget {
           ? ConnectiveTheme.danger
           : fraction >= 0.8
               ? ConnectiveTheme.warning
-              : ConnectiveTheme.success;
+              : ConnectiveTheme.accent;
       final expiry = traffic.expiryLong();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -168,11 +241,9 @@ class TrafficBar extends StatelessWidget {
                 child: Text(
                   traffic.usageShort(),
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 11,
                     color: ConnectiveTheme.textSecondary,
-                    fontFeatures: [
-                      FontFeature.tabularFigures()
-                    ],
+                    fontFeatures: [FontFeature.tabularFigures()],
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -181,21 +252,17 @@ class TrafficBar extends StatelessWidget {
                 Text(
                   expiry,
                   style: const TextStyle(
-                      fontSize: 12,
-                      color: ConnectiveTheme.textMuted),
+                      fontSize: 10.5, color: ConnectiveTheme.textMuted),
                 ),
             ],
           ),
           const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: LinearProgressIndicator(
-              value: fraction,
-              backgroundColor: const Color(0xFF2A313B),
-              valueColor:
-                  AlwaysStoppedAnimation<Color>(fill),
-              minHeight: 6,
-            ),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: fraction),
+            duration: const Duration(milliseconds: 560),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) =>
+                HoneyMeter(value: value, color: fill, height: 5),
           ),
         ],
       );
@@ -204,23 +271,20 @@ class TrafficBar extends StatelessWidget {
     if (summary.isEmpty) return const SizedBox.shrink();
     return Text(
       summary,
-      style: const TextStyle(
-          fontSize: 12, color: ConnectiveTheme.textSecondary),
+      style:
+          const TextStyle(fontSize: 11.5, color: ConnectiveTheme.textSecondary),
     );
   }
 }
 
 /// Independently collapsible subscription card: header with
 /// name + traffic/expiry always visible; servers hide on collapse;
-/// per-subscription update + menu. Used by the Servers and
-/// Subscriptions management pages; the Dashboard uses [SubscriptionHeader]
-/// with lazy sliver lists instead.
+/// per-subscription update + menu.
 class SubscriptionCard extends StatelessWidget {
   final AppStore store;
   final Subscription sub;
 
-  const SubscriptionCard(
-      {super.key, required this.store, required this.sub});
+  const SubscriptionCard({super.key, required this.store, required this.sub});
 
   @override
   Widget build(BuildContext context) {
@@ -230,38 +294,32 @@ class SubscriptionCard extends StatelessWidget {
         final expanded = store.isExpandedSub(sub.id);
         final children = store.serversOf(sub.id);
         return Card(
-          child: Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Column(
-              children: [
-                SubscriptionHeader(store: store, sub: sub),
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 200),
-                  alignment: Alignment.topCenter,
-                  child: expanded
-                      ? Column(
-                          children: [
-                            const Divider(height: 1),
-                            const SizedBox(height: 6),
-                            for (final s in children)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                    left: 8,
-                                    right: 8,
-                                    bottom: 2),
-                                child: ServerRow(
-                                    key: ValueKey(s.id),
-                                    store: store,
-                                    server: s),
-                              ),
-                            const SizedBox(height: 4),
-                          ],
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ],
-            ),
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            children: [
+              SubscriptionHeader(store: store, sub: sub, embedded: true),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: expanded
+                    ? Column(
+                        children: [
+                          const Divider(height: 1),
+                          const SizedBox(height: 6),
+                          for (final s in children)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                  left: 10, right: 10, bottom: 2),
+                              child: ServerRow(
+                                  key: ValueKey(s.id), store: store, server: s),
+                            ),
+                          const SizedBox(height: 6),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
           ),
         );
       },
@@ -273,8 +331,8 @@ Future<void> subscriptionMenu(
     BuildContext context, AppStore store, Subscription sub, String v) async {
   switch (v) {
     case 'test':
-      await store.testServers(
-          store.serversOf(sub.id).map((s) => s.id).toList());
+      await store
+          .testServers(store.serversOf(sub.id).map((s) => s.id).toList());
       break;
     case 'edit':
       if (context.mounted) {
@@ -284,10 +342,11 @@ Future<void> subscriptionMenu(
     case 'delete':
       final ok = await showDialog<bool>(
             context: context,
-            builder: (c) => AlertDialog(
-              title: const Text('Delete subscription?'),
-              content: Text(
-                  '"${sub.name}" and its servers will be removed.'),
+            builder: (c) => HoneyDialog(
+              title: 'Delete subscription?',
+              subtitle: 'Every server it brought in goes with it',
+              icon: Icons.delete_outline_rounded,
+              width: 410,
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(c, false),
@@ -296,10 +355,15 @@ Future<void> subscriptionMenu(
                     onPressed: () => Navigator.pop(c, true),
                     style: FilledButton.styleFrom(
                       backgroundColor: ConnectiveTheme.danger,
-                      foregroundColor: Colors.white,
+                      foregroundColor: ConnectiveTheme.background,
                     ),
                     child: const Text('Delete')),
               ],
+              child: Text('"${sub.name}" and its servers will be removed.',
+                  style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.5,
+                      color: ConnectiveTheme.textSecondary)),
             ),
           ) ??
           false;
@@ -312,51 +376,27 @@ Future<void> subscriptionMenu(
 Future<void> showSubscriptionDialog(
     BuildContext context, AppStore store, Subscription? existing) async {
   final isNew = existing == null;
-  final name =
-      TextEditingController(text: existing?.name ?? '');
+  final name = TextEditingController(text: existing?.name ?? '');
   final url = TextEditingController(text: existing?.url ?? '');
   var enabled = existing?.enabled ?? true;
 
   await showDialog(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, setState) => AlertDialog(
-        title:
-            Text(isNew ? 'Add subscription' : 'Edit subscription'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                  controller: name,
-                  decoration:
-                      const InputDecoration(labelText: 'Name')),
-              const SizedBox(height: 8),
-              TextField(
-                  controller: url,
-                  decoration: const InputDecoration(
-                      labelText: 'Subscription URL (https://…)')),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                title: const Text('Enabled'),
-                subtitle: const Text('Disabled subscriptions are skipped on update'),
-                value: enabled,
-                onChanged: (v) => setState(() => enabled = v),
-              ),
-            ],
-          ),
-        ),
+      builder: (c, setState) => HoneyDialog(
+        title: isNew ? 'Add subscription' : 'Edit subscription',
+        subtitle: isNew
+            ? 'Bring a whole server list into Connective'
+            : 'Update the source or pause refreshing',
+        icon: Icons.cloud_download_outlined,
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
           FilledButton(
             onPressed: () {
               Navigator.pop(c);
               if (isNew) {
-                store.addSubscription(
-                    name.text.trim(), url.text.trim());
+                store.addSubscription(name.text.trim(), url.text.trim());
               } else {
                 store.editSubscription(existing.id,
                     name: name.text.trim(),
@@ -367,6 +407,43 @@ Future<void> showSubscriptionDialog(
             child: const Text('Save'),
           ),
         ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+                controller: name,
+                autofocus: isNew,
+                decoration: const InputDecoration(
+                    labelText: 'Name', hintText: 'e.g. Germany Servers')),
+            const SizedBox(height: 10),
+            TextField(
+                controller: url,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                    labelText: 'Subscription URL (https://…)',
+                    hintText: 'https://provider.example/sub')),
+            const SizedBox(height: 10),
+            Container(
+              decoration: BoxDecoration(
+                color: ConnectiveTheme.surface.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: ConnectiveTheme.borderSubtle),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  title: const Text('Enabled', style: TextStyle(fontSize: 13)),
+                  subtitle: const Text(
+                      'Disabled subscriptions are skipped on update',
+                      style: TextStyle(fontSize: 11.5)),
+                  value: enabled,
+                  onChanged: (v) => setState(() => enabled = v),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );

@@ -1,0 +1,63 @@
+package mobile
+
+import (
+	"context"
+	"net"
+	"time"
+
+	"connective/backend/internal/logging"
+	"connective/backend/internal/servers"
+)
+
+// tunExcludeAddrs renders route_exclude_address entries for the Android
+// TUN inbound: one IP prefix per VPN server endpoint, so the core's own
+// server-bound sockets cannot loop back into the TUN.
+//
+// sing-box types route_exclude_address as []netip.Prefix — hostnames
+// are rejected at config decode (2026-10-02 on-device failure:
+// ParsePrefix("www.gov.ua"): no '/'). This mirrors the desktop daemon
+// (tunExcludes in cmd/connectived): literal IPs become /32 (v4) or
+// /128 (v6); hostnames are resolved to A/AAAA records with a bounded
+// timeout; unresolvable names are skipped loudly (the Kotlin
+// autoDetectInterfaceControl protect() remains the primary anti-loop
+// mechanism, so a skipped exclusion degrades protection, it never
+// fails the connect).
+func tunExcludeAddrs(list []*servers.Server, log *logging.Logger) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(cidr string) {
+		if !seen[cidr] {
+			seen[cidr] = true
+			out = append(out, cidr)
+		}
+	}
+	for _, s := range list {
+		if s == nil || s.Address == "" {
+			continue
+		}
+		if ip := net.ParseIP(s.Address); ip != nil {
+			if ip.To4() != nil {
+				add(ip.String() + "/32")
+			} else {
+				add(ip.String() + "/128")
+			}
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", s.Address)
+		cancel()
+		if err != nil {
+			log.Warn("mobile: exclude addrs: cannot resolve %q, skipping server exclusion: %v",
+				logging.Redact(s.Address), err)
+			continue
+		}
+		for _, ip := range ips {
+			if v4 := ip.To4(); v4 != nil {
+				add(v4.String() + "/32")
+			} else {
+				add(ip.String() + "/128")
+			}
+		}
+	}
+	return out
+}

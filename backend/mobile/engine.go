@@ -1,0 +1,1596 @@
+// Package mobile is Connective's Android library boundary.
+//
+// Desktop runs connectived as a separate OS process (unix-socket IPC,
+// os/exec core supervision, privileged helper). None of that exists on
+// Android, so this package exposes the SAME business logic — server
+// models, subscriptions, selector, connection state machine,
+// Android config generation, health logic, persistence, logging,
+// statistics — as an in-process library driven by the Kotlin
+// VpnService layer (gomobile/JNI) instead of a socket daemon.
+//
+// Deliberately NOT imported here (Android-incompatible by design):
+//
+//	core (os/exec child supervision — libbox runs in-process),
+//	ipc (unix sockets — replaced by MethodChannel/EventChannel),
+//	firewall/nftables, tun/routing/dns desktop backends,
+//	platform privilege elevation, update engine (no self-update in
+//	the APK prototype).
+//
+// The Kotlin side implements Controller (StartCore hands the generated
+// sing-box JSON to libbox CommandServer.startOrReloadService, which
+// drives PlatformInterface.openTun → VpnService.Builder.establish()).
+// The engine never touches Android APIs; all OS interaction stays in
+// Kotlin. All numbers shown in the UI (state, latency, traffic) come
+// from real measurements — nothing is estimated or faked.
+package mobile
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"runtime"
+	"runtime/debug"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"connective/backend/internal/apps"
+	"connective/backend/internal/configgen"
+	"connective/backend/internal/connection"
+	"connective/backend/internal/logging"
+	"connective/backend/internal/persistence"
+	"connective/backend/internal/platform"
+	"connective/backend/internal/selector"
+	"connective/backend/internal/servers"
+	"connective/backend/internal/settings"
+	"connective/backend/internal/subscriptions"
+	"connective/backend/internal/tester"
+)
+
+// Controller is implemented by the Kotlin VpnService layer. Every call
+// performs a real side effect; errors abort the connect flow loudly.
+type Controller interface {
+	// StartCore hands configJSON to libbox
+	// (CommandServer.startOrReloadService). It returns nil only after
+	// libbox accepted the config and PlatformInterface.openTun
+	// established the TUN (establish() failure throws inside libbox and
+	// surfaces here as an error). No fake success.
+	StartCore(configJSON string) error
+	// StopCore stops the libbox service (CommandServer.closeService).
+	StopCore() error
+	// ProtectFd marks one socket fd as VPN-bypassed
+	// (VpnService.protect). Used for control-plane dials that must not
+	// loop back into the TUN while connected (subscription refresh,
+	// connected-state re-tests).
+	ProtectFd(fd int32) error
+	// FetchStats returns live clash-API totals polled by Kotlin over
+	// loopback (never routed into the TUN): JSON
+	// {"up":..,"down":..,"upTotal":..,"downTotal":..}.
+	FetchStats() (string, error)
+}
+
+// StatsSnapshot is one traffic sample.
+type StatsSnapshot struct {
+	Up        int64 `json:"up"`
+	Down      int64 `json:"down"`
+	UpTotal   int64 `json:"upTotal"`
+	DownTotal int64 `json:"downTotal"`
+}
+
+// selection persists AUTO vs manual choice (same shape as the daemon).
+type selection struct {
+	Auto     bool   `json:"auto"`
+	ServerID string `json:"serverId,omitempty"`
+}
+
+// Engine owns Android session state. connMu serializes
+// connect/disconnect so duplicate simultaneous connections (double
+// tap, activity recreation racing the service) are impossible.
+type Engine struct {
+	log        *logging.Logger
+	store      *persistence.Store
+	controller Controller
+	machine    *connection.Machine
+
+	mu         sync.Mutex
+	settings   settings.Settings
+	subs       []*subscriptions.Subscription
+	serverList []*servers.Server
+	sel        selection
+
+	// statsMu guards the live-session counters below. The health loop
+	// writes them while the foreground UI polls stats.get at 1 Hz, so
+	// they need their own lock (e.mu models config/servers instead).
+	statsMu     sync.Mutex
+	connMu      sync.Mutex
+	activeID    string
+	activeCfg   string
+	connectAt   time.Time
+	lastUp      int64
+	lastDown    int64
+	lastStatsAt time.Time
+	sessionUp   int64
+	sessionDown int64
+	stopHealth  chan struct{}
+	healthGen   atomic.Int64
+
+	eventsMu sync.Mutex
+	events   []map[string]any
+
+	histories map[string][]int64
+
+	// Debug-prototype failure context (see failContext). Updated along
+	// the lifecycle so every failure line records where the session
+	// stood: TUN up? libbox alive? traffic ever verified?
+	logCursor       int
+	prevState       atomic.Value // connection.State
+	tunEstablished  bool
+	libboxRunning   bool
+	verifySucceeded bool
+}
+
+// Open creates (or reopens) an engine rooted at dataDir — the
+// app-private files directory supplied by Kotlin
+// (Context.getFilesDir). Empty dataDir is a loud error, never a silent
+// desktop fallback. Stored autoConnect is forced off: boot
+// auto-connect is intentionally out of scope for the Android
+// prototype (no boot receiver, no reconnect-after-reboot).
+func Open(dataDir string, controller Controller) (*Engine, error) {
+	if platform.AndroidDataDir(dataDir) == "" {
+		return nil, fmt.Errorf("mobile: dataDir is required (pass Context.getFilesDir)")
+	}
+	if controller == nil {
+		return nil, fmt.Errorf("mobile: controller is required")
+	}
+	dir, err := platform.DataDirFor(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	store, err := persistence.New(dir)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{
+		log:        logging.New(logging.DEBUG, 2000),
+		store:      store,
+		controller: controller,
+		machine:    connection.NewMachine(),
+		settings:   settings.Defaults(),
+		histories:  map[string][]int64{},
+	}
+	e.machine.Subscribe(func(ev connection.Event) {
+		// The state machine is the single source of truth; every edge
+		// is logged verbatim with timestamp (Entry.At) so the on-device
+		// report can prove UI state == backend state.
+		e.log.Info("%s", stateLine(ev))
+		e.prevState.Store(ev.From)
+		e.emit("event.state", map[string]any{
+			"from":   string(ev.From),
+			"to":     string(ev.To),
+			"reason": ev.Reason,
+			"server": ev.Server,
+		})
+	})
+	e.prevState.Store(connection.StDisconnected)
+	e.load()
+	e.log.Info("mobile: engine opened version=%s flavor=%s commit=%s built=%s go=%s singbox=%s dataDir=%s servers=%d subs=%d",
+		DebugAppVersion, DebugFlavor, DebugGitCommit, DebugBuildTime,
+		runtime.Version(), DebugSingBox, dir, len(e.serverList), len(e.subs))
+	// Boot auto-connect is out of scope: stored true is corrected to
+	// false on every launch so a reinstall/upgrade can never resurrect
+	// an auto-connecting document.
+	if e.settings.AutoConnect {
+		e.settings.AutoConnect = false
+		_ = e.store.Save(persistence.DocSettings, &e.settings)
+	}
+	return e, nil
+}
+
+func (e *Engine) load() {
+	var st settings.Settings
+	if ok, _ := e.store.Load(persistence.DocSettings, &st); ok {
+		st.Validate()
+		e.settings = st
+	} else {
+		e.settings = settings.Defaults()
+	}
+	var subs []*subscriptions.Subscription
+	if ok, _ := e.store.Load(persistence.DocSubscriptions, &subs); ok {
+		e.subs = subs
+	}
+	var srvs []*servers.Server
+	if ok, _ := e.store.Load(persistence.DocServers, &srvs); ok {
+		e.serverList = srvs
+	}
+	var sel selection
+	if ok, _ := e.store.Load(persistence.DocSelection, &sel); ok {
+		e.sel = sel
+	}
+	var tested map[string]map[string]any
+	if ok, _ := e.store.Load(persistence.DocTestResults, &tested); ok {
+		for _, s := range e.serverList {
+			if r, found := tested[s.ID]; found {
+				if lat, ok := r["latencyMs"].(float64); ok {
+					s.LatencyMs = int64(lat)
+				}
+				if h, ok := r["health"].(string); ok {
+					s.Health = servers.Health(h)
+				}
+			}
+		}
+	}
+	if e.sel.ServerID != "" {
+		found := false
+		for _, s := range e.serverList {
+			if s.ID == e.sel.ServerID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			e.sel = selection{Auto: true}
+		}
+	}
+	if e.sel.ServerID == "" {
+		e.sel.Auto = true
+	}
+}
+
+func (e *Engine) saveServers() {
+	_ = e.store.Save(persistence.DocServers, &e.serverList)
+	tested := map[string]map[string]any{}
+	for _, s := range e.serverList {
+		tested[s.ID] = map[string]any{"latencyMs": s.LatencyMs, "health": string(s.Health)}
+	}
+	_ = e.store.Save(persistence.DocTestResults, &tested)
+}
+
+// emit queues one event for PollEvents (Kotlin forwards to the Flutter
+// EventChannel). Slow UI never blocks the engine: the queue is capped.
+func (e *Engine) emit(typ string, payload any) {
+	e.eventsMu.Lock()
+	defer e.eventsMu.Unlock()
+	if len(e.events) >= 200 {
+		e.events = e.events[1:]
+	}
+	e.events = append(e.events, map[string]any{"type": typ, "payload": payload})
+}
+
+// PollEvents drains queued events as a JSON array. Kotlin polls this
+// while the Flutter EventChannel has a listener.
+func (e *Engine) PollEvents() string {
+	e.eventsMu.Lock()
+	defer e.eventsMu.Unlock()
+	if len(e.events) == 0 {
+		return "[]"
+	}
+	raw, _ := json.Marshal(e.events)
+	e.events = nil
+	return string(raw)
+}
+
+func mustJSON(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+// State returns the machine state name.
+func (e *Engine) State() string { return string(e.machine.State()) }
+
+// Handle dispatches one method call. The vocabulary mirrors
+// docs/IPC_CONTRACT.md (minus desktop-only methods: update.*, apps.list
+// is served by PackageManager in Kotlin, ui.* is Flutter-local).
+// Payload and result are JSON objects.
+//
+// Debug build: panics are recovered into ERROR lines with stacks (a
+// crashed engine would take the whole app process down silently
+// otherwise), and every non-chatty call is logged with its payload size
+// — never payload contents, which may carry share links or URLs.
+func (e *Engine) Handle(method, payloadJSON string) (out string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			e.log.Error("mobile: PANIC in %s: %v\n%s", method, r, debug.Stack())
+			out, err = "", fmt.Errorf("mobile: internal error in %s", method)
+		}
+	}()
+	switch method {
+	case "ping", "stats.get", "state.get":
+		// Too chatty to log per call (foreground stats poll).
+	default:
+		e.log.Debug("mobile: call %s payloadBytes=%d", method, len(payloadJSON))
+	}
+	var p map[string]any
+	if payloadJSON != "" {
+		if err := json.Unmarshal([]byte(payloadJSON), &p); err != nil {
+			e.log.Warn("mobile: call %s bad payload: %v", method, err)
+			return "", fmt.Errorf("mobile: bad payload: %w", err)
+		}
+	}
+	if p == nil {
+		p = map[string]any{}
+	}
+	str := func(k string) string {
+		if v, ok := p[k].(string); ok {
+			return v
+		}
+		return ""
+	}
+	switch method {
+	case "ping":
+		return `{"version":"1"}`, nil
+	case "state.get":
+		return e.stateGet(), nil
+	case "connection.connect":
+		return e.Connect(str("serverId"))
+	case "connection.disconnect":
+		return e.Disconnect()
+	case "servers.list":
+		return mustJSON(e.serversSnapshot()), nil
+	case "servers.select":
+		return e.selectServer(str("serverId"))
+	case "servers.test":
+		return e.testServers(stringList(p["serverIds"]))
+	case "servers.add":
+		return e.addServer(p)
+	case "servers.update":
+		return e.updateServer(p)
+	case "servers.remove":
+		return e.removeServer(str("id"))
+	case "servers.duplicate":
+		return e.duplicateServer(str("id"))
+	case "servers.export":
+		return e.exportServer(str("id"))
+	case "subscriptions.list":
+		return mustJSON(e.subsSnapshot()), nil
+	case "subscriptions.add":
+		return e.addSub(str("name"), str("url"))
+	case "subscriptions.edit":
+		return e.editSub(p)
+	case "subscriptions.update":
+		return e.updateSubs(str("id"))
+	case "subscriptions.remove":
+		return e.removeSub(str("id"))
+	case "settings.get":
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return mustJSON(e.settings), nil
+	case "settings.update":
+		return e.updateSettings(payloadJSON)
+	case "logs.get":
+		return mustJSON(e.log.Recent(500, logging.DEBUG)), nil
+	case "logs.clear":
+		e.log.Clear()
+		return `{"ok":true}`, nil
+	case "stats.get":
+		return e.statsGet(), nil
+	case "debug.info":
+		return e.DebugInfo(), nil
+	case "android.lockdown":
+		// Honest lockdown status: the app cannot programmatically
+		// enable Always-on/Block-without-VPN (OS-controlled). Report
+		// what IS enforced so the UI never claims system lockdown it
+		// did not enable.
+		return e.lockdownStatus(), nil
+	default:
+		return "", fmt.Errorf("mobile: unknown method %q", method)
+	}
+}
+
+func stringList(v any) []string {
+	var out []string
+	if l, ok := v.([]any); ok {
+		for _, x := range l {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func (e *Engine) stateGet() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	auto := e.sel.Auto
+	selected := ""
+	if !auto {
+		selected = e.sel.ServerID
+	}
+	return mustJSON(map[string]any{
+		"state":          string(e.machine.State()),
+		"server":         e.machine.ServerID(),
+		"auto":           auto,
+		"selectedServer": selected,
+		"settings":       e.settings,
+	})
+}
+
+// serversSnapshot copies server values while holding the lock so the
+// returned slice can be JSON-marshaled (now or later in PollEvents)
+// without racing a concurrent test-result update.
+func (e *Engine) serversSnapshot() []servers.Server {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.serversSnapshotLocked()
+}
+
+func (e *Engine) serversSnapshotLocked() []servers.Server {
+	out := make([]servers.Server, len(e.serverList))
+	for i, s := range e.serverList {
+		out[i] = *s
+	}
+	return out
+}
+
+// selectServer pins AUTO ("auto"/"") or one manual server.
+func (e *Engine) selectServer(id string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if id == "" || id == "auto" {
+		e.sel = selection{Auto: true}
+	} else {
+		found := false
+		for _, s := range e.serverList {
+			if s.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("mobile: server %q not found", id)
+		}
+		e.sel = selection{Auto: false, ServerID: id}
+	}
+	_ = e.store.Save(persistence.DocSelection, &e.sel)
+	e.emit("event.servers", e.serversSnapshotLocked())
+	return mustJSON(map[string]any{"auto": e.sel.Auto, "serverId": e.sel.ServerID}), nil
+}
+
+// Connect runs the full lifecycle on the shared state machine:
+// testing → selecting → connecting → starting-core →
+// initializing-tun → applying-routing → connected. Every edge is a
+// real step; failure at any point lands in error with the real reason.
+// serverID "" or "auto" means AUTO.
+func (e *Engine) Connect(serverID string) (string, error) {
+	e.connMu.Lock()
+	defer e.connMu.Unlock()
+	e.tunEstablished, e.verifySucceeded = false, false
+	if e.machine.Connected() {
+		return "", fmt.Errorf("mobile: already connected")
+	}
+	if busy(e.machine.State()) {
+		return "", fmt.Errorf("mobile: busy: %s", e.machine.State())
+	}
+	e.log.Info("mobile: CONNECT requested serverId=%q state=%s", serverID, e.machine.State())
+	e.mu.Lock()
+	if serverID == "" || serverID == "auto" {
+		e.sel = selection{Auto: true}
+	} else {
+		found := false
+		for _, s := range e.serverList {
+			if s.ID == serverID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			e.mu.Unlock()
+			return "", fmt.Errorf("mobile: server %q not found", serverID)
+		}
+		e.sel = selection{Auto: false, ServerID: serverID}
+		_ = e.store.Save(persistence.DocSelection, &e.sel)
+	}
+	e.mu.Unlock()
+
+	if serverID == "" || serverID == "auto" {
+		if err := e.machine.Transition(connection.StTesting, "auto connect"); err != nil {
+			return "", err
+		}
+		if err := e.runTestsLocked(context.Background(), nil); err != nil {
+			e.log.Warn("mobile: bulk test: %v", err)
+		}
+		if err := e.machine.Transition(connection.StSelecting, "rank candidates"); err != nil {
+			return "", err
+		}
+	} else {
+		// Manual connect still flows through selecting so the UI and
+		// event stream observe the same lifecycle as AUTO.
+		if err := e.machine.Transition(connection.StSelecting, "manual connect"); err != nil {
+			return "", err
+		}
+	}
+
+	e.mu.Lock()
+	target := e.resolveTargetLocked()
+	auto := e.sel.Auto
+	e.mu.Unlock()
+	if target == nil {
+		err := fmt.Errorf("mobile: no servers available")
+		_ = e.machine.Transition(connection.StError, "no servers available")
+		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("select-target", err, false))
+		return "", err
+	}
+	if auto {
+		e.log.Info("mobile: AUTO selected %s", serverSummary(target))
+	} else {
+		e.log.Info("mobile: manual target %s", serverSummary(target))
+	}
+	if err := e.machine.Transition(connection.StConnecting, target.DisplayName()); err != nil {
+		return "", err
+	}
+	e.machine.SetServer(target.ID)
+	e.activeID = target.ID
+
+	cfg, err := e.buildConfig(target)
+	if err != nil {
+		_ = e.machine.Transition(connection.StError, err.Error())
+		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("configgen", err, false))
+		return "", err
+	}
+	e.log.Info("mobile: config generated %s", configSummary(cfg))
+	e.log.Debug("mobile: redacted config:\n%s", RedactConfigJSON(cfg))
+	if err := e.machine.Transition(connection.StStartingCore, "start libbox service"); err != nil {
+		return "", err
+	}
+	t0 := time.Now()
+	e.log.Info("mobile: StartCore begin (libbox CommandServer.startOrReloadService)")
+	if err := e.controller.StartCore(string(cfg)); err != nil {
+		e.log.Error("mobile: start core: %v", logging.Redact(err.Error()))
+		_ = e.machine.Transition(connection.StError, err.Error())
+		derr := fmt.Errorf("mobile: core start failed: %w", err)
+		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("start-core", derr, false))
+		return "", derr
+	}
+	e.libboxRunning = true
+	e.log.Info("mobile: StartCore ok in %dms (libbox running, TUN handed over)", since(t0))
+	e.activeCfg = string(cfg)
+	if err := e.machine.Transition(connection.StInitializingTUN, "vpn interface established"); err != nil {
+		_ = e.controller.StopCore()
+		e.libboxRunning = false
+		return "", err
+	}
+	e.tunEstablished = true
+	// No fake "Connected": prove traffic actually flows through the
+	// tunnel before reporting connected. This dial is deliberately
+	// UNPROTECTED so it must traverse the VPN TUN into sing-box.
+	if err := e.machine.Transition(connection.StApplyingRouting, "verify traffic"); err != nil {
+		_ = e.controller.StopCore()
+		e.libboxRunning = false
+		return "", err
+	}
+	v0 := time.Now()
+	e.log.Info("mobile: traffic verification begin url=%s (unprotected dial, must traverse TUN)", RedactURL(e.verifyURL()))
+	if err := e.verifyTraffic(); err != nil {
+		e.log.Error("mobile: traffic verification failed: %v", err)
+		_ = e.controller.StopCore()
+		e.libboxRunning = false
+		_ = e.machine.Transition(connection.StError, "traffic verification failed")
+		derr := fmt.Errorf("mobile: connected but no traffic flowed: %w", err)
+		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("verify-traffic", derr, false))
+		return "", derr
+	}
+	e.verifySucceeded = true
+	e.log.Info("mobile: traffic verification SUCCEEDED in %dms (real tunneled traffic)", since(v0))
+	if err := e.machine.Transition(connection.StConnected, target.DisplayName()); err != nil {
+		_ = e.controller.StopCore()
+		e.libboxRunning = false
+		return "", err
+	}
+	e.statsMu.Lock()
+	e.connectAt = time.Now()
+	e.sessionUp, e.sessionDown = 0, 0
+	// lastUp/lastDown are Clash totals from the previous session; keep
+	// them or the first stats.get reports a negative delta.
+	e.lastUp, e.lastDown = 0, 0
+	e.lastStatsAt = time.Time{}
+	e.statsMu.Unlock()
+	e.startHealth()
+	e.emit("event.servers", e.serversSnapshot())
+	return e.stateGet(), nil
+}
+
+func busy(s connection.State) bool {
+	switch s {
+	case connection.StDisconnected, connection.StConnected, connection.StDegraded, connection.StError:
+		return false
+	default:
+		return true
+	}
+}
+
+// resolveTargetLocked picks the connect target: pinned manual server,
+// or the selector's best healthy server with hysteresis for the
+// incumbent.
+func (e *Engine) resolveTargetLocked() *servers.Server {
+	if !e.sel.Auto {
+		for _, s := range e.serverList {
+			if s.ID == e.sel.ServerID {
+				return s
+			}
+		}
+		return nil
+	}
+	return selector.Select(e.serverList, e.histories, e.activeID, selector.Defaults())
+}
+
+// buildConfig renders the sing-box JSON for the tunnel: group config
+// (core-native urltest+selector failover) in AUTO, single config for a
+// pinned manual server. Server endpoints are excluded from VPN routes
+// so the core's own sockets cannot loop into the TUN.
+func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
+	e.mu.Lock()
+	st := e.settings
+	auto := e.sel.Auto
+	list := append([]*servers.Server(nil), e.serverList...)
+	e.mu.Unlock()
+	mode := configgen.ModeGlobal
+	if st.RoutingMode == "rules" {
+		mode = configgen.ModeRules
+	}
+	// Server endpoints are excluded from VPN routes so the core's own
+	// sockets cannot loop into the TUN. Hostnames must be resolved to
+	// IP prefixes first: sing-box rejects bare hostnames in
+	// route_exclude_address at config decode.
+	exclude := tunExcludeAddrs(list, e.log)
+	var pkgs []string
+	if st.SplitMode == settings.SplitBypass || st.SplitMode == settings.SplitOnly {
+		// Desktop exe basenames are meaningless on Android; only real
+		// package names are honored, the rest are dropped loudly.
+		// (Kotlin appends its own package in "only" mode, SFA parity.)
+		norm := apps.NormalizePackageList(st.SplitApps, settings.MaxSplitApps)
+		if len(norm) != len(st.SplitApps) {
+			e.log.Warn("mobile: %d split entries are not valid package names and are ignored", len(st.SplitApps)-len(norm))
+		}
+		pkgs = norm
+	}
+	opts := configgen.AndroidOptions{
+		Mode:         mode,
+		LogLevel:     "info",
+		ClashPort:    st.ClashAPIPort,
+		ExcludeAddrs: exclude,
+		DNSMode:      st.DNSMode,
+		Split:        configgen.AndroidSplit{Mode: splitModeOrOff(st.SplitMode), Packages: pkgs},
+	}
+	if auto {
+		defID := ""
+		if !e.sel.Auto {
+			defID = e.sel.ServerID
+		}
+		return configgen.GenerateAndroidGroup(list, defID, opts)
+	}
+	return configgen.GenerateAndroid(target, opts)
+}
+
+func splitModeOrOff(m string) string {
+	switch m {
+	case settings.SplitBypass, settings.SplitOnly:
+		return m
+	default:
+		return settings.SplitOff
+	}
+}
+
+// verifyURL returns the probe URL for traffic verification.
+func (e *Engine) verifyURL() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.settings.ConnectionTestURL != "" {
+		return e.settings.ConnectionTestURL
+	}
+	return "http://connectivitycheck.gstatic.com/generate_204"
+}
+
+// verifyTraffic proves the tunnel carries real traffic: a plain
+// UNPROTECTED probe that must traverse VPN TUN → sing-box →
+// proxy → origin. Fresh transport per attempt (no keep-alive reuse:
+// a pooled pre-VPN direct connection would bypass the tunnel and
+// prove nothing). Up to 3 attempts ~3s apart: immediately after
+// establish() the OS may still route the first SYNs via the old
+// table, and free relays flap — a single shot would fail a healthy
+// tunnel for timing luck (2026-10-02 on-device: 1x connected, then
+// 3x instant RST). Attempts are logged individually; only the last
+// error surfaces.
+func (e *Engine) verifyTraffic() error {
+	url := e.verifyURL()
+	var err error
+	for attempt := 1; attempt <= 3; attempt++ {
+		if attempt > 1 {
+			time.Sleep(3 * time.Second)
+		}
+		if err = e.verifyOnce(url); err == nil {
+			if attempt > 1 {
+				e.log.Info("mobile: traffic verification SUCCEEDED on attempt %d", attempt)
+			}
+			return nil
+		}
+		e.log.Warn("mobile: traffic verification attempt %d/3 failed: %v", attempt, err)
+	}
+	return err
+}
+
+func (e *Engine) verifyOnce(url string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: (&net.Dialer{
+				Timeout: 10 * time.Second,
+			}).DialContext,
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("probe returned %s", resp.Status)
+	}
+	return nil
+}
+
+// Disconnect stops the core and tears down the session. Idempotent:
+// disconnecting while already disconnected is a no-op success.
+func (e *Engine) Disconnect() (string, error) {
+	e.connMu.Lock()
+	defer e.connMu.Unlock()
+	e.stopHealthLocked()
+	st := e.machine.State()
+	if st == connection.StDisconnected {
+		e.log.Debug("mobile: disconnect requested while already disconnected")
+		return e.stateGet(), nil
+	}
+	if busy(st) && st != connection.StError && st != connection.StDegraded && !e.machine.Connected() {
+		return "", fmt.Errorf("mobile: busy: %s", st)
+	}
+	e.log.Info("mobile: DISCONNECT requested by user state=%s", st)
+	_ = e.machine.Transition(connection.StDisconnecting, "user disconnect")
+	t0 := time.Now()
+	if err := e.controller.StopCore(); err != nil {
+		e.log.Warn("mobile: stop core: %v", err)
+	}
+	e.libboxRunning = false
+	e.tunEstablished = false
+	e.activeID, e.activeCfg = "", ""
+	_ = e.machine.Transition(connection.StDisconnected, "disconnected")
+	e.statsMu.Lock()
+	up, down := e.sessionUp, e.sessionDown
+	e.statsMu.Unlock()
+	e.log.Info("mobile: disconnected clean in %dms sessionUp=%d sessionDown=%d",
+		since(t0), up, down)
+	return e.stateGet(), nil
+}
+
+// OnVpnRevoked handles Android revoking VPN consent (another VPN app,
+// user toggling the system switch): the TUN is already gone, so stop
+// the core and report disconnected with the real reason. Never claim
+// connected after revoke.
+func (e *Engine) OnVpnRevoked() string {
+	e.connMu.Lock()
+	defer e.connMu.Unlock()
+	e.log.Error("mobile: VPN REVOKED by system (unexpected failure, not user action) state=%s tunEstablished=%v libboxRunning=%v verifySucceeded=%v",
+		e.machine.State(), e.tunEstablished, e.libboxRunning, e.verifySucceeded)
+	e.stopHealthLocked()
+	_ = e.controller.StopCore()
+	e.libboxRunning = false
+	e.tunEstablished = false
+	e.activeID, e.activeCfg = "", ""
+	e.machine.Reset("vpn revoked by system")
+	return e.stateGet()
+}
+
+// OnNetworkChanged handles ConnectivityManager callbacks: loss of the
+// underlying network while connected moves to reconnecting and
+// restarts the core once (bounded); regain is observed via the next
+// health tick. No aggressive polling, no boot auto-connect.
+func (e *Engine) OnNetworkChanged(available bool) string {
+	e.log.Info("mobile: underlying network changed available=%v state=%s", available, e.machine.State())
+	if !available && e.machine.Connected() {
+		e.log.Warn("mobile: underlying network lost")
+		_ = e.machine.Transition(connection.StReconnecting, "network lost")
+		go e.recover("network lost")
+	}
+	return e.stateGet()
+}
+
+func (e *Engine) recover(reason string) {
+	e.connMu.Lock()
+	defer e.connMu.Unlock()
+	if e.machine.State() != connection.StReconnecting {
+		return
+	}
+	e.log.Info("mobile: RECOVER begin reason=%q", reason)
+	_ = e.controller.StopCore()
+	e.libboxRunning = false
+	e.tunEstablished = false
+	time.Sleep(2 * time.Second)
+	if e.activeCfg == "" {
+		e.machine.Reset("no session to recover")
+		return
+	}
+	t0 := time.Now()
+	if err := e.controller.StartCore(e.activeCfg); err != nil {
+		e.log.Error("mobile: recovery restart failed: %v", err)
+		_ = e.machine.Transition(connection.StError, reason)
+		e.log.Error("mobile: RECOVER FAILED %s", e.failContext("recover-restart", err, false))
+		return
+	}
+	e.libboxRunning = true
+	e.log.Info("mobile: recovery core restarted in %dms", since(t0))
+	e.tunEstablished = true
+	if err := e.verifyTraffic(); err != nil {
+		e.log.Error("mobile: recovery verification failed: %v", err)
+		_ = e.controller.StopCore()
+		e.libboxRunning = false
+		_ = e.machine.Transition(connection.StError, reason)
+		e.log.Error("mobile: RECOVER FAILED %s", e.failContext("recover-verify", err, false))
+		return
+	}
+	e.verifySucceeded = true
+	_ = e.machine.Transition(connection.StConnected, "recovered: "+reason)
+	e.log.Info("mobile: RECOVER SUCCEEDED in %dms", since(t0))
+	e.startHealth()
+}
+
+// --- health ---
+
+// startHealth launches the background health loop: clash-API stats via
+// the controller plus a proxy probe each HealthIntervalSec (default
+// 30s). No 1 Hz background polling; the foreground UI polls stats.get
+// itself while visible.
+func (e *Engine) startHealth() {
+	gen := e.healthGen.Add(1)
+	e.stopHealthLocked()
+	stop := make(chan struct{})
+	e.stopHealth = stop
+	interval := e.healthInterval()
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		fail := 0
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if gen != e.healthGen.Load() {
+					return
+				}
+				if !e.machine.Connected() {
+					return
+				}
+				if err := e.healthTick(); err != nil {
+					fail++
+					e.log.Warn("mobile: health tick failed (%d): %v", fail, err)
+					if fail == 1 {
+						_ = e.machine.Transition(connection.StDegraded, err.Error())
+					}
+					if fail >= 3 {
+						st := e.machine.State()
+						if st != connection.StConnected && st != connection.StDegraded {
+							// Someone else (recover, disconnect) owns
+							// the machine now; stand down.
+							return
+						}
+						_ = e.machine.Transition(connection.StReconnecting, "health failed")
+						e.failover()
+						return
+					}
+				} else {
+					if fail > 0 && e.machine.State() == connection.StDegraded {
+						_ = e.machine.Transition(connection.StConnected, "health recovered")
+					}
+					fail = 0
+				}
+			}
+		}
+	}()
+}
+
+func (e *Engine) healthInterval() time.Duration {
+	e.mu.Lock()
+	sec := e.settings.HealthIntervalSec
+	e.mu.Unlock()
+	if sec < 5 || sec > 600 {
+		sec = 30
+	}
+	return time.Duration(sec) * time.Second
+}
+
+func (e *Engine) stopHealthLocked() {
+	if e.stopHealth != nil {
+		close(e.stopHealth)
+		e.stopHealth = nil
+	}
+}
+
+// healthTick refreshes session stats from the controller (real
+// clash-API totals) and probes the proxy path. Stats staleness alone
+// is not failure (idle tunnel is healthy); a failed probe is.
+func (e *Engine) healthTick() error {
+	raw, err := e.controller.FetchStats()
+	if err != nil {
+		return fmt.Errorf("stats: %w", err)
+	}
+	var snap StatsSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return fmt.Errorf("stats: %w", err)
+	}
+	now := time.Now()
+	e.statsMu.Lock()
+	if !e.lastStatsAt.IsZero() {
+		dt := now.Sub(e.lastStatsAt).Seconds()
+		if dt > 0 {
+			e.sessionUp += snap.UpTotal - e.lastUp
+			e.sessionDown += snap.DownTotal - e.lastDown
+		}
+	}
+	e.lastUp, e.lastDown, e.lastStatsAt = snap.UpTotal, snap.DownTotal, now
+	upTotal, downTotal := e.sessionUp, e.sessionDown
+	var durMs int64
+	if !e.connectAt.IsZero() {
+		durMs = now.Sub(e.connectAt).Milliseconds()
+	}
+	e.statsMu.Unlock()
+	e.log.Debug("mobile: health stats upRate=%d downRate=%d upTotal=%d downTotal=%d",
+		snap.Up, snap.Down, upTotal, downTotal)
+	e.emit("event.stats", map[string]any{
+		"connected": true,
+		"upRate":    snap.Up, "downRate": snap.Down,
+		"upTotal": upTotal, "downTotal": downTotal,
+		"durationMs": durMs,
+	})
+	t0 := time.Now()
+	err = e.verifyTrafficQuick()
+	if err != nil {
+		e.log.Warn("mobile: health probe failed after %dms: %v", since(t0), err)
+		return err
+	}
+	e.log.Debug("mobile: health probe ok in %dms", since(t0))
+	return nil
+}
+
+func (e *Engine) verifyTrafficQuick() error {
+	e.mu.Lock()
+	url := e.settings.ConnectionTestURL
+	e.mu.Unlock()
+	if url == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := probeClient().Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("probe returned %s", resp.Status)
+	}
+	return nil
+}
+
+// failover re-ranks with hysteresis and reconnects to a better server
+// when one exists (ShouldSwitch margin); otherwise it retries the
+// incumbent once. All on the shared state machine. Caller must hold
+// connMu with the machine in reconnecting (health loop and recover
+// both funnel here exactly once — the second arrival finds a foreign
+// state and stands down).
+func (e *Engine) failover() {
+	e.connMu.Lock()
+	defer e.connMu.Unlock()
+	if e.machine.State() != connection.StReconnecting {
+		return
+	}
+	e.mu.Lock()
+	ranked := selector.Rank(e.serverList, e.histories, e.activeID, selector.Defaults())
+	e.mu.Unlock()
+	if len(ranked) == 0 {
+		_ = e.machine.Transition(connection.StError, "no servers for failover")
+		return
+	}
+	var cur float64
+	for _, r := range ranked {
+		if r.Server.ID == e.activeID {
+			cur = r.Score
+		}
+	}
+	best := ranked[0]
+	nextID := e.activeID
+	reason := "retry incumbent"
+	if best.Server.ID != e.activeID && selector.ShouldSwitch(cur, best.Score, selector.Defaults()) {
+		nextID = best.Server.ID
+		reason = "failover to " + best.Server.DisplayName()
+	}
+	e.log.Warn("mobile: FAILOVER decision cur=%s score=%.1f best=%s score=%.1f reason=%q",
+		e.activeID, cur, best.Server.ID, best.Score, reason)
+	_ = e.machine.Transition(connection.StConnecting, reason)
+	e.machine.SetServer(nextID)
+	e.activeID = nextID
+	var target *servers.Server
+	e.mu.Lock()
+	for _, s := range e.serverList {
+		if s.ID == nextID {
+			target = s
+		}
+	}
+	e.mu.Unlock()
+	if target == nil {
+		_ = e.machine.Transition(connection.StError, "failover target vanished")
+		e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-target", fmt.Errorf("target vanished"), false))
+		return
+	}
+	e.log.Info("mobile: failover target %s", serverSummary(target))
+	cfg, err := e.buildConfig(target)
+	if err != nil {
+		_ = e.machine.Transition(connection.StError, err.Error())
+		e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-config", err, false))
+		return
+	}
+	_ = e.controller.StopCore()
+	e.libboxRunning = false
+	e.tunEstablished = false
+	t0 := time.Now()
+	if err := e.controller.StartCore(string(cfg)); err != nil {
+		_ = e.machine.Transition(connection.StError, err.Error())
+		e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-restart", err, false))
+		return
+	}
+	e.libboxRunning = true
+	e.tunEstablished = true
+	e.log.Info("mobile: failover core restarted in %dms", since(t0))
+	e.activeCfg = string(cfg)
+	if err := e.verifyTraffic(); err != nil {
+		_ = e.controller.StopCore()
+		e.libboxRunning = false
+		_ = e.machine.Transition(connection.StError, err.Error())
+		e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-verify", err, false))
+		return
+	}
+	e.verifySucceeded = true
+	_ = e.machine.Transition(connection.StConnected, target.DisplayName())
+	e.log.Info("mobile: FAILOVER SUCCEEDED in %dms", since(t0))
+	e.startHealth()
+}
+
+// --- servers ---
+
+// runTestsLocked TCP-tests candidates with bounded concurrency. While
+// connected, dials are PROTECTED (VpnService.protect via Control) so
+// probes measure the real endpoint instead of looping into the TUN.
+// connMu must be held OR the caller guarantees no concurrent connect.
+func (e *Engine) runTestsLocked(ctx context.Context, ids []string) error {
+	e.mu.Lock()
+	var list []*servers.Server
+	if len(ids) == 0 {
+		list = append([]*servers.Server(nil), e.serverList...)
+	} else {
+		want := map[string]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		for _, s := range e.serverList {
+			if want[s.ID] {
+				list = append(list, s)
+			}
+		}
+	}
+	timeout := e.settings.TestTimeoutMs
+	conc := e.settings.TestConcurrency
+	e.mu.Unlock()
+	if len(list) == 0 {
+		return fmt.Errorf("no servers to test")
+	}
+	if timeout < 500 || timeout > 60000 {
+		timeout = 4000 // mobile-tuned default: faster failover on cell networks
+	}
+	if conc < 1 || conc > 50 {
+		conc = 5
+	}
+	protected := e.machine.Connected()
+	opts := tester.Options{Timeout: time.Duration(timeout) * time.Millisecond, Concurrency: conc, Retries: 1}
+	testFn := tester.TCPTestFunc(opts)
+	if protected {
+		testFn = e.protectedTCPTestFunc(opts)
+	}
+	e.log.Info("mobile: testing %d servers timeout=%dms concurrency=%d protected=%v",
+		len(list), timeout, conc, protected)
+	t0 := time.Now()
+	ok, fail := 0, 0
+	tctx, cancel := context.WithTimeout(ctx, time.Duration(len(list)/conc+2)*opts.Timeout+10*time.Second)
+	defer cancel()
+	for r := range tester.RunBulk(tctx, list, opts, testFn) {
+		e.mu.Lock()
+		for _, s := range e.serverList {
+			if s.ID == r.ServerID {
+				tester.Outcome(s, r)
+				e.histories[s.ID] = append(e.histories[s.ID], s.LatencyMs)
+				if len(e.histories[s.ID]) > 10 {
+					e.histories[s.ID] = e.histories[s.ID][len(e.histories[s.ID])-10:]
+				}
+				if r.Err != nil {
+					fail++
+					e.log.Debug("mobile: test %s fail err=%v", serverSummary(s), r.Err)
+				} else {
+					ok++
+					e.log.Debug("mobile: test %s latency=%dms health=%s",
+						serverSummary(s), s.LatencyMs, s.Health)
+				}
+				e.emit("event.health", map[string]any{
+					"serverId": s.ID, "latencyMs": s.LatencyMs, "health": string(s.Health),
+				})
+			}
+		}
+		e.mu.Unlock()
+	}
+	// saveServers walks serverList: take the lock the locked callers
+	// already hold when they persist (tests run concurrently with
+	// server.edits from the UI).
+	e.mu.Lock()
+	e.saveServers()
+	e.mu.Unlock()
+	e.emit("event.servers", e.serversSnapshot())
+	e.log.Info("mobile: testing done in %dms ok=%d fail=%d", since(t0), ok, fail)
+	return nil
+}
+
+// protectedTCPTestFunc is TCPTestFunc with VpnService.protect applied
+// to every probe socket so connected-state tests measure the endpoint,
+// not the tunnel loop.
+func (e *Engine) protectedTCPTestFunc(opts tester.Options) func(context.Context, *servers.Server) tester.Result {
+	return func(ctx context.Context, s *servers.Server) tester.Result {
+		var err error
+		var latency int64 = -1
+		for i := 0; i <= opts.Retries; i++ {
+			latency, err = e.protectedTCPing(ctx, s.Address, s.Port, opts.Timeout)
+			if err == nil || ctx.Err() != nil {
+				break
+			}
+		}
+		return tester.Result{ServerID: s.ID, LatencyMs: latency, Err: err, At: time.Now()}
+	}
+}
+
+func (e *Engine) protectedTCPing(ctx context.Context, address string, port int, timeout time.Duration) (int64, error) {
+	d := net.Dialer{
+		Timeout: timeout,
+		Control: func(_, _ string, c syscall.RawConn) error {
+			var ctrlErr error
+			_ = c.Control(func(fd uintptr) {
+				ctrlErr = e.controller.ProtectFd(int32(fd))
+			})
+			if ctrlErr != nil {
+				e.log.Warn("mobile: ProtectFd failed (probe will traverse TUN): %v", ctrlErr)
+			} else {
+				e.log.Debug("mobile: protected dial fd marked VPN-bypassed")
+			}
+			return ctrlErr
+		},
+	}
+	start := time.Now()
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(address, itoa(port)))
+	if err != nil {
+		return -1, err
+	}
+	conn.Close()
+	return time.Since(start).Milliseconds(), nil
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func (e *Engine) testServers(ids []string) (string, error) {
+	if busy(e.machine.State()) && !e.machine.Connected() {
+		return "", fmt.Errorf("mobile: busy: %s", e.machine.State())
+	}
+	go func() {
+		_ = e.runTestsLocked(context.Background(), ids)
+	}()
+	return `{"ok":true}`, nil
+}
+
+func (e *Engine) addServer(p map[string]any) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var s *servers.Server
+	if link, ok := p["link"].(string); ok && link != "" {
+		var err error
+		s, err = servers.ParseShareLink(link)
+		if err != nil {
+			return "", err
+		}
+	} else if raw, ok := p["server"].(map[string]any); ok {
+		buf, _ := json.Marshal(raw)
+		var v servers.Server
+		if err := json.Unmarshal(buf, &v); err != nil {
+			return "", err
+		}
+		s = &v
+	} else {
+		return "", fmt.Errorf("mobile: servers.add needs link or server")
+	}
+	if err := s.Validate(); err != nil {
+		return "", err
+	}
+	s.Normalize()
+	if s.ID == "" {
+		s.ID = servers.NewID()
+	}
+	e.serverList = append(e.serverList, s)
+	e.saveServers()
+	e.emit("event.servers", e.serversSnapshotLocked())
+	return mustJSON(s), nil
+}
+
+func (e *Engine) updateServer(p map[string]any) (string, error) {
+	raw, ok := p["server"].(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("mobile: servers.update needs server")
+	}
+	buf, _ := json.Marshal(raw)
+	var v servers.Server
+	if err := json.Unmarshal(buf, &v); err != nil {
+		return "", err
+	}
+	if err := v.Validate(); err != nil {
+		return "", err
+	}
+	v.Normalize()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i, s := range e.serverList {
+		if s.ID == v.ID {
+			// Preserve test results across edits (subscription-merge parity).
+			v.LatencyMs, v.Health, v.LastTest = s.LatencyMs, s.Health, s.LastTest
+			e.serverList[i] = &v
+			e.saveServers()
+			e.emit("event.servers", e.serversSnapshotLocked())
+			return mustJSON(&v), nil
+		}
+	}
+	return "", fmt.Errorf("mobile: server %q not found", v.ID)
+}
+
+func (e *Engine) removeServer(id string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if id == e.machine.ServerID() && e.machine.Connected() {
+		return "", fmt.Errorf("mobile: Disconnect first")
+	}
+	for i, s := range e.serverList {
+		if s.ID == id {
+			if s.SubscriptionID != "" {
+				return "", fmt.Errorf("mobile: server belongs to a subscription")
+			}
+			e.serverList = append(e.serverList[:i], e.serverList[i+1:]...)
+			e.saveServers()
+			e.emit("event.servers", e.serversSnapshotLocked())
+			return `{"ok":true}`, nil
+		}
+	}
+	return "", fmt.Errorf("mobile: server %q not found", id)
+}
+
+func (e *Engine) duplicateServer(id string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.serverList {
+		if s.ID == id {
+			buf, _ := json.Marshal(s)
+			var c servers.Server
+			_ = json.Unmarshal(buf, &c)
+			c.ID = servers.NewID()
+			c.Name += " (copy)"
+			e.serverList = append(e.serverList, &c)
+			e.saveServers()
+			e.emit("event.servers", e.serversSnapshotLocked())
+			return mustJSON(&c), nil
+		}
+	}
+	return "", fmt.Errorf("mobile: server %q not found", id)
+}
+
+func (e *Engine) exportServer(id string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.serverList {
+		if s.ID == id {
+			link, err := servers.ExportShareLink(s)
+			if err != nil {
+				return "", err
+			}
+			return mustJSON(map[string]any{"link": link}), nil
+		}
+	}
+	return "", fmt.Errorf("mobile: server %q not found", id)
+}
+
+// --- subscriptions ---
+
+func (e *Engine) addSub(name, url string) (string, error) {
+	sub := &subscriptions.Subscription{ID: servers.NewID(), Name: name, URL: url, Enabled: true}
+	if err := subscriptions.Validate(sub); err != nil {
+		return "", err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.subs = append(e.subs, sub)
+	_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
+	e.emit("event.subscriptions", e.subsSnapshotLocked())
+	return mustJSON(sub), nil
+}
+
+func (e *Engine) editSub(p map[string]any) (string, error) {
+	id, _ := p["id"].(string)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.subs {
+		if s.ID == id {
+			if v, ok := p["name"].(string); ok && v != "" {
+				s.Name = v
+			}
+			if v, ok := p["url"].(string); ok && v != "" {
+				s.URL = v
+			}
+			if v, ok := p["enabled"].(bool); ok {
+				s.Enabled = v
+			}
+			if v, ok := p["updateIntervalMin"].(float64); ok {
+				s.UpdateInterval = time.Duration(v) * time.Minute
+			}
+			if err := subscriptions.Validate(s); err != nil {
+				return "", err
+			}
+			_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
+			e.emit("event.subscriptions", e.subsSnapshotLocked())
+			return mustJSON(s), nil
+		}
+	}
+	return "", fmt.Errorf("mobile: subscription %q not found", id)
+}
+
+func (e *Engine) removeSub(id string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i, s := range e.subs {
+		if s.ID == id {
+			e.subs = append(e.subs[:i], e.subs[i+1:]...)
+			var kept []*servers.Server
+			for _, srv := range e.serverList {
+				if srv.SubscriptionID != id {
+					kept = append(kept, srv)
+				}
+			}
+			e.serverList = kept
+			e.saveServers()
+			_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
+			e.emit("event.subscriptions", e.subsSnapshotLocked())
+			e.emit("event.servers", e.serversSnapshotLocked())
+			return `{"ok":true}`, nil
+		}
+	}
+	return "", fmt.Errorf("mobile: subscription %q not found", id)
+}
+
+// updateSubs refreshes one (or all, when id == "") subscription(s):
+// HTTPS fetch with timeout + 10 MiB cap, plain/base64 parsing,
+// userinfo traffic/expiry, merge preserving favorites/custom
+// names/IDs/test results. Dials are protected while connected so the
+// fetch does not loop into the TUN.
+func (e *Engine) updateSubs(id string) (string, error) {
+	e.mu.Lock()
+	var targets []*subscriptions.Subscription
+	for _, s := range e.subs {
+		if (id == "" || s.ID == id) && s.Enabled {
+			targets = append(targets, s)
+		}
+	}
+	protected := e.machine.Connected()
+	e.mu.Unlock()
+	if len(targets) == 0 {
+		return `{"updated":0}`, nil
+	}
+	fetcher := subscriptions.NewHTTPFetcher(30 * time.Second)
+	if protected {
+		// While the tunnel is up, subscription fetches must bypass
+		// the TUN (control plane must not depend on the data plane it
+		// refreshes). Protection is applied per-socket via Control,
+		// exactly like SFA's autoDetectInterfaceControl → protect.
+		fetcher.Client = protectedHTTPClient(30*time.Second, e.controller.ProtectFd)
+	}
+	updated := 0
+	for _, sub := range targets {
+		st0 := time.Now()
+		e.log.Info("mobile: subscription fetch begin name=%q url=%s protected=%v",
+			logging.Redact(sub.Name), RedactURL(sub.URL), protected)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		res, err := subscriptions.UpdateOne(ctx, fetcher, sub)
+		cancel()
+		if err != nil {
+			e.log.Warn("mobile: subscription %q update failed: %v", logging.Redact(sub.Name), err)
+			sub.LastError = err.Error()
+			continue
+		}
+		sub.LastError = ""
+		sub.LastUpdate = time.Now()
+		sub.Traffic = res.Traffic
+		for _, s := range res.Servers {
+			s.SubscriptionID = sub.ID
+		}
+		e.mu.Lock()
+		merged := subscriptions.Merge(e.serverList, res.Servers)
+		e.serverList = merged
+		sub.ServerCount = len(res.Servers)
+		e.saveServers()
+		e.mu.Unlock()
+		updated++
+		e.log.Info("mobile: subscription fetch ok name=%q servers=%d in %dms",
+			logging.Redact(sub.Name), len(res.Servers), since(st0))
+	}
+	e.log.Info("mobile: subscription refresh done updated=%d/%d", updated, len(targets))
+	e.mu.Lock()
+	_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
+	e.mu.Unlock()
+	e.emit("event.subscriptions", e.subsSnapshot())
+	e.emit("event.servers", e.serversSnapshot())
+	return mustJSON(map[string]any{"updated": updated}), nil
+}
+
+// subsSnapshot copies subscription values under the lock, so JSON
+// marshaling (now or later in PollEvents) can never observe a field
+// being edited by another call.
+func (e *Engine) subsSnapshot() []subscriptions.Subscription {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.subsSnapshotLocked()
+}
+
+func (e *Engine) subsSnapshotLocked() []subscriptions.Subscription {
+	out := make([]subscriptions.Subscription, len(e.subs))
+	for i, s := range e.subs {
+		out[i] = *s
+	}
+	return out
+}
+
+// protectedHTTPClient builds an HTTP client whose sockets bypass the
+// VPN via Controller.ProtectFd (VpnService.protect). Used for
+// control-plane fetches while the tunnel is up.
+func protectedHTTPClient(timeout time.Duration, protect func(fd int32) error) *http.Client {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			d := net.Dialer{
+				Timeout: 30 * time.Second,
+				Control: func(_, _ string, c syscall.RawConn) error {
+					var ctrlErr error
+					_ = c.Control(func(fd uintptr) {
+						ctrlErr = protect(int32(fd))
+					})
+					return ctrlErr
+				},
+			}
+			return d.DialContext(ctx, network, addr)
+		},
+	}
+	return &http.Client{Transport: transport, Timeout: timeout}
+}
+
+// --- settings ---
+
+func (e *Engine) updateSettings(payloadJSON string) (string, error) {
+	var next settings.Settings
+	if err := json.Unmarshal([]byte(payloadJSON), &next); err != nil {
+		return "", err
+	}
+	// Android guardrails (never silently accept desktop-only values):
+	// no boot auto-connect, no desktop core/helper paths, no updater
+	// channels. UI hides these; the engine enforces them.
+	next.AutoConnect = false
+	next.CorePath = ""
+	next.HelperPath = ""
+	next.UpdateChannel = "stable"
+	next.UpdateAutoCheck = false
+	if err := next.Conflict(); err != nil {
+		return "", err
+	}
+	next.Validate()
+	// Normalize split entries to Android package names; desktop exe
+	// basenames are dropped (loudly) instead of corrupting the tun
+	// inbound or the VPN builder call.
+	if next.SplitMode == settings.SplitBypass || next.SplitMode == settings.SplitOnly {
+		norm := apps.NormalizePackageList(next.SplitApps, settings.MaxSplitApps)
+		if len(norm) != len(next.SplitApps) {
+			e.log.Warn("mobile: dropping %d non-package split entries", len(next.SplitApps)-len(norm))
+		}
+		next.SplitApps = norm
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.settings = next
+	_ = e.store.Save(persistence.DocSettings, &e.settings)
+	return mustJSON(e.settings), nil
+}
+
+// --- stats / lockdown ---
+
+func (e *Engine) statsGet() string {
+	// Shape matches TrafficStats.fromJson (upRate/downRate keys); the
+	// desktop daemon speaks the same shape over IPC.
+	raw, err := e.controller.FetchStats()
+	connected := e.machine.Connected()
+	// One consistent snapshot: the health loop updates these counters
+	// concurrently with this 1 Hz poll.
+	e.statsMu.Lock()
+	sessionUp, sessionDown := e.sessionUp, e.sessionDown
+	lastUp, lastDown := e.lastUp, e.lastDown
+	var durMs int64
+	if connected && !e.connectAt.IsZero() {
+		durMs = time.Since(e.connectAt).Milliseconds()
+	}
+	e.statsMu.Unlock()
+	if err != nil || !connected {
+		return mustJSON(map[string]any{
+			"connected": connected,
+			"upRate":    0, "downRate": 0,
+			"upTotal": sessionUp, "downTotal": sessionDown,
+			"durationMs": durMs,
+		})
+	}
+	var snap StatsSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return mustJSON(map[string]any{"connected": connected, "upRate": 0, "downRate": 0, "upTotal": sessionUp, "downTotal": sessionDown, "durationMs": durMs})
+	}
+	return mustJSON(map[string]any{
+		"connected": connected,
+		"upRate":    snap.Up, "downRate": snap.Down,
+		"upTotal":    sessionUp + snap.UpTotal - lastUp,
+		"downTotal":  sessionDown + snap.DownTotal - lastDown,
+		"durationMs": durMs,
+	})
+}
+
+// lockdownStatus reports the honest Android kill-switch posture:
+//   - bypassAllowed=false always (VpnService.Builder.setAllowBypass is
+//     never enabled — no app may route around the TUN while connected);
+//   - systemLockdown is OS-controlled (Always-on VPN + "Block
+//     connections without VPN" in system settings). The app cannot
+//     enable it programmatically, so the UI must present it as a
+//     user action, never as an app toggle that "just works".
+//   - When settings.killSwitch is on, the engine additionally treats
+//     any unexpected drop as reconnecting (never silently bare) until
+//     the user disconnects.
+func (e *Engine) lockdownStatus() string {
+	e.mu.Lock()
+	ks := e.settings.KillSwitch
+	e.mu.Unlock()
+	return mustJSON(map[string]any{
+		"bypassAllowed":     false,
+		"systemLockdown":    "os-controlled",
+		"reconnectOnDrop":   ks,
+		"killSwitchArmed":   ks && e.machine.Connected(),
+		"setBlockingIsNotA": "kill switch (it only selects blocking TUN reads)",
+	})
+}
+
+// probeClient dials WITHOUT protection so health probes must traverse
+// the VPN TUN into sing-box: a black-holed tunnel fails the probe
+// instead of showing fake health.
+func probeClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second}
+}
+
+// protectedClient returns an HTTP client whose dials bypass the VPN
+// (for control-plane probes while connected).

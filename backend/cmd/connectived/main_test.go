@@ -2,12 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"connective/backend/internal/ipc"
 	"connective/backend/internal/logging"
 	"connective/backend/internal/persistence"
+	"connective/backend/internal/platform"
 	"connective/backend/internal/servers"
 	"connective/backend/internal/settings"
 	"connective/backend/internal/subscriptions"
@@ -33,6 +37,7 @@ func testDaemon(t *testing.T) *Daemon {
 		machine:  connection.NewMachine(),
 		settings: settings.Defaults(),
 		sel:      selection{Auto: true},
+		auth:     &platform.SessionAuth{},
 		ipc:      ipc.NewServer(),
 	}
 }
@@ -118,6 +123,92 @@ func TestServerCRUD(t *testing.T) {
 	}
 }
 
+// servers.edit must be an exact alias of servers.update: dispatching the
+// request by method name through the real IPC server renames an existing
+// server, and the change is visible via servers.list. servers.update keeps
+// working unchanged.
+func TestServersEditAlias(t *testing.T) {
+	d := testDaemon(t)
+	d.registerHandlers()
+	path := filepath.Join(t.TempDir(), "connectived.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go d.ipc.Serve(l)
+	t.Cleanup(func() { _ = d.ipc.Close() })
+
+	c, err := ipc.Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	var added servers.Server
+	if err := c.Call(ipc.MethodAddServer, map[string]string{"link": testVLESS}, &added); err != nil {
+		t.Fatalf("servers.add: %v", err)
+	}
+
+	renamed := added
+	renamed.Name = "EditedAlias"
+	var edited servers.Server
+	// Literal wire name: the regression is specifically that a client
+	// asking for "servers.edit" is no longer rejected as unknown.
+	if err := c.Call("servers.edit", map[string]any{"server": renamed}, &edited); err != nil {
+		t.Fatalf("servers.edit: %v", err)
+	}
+	if edited.ID != added.ID || edited.Name != renamed.Name {
+		t.Fatalf("servers.edit returned %+v, want id=%s name=%q", edited, added.ID, renamed.Name)
+	}
+
+	var list []*servers.Server
+	if err := c.Call(ipc.MethodListServers, nil, &list); err != nil {
+		t.Fatalf("servers.list: %v", err)
+	}
+	found := false
+	for _, s := range list {
+		if s.ID == added.ID {
+			found = true
+			if s.Name != renamed.Name {
+				t.Fatalf("servers.edit did not persist name: got %q want %q", s.Name, renamed.Name)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("edited server %s missing from servers.list", added.ID)
+	}
+
+	// The original name remains a working alias target.
+	viaUpdate := added
+	viaUpdate.Name = "UpdatedAlias"
+	var updated servers.Server
+	if err := c.Call(ipc.MethodUpdateServer, map[string]any{"server": viaUpdate}, &updated); err != nil {
+		t.Fatalf("servers.update: %v", err)
+	}
+	if updated.ID != added.ID || updated.Name != viaUpdate.Name {
+		t.Fatalf("servers.update returned %+v, want id=%s name=%q", updated, added.ID, viaUpdate.Name)
+	}
+}
+
+func TestServerExportAcceptsServerID(t *testing.T) {
+	d := testDaemon(t)
+	added := call(t, d, d.hAddServer, map[string]string{"link": testVLESS}).(*servers.Server)
+
+	byID := call(t, d, d.hExportServer, map[string]string{"id": added.ID}).(map[string]string)
+	byServerID := call(t, d, d.hExportServer, map[string]string{"serverId": added.ID}).(map[string]string)
+	if byServerID["link"] != byID["link"] {
+		t.Fatalf("serverId export link %q != id export link %q", byServerID["link"], byID["link"])
+	}
+
+	if err := callErr(t, d, d.hExportServer, map[string]string{}); err == nil || !strings.Contains(err.Error(), "bad export request") {
+		t.Fatalf("expected bad export request for empty payload, got %v", err)
+	}
+
+	if err := callErr(t, d, d.hExportServer, map[string]string{"serverId": "bogus"}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected not-found error for unknown serverId, got %v", err)
+	}
+}
+
 func TestSubscriptionOwnedProtected(t *testing.T) {
 	d := testDaemon(t)
 	added := call(t, d, d.hAddServer, map[string]string{"link": testVLESS}).(*servers.Server)
@@ -144,6 +235,33 @@ func TestSubscriptionEditList(t *testing.T) {
 	}
 	if err := callErr(t, d, d.hEditSubscription, map[string]any{"id": id, "url": "ftp://x"}); err == nil {
 		t.Fatalf("expected url validation")
+	}
+}
+
+func TestSubscriptionRemove(t *testing.T) {
+	d := testDaemon(t)
+	added := call(t, d, d.hAddSubscription, map[string]string{"name": "N", "url": "https://example.com/s"}).(*subscriptions.Subscription)
+
+	// A bogus id is rejected as not found and changes nothing.
+	if err := callErr(t, d, d.hRemoveSubscription, map[string]string{"id": "bogus"}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected not-found error, got %v", err)
+	}
+	// An empty id is a bad request.
+	if err := callErr(t, d, d.hRemoveSubscription, map[string]string{"id": ""}); err == nil {
+		t.Fatalf("expected error for empty id")
+	}
+	if len(d.subs) != 1 {
+		t.Fatalf("failed removes changed state: %d subscriptions", len(d.subs))
+	}
+
+	// Removing a real subscription succeeds and it disappears from the list.
+	out := call(t, d, d.hRemoveSubscription, map[string]string{"id": added.ID}).(map[string]bool)
+	if !out["removed"] {
+		t.Fatalf("expected removed=true, got %v", out)
+	}
+	list := call(t, d, d.hListSubscriptions, nil).([]*subscriptions.Subscription)
+	if len(list) != 0 {
+		t.Fatalf("subscription still listed: %+v", list)
 	}
 }
 
@@ -324,6 +442,37 @@ func TestUpdateSettingsConflict(t *testing.T) {
 	}
 }
 
+// settings.update is a partial update: fields absent from the request
+// keep their existing values instead of resetting to zero.
+func TestUpdateSettingsPartial(t *testing.T) {
+	d := testDaemon(t)
+	full := settings.Defaults()
+	full.MixedPort = 18080
+	full.Theme = "light"
+	got := call(t, d, d.hUpdateSettings, full).(settings.Settings)
+	if got.MixedPort != 18080 || got.Theme != "light" {
+		t.Fatalf("full update not applied: port=%d theme=%q", got.MixedPort, got.Theme)
+	}
+
+	partial := json.RawMessage(`{"autoConnect":true}`)
+	got = call(t, d, d.hUpdateSettings, partial).(settings.Settings)
+	if !got.AutoConnect {
+		t.Fatal("partial update did not change autoConnect")
+	}
+	if got.MixedPort != 18080 {
+		t.Fatalf("partial update reset mixedPort: got %d, want 18080", got.MixedPort)
+	}
+	if got.Theme != "light" {
+		t.Fatalf("partial update reset theme: got %q, want %q", got.Theme, "light")
+	}
+
+	got = call(t, d, d.hGetSettings, nil).(settings.Settings)
+	if got.MixedPort != 18080 || got.Theme != "light" || !got.AutoConnect {
+		t.Fatalf("persisted settings wrong after partial update: port=%d theme=%q autoConnect=%v",
+			got.MixedPort, got.Theme, got.AutoConnect)
+	}
+}
+
 // B2: applied markers persist and clear per-flag.
 func TestAppliedStateLifecycle(t *testing.T) {
 	d := testDaemon(t)
@@ -377,5 +526,105 @@ func TestReconcileApplied(t *testing.T) {
 	d.mu.Unlock()
 	if !kill || !tun {
 		t.Fatalf("flags must be adopted from the marker: kill=%v tun=%v", kill, tun)
+	}
+}
+
+// docs/IPC_CONTRACT.md promises logs.get {n?, level?}; the handler must
+// honor both instead of always returning the same hardcoded tail.
+func TestGetLogsHonorsPayload(t *testing.T) {
+	d := testDaemon(t)
+	d.log.Debug("debug-line")
+	d.log.Info("info-line")
+	d.log.Warn("warn-line")
+
+	out := call(t, d, d.hGetLogs, map[string]any{"n": 1})
+	entries, ok := out.([]logging.Entry)
+	if !ok || len(entries) != 1 || entries[0].Message != "warn-line" {
+		t.Fatalf("n=1 must return the newest line, got %#v", out)
+	}
+
+	out = call(t, d, d.hGetLogs, map[string]any{"level": "warn"})
+	entries, ok = out.([]logging.Entry)
+	if !ok || len(entries) != 1 || entries[0].Message != "warn-line" {
+		t.Fatalf("level=warn must filter debug/info, got %#v", out)
+	}
+
+	out = call(t, d, d.hGetLogs, map[string]any{"n": 2, "level": "info"})
+	entries, ok = out.([]logging.Entry)
+	if !ok || len(entries) != 2 || entries[0].Message != "info-line" || entries[1].Message != "warn-line" {
+		t.Fatalf("n=2 level=info got %#v", out)
+	}
+
+	out = call(t, d, d.hGetLogs, map[string]any{"n": 0})
+	entries, ok = out.([]logging.Entry)
+	if !ok || len(entries) != 0 {
+		t.Fatalf("explicit n=0 must return no entries, got %#v", out)
+	}
+
+	if err := callErr(t, d, d.hGetLogs, map[string]any{"n": -1}); err == nil {
+		t.Fatal("negative log count must be rejected")
+	}
+	if err := callErr(t, d, d.hGetLogs, map[string]any{"level": "verbose"}); err == nil {
+		t.Fatal("unknown level must be rejected, not silently ignored")
+	}
+}
+
+// The contract shape must not change when disconnected: the UI reads
+// all counters without probing for their presence.
+func TestStatsGetDisconnectedShape(t *testing.T) {
+	d := testDaemon(t)
+	out := call(t, d, d.hGetStats, nil).(map[string]any)
+	if out["connected"] != false {
+		t.Fatalf("connected = %v, want false", out["connected"])
+	}
+	for _, key := range []string{"upRate", "downRate", "upTotal", "downTotal", "durationMs"} {
+		v, ok := out[key]
+		if !ok {
+			t.Fatalf("disconnected stats missing %q: %#v", key, out)
+		}
+		if n, ok := v.(int64); !ok || n != 0 {
+			t.Fatalf("%s = %#v, want int64(0)", key, v)
+		}
+	}
+}
+
+// A bad server ID is a request error, not a connection attempt: it must
+// not move the machine to selecting/error.
+func TestConnectUnknownServerLeavesStateDisconnected(t *testing.T) {
+	d := testDaemon(t)
+	call(t, d, d.hAddServer, map[string]string{"link": testVLESS})
+	if err := d.Connect("no-such-id"); err == nil {
+		t.Fatal("expected unknown server error")
+	}
+	if got := d.machine.State(); got != connection.StDisconnected {
+		t.Fatalf("state after rejected connect = %s, want disconnected", got)
+	}
+}
+
+// A core can be running with an open mixed port while its upstream is
+// dead. verifyOutbound must reject that path so bringUp never declares
+// the connection.
+func TestVerifyOutboundRejectsDeadPath(t *testing.T) {
+	var dead atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if dead.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer proxy.Close()
+
+	d := testDaemon(t)
+	d.settings.MixedPort = proxy.Listener.Addr().(*net.TCPAddr).Port
+	d.settings.ConnectionTestURL = "http://probe.invalid/generate_204"
+
+	if err := d.verifyOutbound(); err != nil {
+		t.Fatalf("working path rejected: %v", err)
+	}
+	dead.Store(true)
+	err := d.verifyOutbound()
+	if err == nil || !errors.Is(err, errPathDown) {
+		t.Fatalf("dead path error = %v, want errPathDown", err)
 	}
 }

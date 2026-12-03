@@ -1,0 +1,198 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+import 'backend_client.dart';
+
+/// Android transport: MethodChannel for commands, EventChannel for the
+/// event stream. Same method/event vocabulary as the desktop socket IPC
+/// (docs/IPC_CONTRACT.md); the Kotlin layer
+/// (ConnectiveVpnService + Bridge) forwards calls to the in-process Go
+/// mobile engine and relays VPN lifecycle events back.
+///
+/// Nothing here reimplements networking/business logic — it only
+/// transports frames. Connection state always originates from the Go
+/// engine via events, exactly like the desktop daemon.
+class AndroidBridge extends BackendClient {
+  static const _methods = MethodChannel('connective/backend');
+  static const _events = EventChannel('connective/events');
+
+  Stream<Map<String, dynamic>>? _broadcast;
+  bool _attached = false;
+
+  /// Debug-prototype hook: observed with (method, durationMs, error?).
+  /// Set by the debug log store; null in normal operation.
+  void Function(String method, int durationMs, String? error)? callObserver;
+
+  @override
+  Stream<Map<String, dynamic>> get events {
+    _broadcast ??= _events.receiveBroadcastStream().map((e) {
+      if (e is Map) return Map<String, dynamic>.from(e);
+      return <String, dynamic>{'type': 'event.unknown', 'payload': e};
+    }).asBroadcastStream();
+    return _broadcast!;
+  }
+
+  @override
+  bool get isConnected => _attached;
+
+  @override
+  Future<void> connect(String address) async {
+    // Address is meaningless on Android; attach = verify the native
+    // service answers.
+    await _methods.invokeMethod('backend.ping');
+    _attached = true;
+  }
+
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic>? payload]) {
+    if (!_attached) {
+      return Future.error(StateError('not connected to backend'));
+    }
+    final t0 = DateTime.now();
+    void observe(Object? error) {
+      final obs = callObserver;
+      if (obs == null) return;
+      // Never forward payload values: share links and subscription
+      // URLs carry secrets. Method + timing + error summary only.
+      obs(
+        method,
+        DateTime.now().difference(t0).inMilliseconds,
+        error?.toString(),
+      );
+    }
+
+    return _methods.invokeMethod('backend.call', {
+      'method': method,
+      if (payload != null) 'payload': payload,
+    }).then((resp) {
+      if (resp is Map) {
+        final m = Map<String, dynamic>.from(resp);
+        if (m['error'] is String && (m['error'] as String).isNotEmpty) {
+          final err = Exception(m['error'] as String);
+          observe(err);
+          throw err;
+        }
+        observe(null);
+        return m['payload'];
+      }
+      observe(null);
+      return resp;
+    }).timeout(
+      _timeoutFor(method),
+      onTimeout: () {
+        final err = TimeoutException('ipc $method timed out');
+        observe(err);
+        throw err;
+      },
+    );
+  }
+
+  static Duration _timeoutFor(String method) {
+    // Same budgets as the desktop client: connect probes + TUN +
+    // verification take tens of seconds; subscription refresh has a
+    // 5-minute engine-side budget.
+    switch (method) {
+      case 'connection.connect':
+        return const Duration(seconds: 120);
+      case 'connection.disconnect':
+        return const Duration(seconds: 60);
+      case 'subscriptions.update':
+        return const Duration(seconds: 330);
+      default:
+        return const Duration(seconds: 10);
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    _attached = false;
+  }
+
+  @override
+  Future<void> dispose() async {
+    _attached = false;
+  }
+
+  // --- Android-only helpers (not part of the IPC vocabulary) ---
+
+  /// VPN consent state: {granted, consentRequired}. When consent is
+  /// required, call [requestVpnConsent] and wait for the
+  /// event.vpnConsent result.
+  Future<Map<String, dynamic>> vpnPrepare() async {
+    final out =
+        await _methods.invokeMethod<Map<Object?, Object?>>('vpn.prepare');
+    return Map<String, dynamic>.from(out ?? {});
+  }
+
+  /// Launch the system VPN consent activity (no-op when granted).
+  Future<void> requestVpnConsent() =>
+      _methods.invokeMethod('vpn.requestConsent');
+
+  /// Installed launchable apps for the split-tunnel picker
+  /// ([{packageName, label}]). Narrow legitimate subset: only apps with
+  /// a LAUNCHER entry, no QUERY_ALL_PACKAGES permission.
+  Future<List<Map<String, dynamic>>> installedApps() async {
+    final out = await _methods.invokeMethod('android.apps');
+    if (out is List) {
+      return [
+        for (final e in out)
+          if (e is Map) Map<String, dynamic>.from(e)
+      ];
+    }
+    return const [];
+  }
+
+  /// Honest lockdown report from the engine (android.lockdown).
+  Future<Map<String, dynamic>> lockdown() async {
+    final out = await call('android.lockdown');
+    if (out is Map) return Map<String, dynamic>.from(out);
+    return const {};
+  }
+
+  /// Open the system VPN settings screen so the user can enable
+  /// Always-on VPN + "Block connections without VPN" (OS-controlled
+  /// lockdown — the app cannot toggle it programmatically).
+  Future<void> openVpnSettings() =>
+      _methods.invokeMethod('system.vpnSettings');
+
+  /// Explicit full-close: disconnect the VPN, stop the service, remove
+  /// the task. This is the ONLY path that tears down the VPN on app
+  /// exit — backgrounding or activity recreation never disconnects.
+  Future<void> closeApp() => _methods.invokeMethod('app.close');
+
+  // --- Debug-prototype helpers ---
+
+  /// Build/runtime identification (engine meta + package + device).
+  Future<Map<String, dynamic>> debugInfo() async {
+    final out = await _methods.invokeMethod('debug.info');
+    if (out is Map) return Map<String, dynamic>.from(out);
+    return const {};
+  }
+
+  /// Session + rolling debug-log paths (app-internal files/).
+  Future<Map<String, dynamic>> debugLogPaths() async {
+    final out = await _methods.invokeMethod('debug.logpath');
+    if (out is Map) return Map<String, dynamic>.from(out);
+    return const {};
+  }
+
+  /// Latest native session lines, oldest first.
+  Future<List<Map<String, dynamic>>> debugRecent({int n = 500}) async {
+    final out = await _methods.invokeMethod('debug.recent', {'n': n});
+    if (out is List) {
+      return [
+        for (final e in out)
+          if (e is Map) Map<String, dynamic>.from(e)
+      ];
+    }
+    return const [];
+  }
+
+  /// Copies the session log to shared storage; returns display path.
+  Future<String?> debugExport() async {
+    final out = await _methods.invokeMethod('debug.export');
+    if (out is Map) return (out['path'] as String?);
+    return null;
+  }
+}

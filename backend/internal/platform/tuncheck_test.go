@@ -1,6 +1,10 @@
 package platform
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -40,19 +44,52 @@ func TestLooksLikeTunnelName(t *testing.T) {
 	}
 }
 
-func TestForeignTunErrorMessage(t *testing.T) {
-	err := foreignTunError([]string{"tun0"})
-	if err == nil {
-		t.Fatalf("expected error")
-	}
-	msg := err.Error()
+func TestForeignTunWarning(t *testing.T) {
+	msg := foreignTunWarning([]string{"tun0"})
 	if !strings.Contains(msg, "Another VPN/TUN interface is active") {
 		t.Fatalf("message must carry the stable user-facing prefix, got %q", msg)
 	}
 	if !strings.Contains(msg, "tun0") {
 		t.Fatalf("message must name the interface, got %q", msg)
 	}
-	if !strings.Contains(msg, "cannot safely initialize") {
-		t.Fatalf("message must explain the safe failure, got %q", msg)
+}
+
+func TestOtherTunInterfacesFakeSysfs(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("sysfs layout is Linux-specific")
+	}
+
+	base := t.TempDir()
+	addInterface := func(name string, tunFlags bool, operstate string) {
+		t.Helper()
+		dir := filepath.Join(base, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+		if tunFlags {
+			if err := os.WriteFile(filepath.Join(dir, "tun_flags"), []byte("0x1001\n"), 0o644); err != nil {
+				t.Fatalf("write tun_flags for %s: %v", name, err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "operstate"), []byte(operstate+"\n"), 0o644); err != nil {
+			t.Fatalf("write operstate for %s: %v", name, err)
+		}
+	}
+
+	// A foreign TUN (singbox_tun) must be detected, while our own device
+	// (connective0) and down/plain interfaces must be excluded.
+	addInterface("singbox_tun", true, "up")
+	addInterface("connective0", true, "up")
+	addInterface("eth0", false, "up")
+	addInterface("wg0", false, "down")
+
+	old := sysClassNetDir
+	sysClassNetDir = base
+	defer func() { sysClassNetDir = old }()
+
+	got := OtherTunInterfaces()
+	want := []string{"singbox_tun"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("OtherTunInterfaces() = %v, want %v", got, want)
 	}
 }

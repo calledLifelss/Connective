@@ -1,0 +1,136 @@
+package configgen
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"connective/backend/internal/servers"
+)
+
+func testVLESSServer() *servers.Server {
+	return &servers.Server{
+		ID:        "s1",
+		Address:   "203.0.113.7",
+		Port:      443,
+		Protocol:  servers.ProtocolVLESS,
+		UUID:      "11111111-1111-4111-8111-111111111111",
+		Security:  servers.SecurityTLS,
+		SNI:       "example.com",
+		Transport: servers.TransportWS,
+		Path:      "/ws",
+		Host:      "example.com",
+	}
+}
+
+// The Android TUN inbound must be consumable by libbox openTun: no
+// interface_name (fd-derived), auto_route set (builder adds routes),
+// no strict_route, no process_name rules anywhere.
+func TestGenerateAndroidTunShape(t *testing.T) {
+	raw, err := GenerateAndroid(testVLESSServer(), DefaultAndroidOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	inbounds := cfg["inbounds"].([]any)
+	if len(inbounds) != 1 {
+		t.Fatalf("want exactly the android tun inbound, got %d", len(inbounds))
+	}
+	tun := inbounds[0].(map[string]any)
+	if tun["type"] != "tun" {
+		t.Fatalf("want tun inbound, got %v", tun["type"])
+	}
+	for _, banned := range []string{"interface_name", "strict_route", "process_name"} {
+		if _, ok := tun[banned]; ok {
+			t.Fatalf("android tun must not set %q", banned)
+		}
+	}
+	if tun["auto_route"] != true {
+		t.Fatalf("android tun needs auto_route=true so libbox reports routes to openTun")
+	}
+	dump := string(raw)
+	if strings.Contains(dump, "process_name") {
+		t.Fatal("android config must never contain process_name rules")
+	}
+	if strings.Contains(dump, "connective0") {
+		t.Fatal("android config must not reference the desktop interface name")
+	}
+}
+
+// Server endpoints must be excluded from VPN routes (anti-loop), same
+// rationale as desktop ExcludeAddrs. Entries must be IP prefixes:
+// sing-box decodes route_exclude_address as []netip.Prefix and rejects
+// bare IPs/hostnames at config load (2026-10-02 on-device failure).
+func TestGenerateAndroidExcludesServerEndpoints(t *testing.T) {
+	opts := DefaultAndroidOptions()
+	opts.ExcludeAddrs = []string{"203.0.113.7/32"}
+	raw, err := GenerateAndroid(testVLESSServer(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	_ = json.Unmarshal(raw, &cfg)
+	tun := cfg["inbounds"].([]any)[0].(map[string]any)
+	excl, ok := tun["route_exclude_address"].([]any)
+	if !ok || len(excl) != 1 || excl[0] != "203.0.113.7/32" {
+		t.Fatalf("want route_exclude_address with server prefix, got %v", tun["route_exclude_address"])
+	}
+}
+
+// Per-app split rides include/exclude_package (VPN builder), never
+// process_name.
+func TestGenerateAndroidSplitPackages(t *testing.T) {
+	opts := DefaultAndroidOptions()
+	opts.Split = AndroidSplit{Mode: "bypass", Packages: []string{"org.mozilla.firefox"}}
+	raw, err := GenerateAndroid(testVLESSServer(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	_ = json.Unmarshal(raw, &cfg)
+	tun := cfg["inbounds"].([]any)[0].(map[string]any)
+	excl, ok := tun["exclude_package"].([]string)
+	if !ok {
+		// JSON round-trip gives []any; accept both.
+		anyList, ok2 := tun["exclude_package"].([]any)
+		if !ok2 || len(anyList) != 1 || anyList[0] != "org.mozilla.firefox" {
+			t.Fatalf("want exclude_package list, got %v", tun["exclude_package"])
+		}
+	} else if len(excl) != 1 {
+		t.Fatalf("want one excluded package, got %v", excl)
+	}
+	if strings.Contains(string(raw), "process_name") {
+		t.Fatal("split must not emit process_name rules")
+	}
+
+	opts.Split = AndroidSplit{Mode: "only", Packages: []string{"org.mozilla.firefox"}}
+	raw, err = GenerateAndroid(testVLESSServer(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg2 map[string]any
+	_ = json.Unmarshal(raw, &cfg2)
+	tun2 := cfg2["inbounds"].([]any)[0].(map[string]any)
+	if _, ok := tun2["include_package"]; !ok {
+		t.Fatalf("only-mode needs include_package, got %v", tun2)
+	}
+}
+
+// Outbound reuse: all desktop-supported protocols must render on Android.
+func TestGenerateAndroidGroupOutbounds(t *testing.T) {
+	vless := testVLESSServer()
+	ss := &servers.Server{ID: "s2", Address: "198.51.100.9", Port: 8388, Protocol: servers.ProtocolShadowsocks, Method: "aes-256-gcm", Password: "secret"}
+	raw, err := GenerateAndroidGroup([]*servers.Server{vless, ss}, "", DefaultAndroidOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dump := string(raw)
+	for _, want := range []string{`"type": "vless"`, `"type": "shadowsocks"`, `"type": "urltest"`, `"type": "selector"`} {
+		if !strings.Contains(dump, want) {
+			t.Fatalf("group config missing %s", want)
+		}
+	}
+}

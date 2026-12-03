@@ -1,0 +1,260 @@
+// Android configuration generation.
+//
+// Desktop configgen emits a TUN inbound that sing-box itself owns
+// (interface_name "connective0", auto_route/strict_route, privileged
+// helper). None of that works on Android:
+//
+//   - The TUN interface is created by Android's VpnService.Builder and
+//     handed to sing-box's libbox integration as a raw file descriptor
+//     through PlatformInterface.openTun (verified against sing-box
+//     1.14.1 experimental/libbox + the official sing-box-for-android
+//     client: the VpnService subclass overrides openTun, builds the
+//     Builder from TunOptions, calls establish(), returns pfd.fd).
+//   - Outbound server generation (VLESS/VMess/Trojan/Shadowsocks, TLS,
+//     Reality, ws/gRPC/h2) is platform-independent and reused verbatim
+//     via outboundFor/tlsConfig/transportConfig.
+//   - Per-app routing is NOT a process_name route rule on Android.
+//     Package filtering rides on TunOptions include/exclude package
+//     lists (libbox OverrideOptions) enforced by
+//     VpnService.Builder.addAllowedApplication /
+//     addDisallowedApplication in Kotlin. This file therefore never
+//     emits process_name rules.
+//
+// The TUN inbound below keeps "type: tun" (libbox needs a tun inbound
+// to trigger openTun), carries auto_route/include_package/
+// exclude_package/route_exclude_address (all honored by the
+// Android/libbox path, see androidInbounds), but omits interface_name
+// and strict_route: the interface is owned by
+// VpnService.Builder.establish(), not by the core.
+package configgen
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"connective/backend/internal/servers"
+)
+
+// AndroidSplit describes Android per-app VPN membership. Mode is
+// "off"|"bypass"|"only"; Packages are Android package names
+// (see apps.NormalizePackageName). Enforcement happens in Kotlin via
+// addAllowedApplication/addDisallowedApplication and libbox
+// OverrideOptions; it never becomes a process_name route rule.
+type AndroidSplit struct {
+	Mode     string
+	Packages []string
+}
+
+// AndroidOptions tunes generation for the Android/libbox path.
+type AndroidOptions struct {
+	// Mode selects the routing posture (ModeGlobal/ModeRules).
+	Mode Mode
+	// LogLevel for the sing-box log section.
+	LogLevel string
+	// ClashPort enables experimental.clash_api on 127.0.0.1 (0 disables).
+	// The Kotlin service polls it for real traffic data; loopback is
+	// never routed into the VPN TUN on Android, so this stays
+	// reachable while connected.
+	ClashPort   int
+	ClashSecret string
+	// URLTestURL is the probe fetched by urltest groups.
+	URLTestURL string
+	// URLTestInterval is the urltest re-check cadence ("10m", "" = core
+	// default).
+	URLTestInterval string
+	// MTU for the TUN inbound (0 = 9000).
+	MTU int
+	// ExcludeAddrs are IPs kept out of the VPN (route_exclude_address).
+	// The engine fills this with the VPN server endpoints: without it
+	// the core's own server-bound sockets re-enter the TUN and loop
+	// forever (same rationale as desktop Options.ExcludeAddrs).
+	ExcludeAddrs []string
+	// DNSMode selects the DNS posture ("proxy-aware" default, "system").
+	DNSMode string
+	// Split records the Android per-app selection for auditability.
+	// It is enforced natively, never rendered into route rules.
+	Split AndroidSplit
+}
+
+// DefaultAndroidOptions returns standard Android options.
+func DefaultAndroidOptions() AndroidOptions {
+	return AndroidOptions{Mode: ModeGlobal, LogLevel: "info", DNSMode: "proxy-aware"}
+}
+
+// GenerateAndroid renders a complete sing-box config for one active
+// server on the Android/libbox path.
+func GenerateAndroid(s *servers.Server, opts AndroidOptions) ([]byte, error) {
+	outbound, err := outboundFor(s, "proxy")
+	if err != nil {
+		return nil, err
+	}
+	cfg := androidBase(opts)
+	cfg["outbounds"] = append([]any{outbound}, systemOutbounds()...)
+	cfg["route"] = androidRouteConfig(opts.Mode, "proxy")
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
+// GenerateAndroidGroup renders a multi-server config with core-native
+// auto selection for the Android/libbox path.
+func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts AndroidOptions) ([]byte, error) {
+	if len(list) == 0 {
+		return nil, fmt.Errorf("no servers for group config")
+	}
+	var outbounds []any
+	var tags []string
+	tagOf := map[string]string{}
+	for i, s := range list {
+		tag := fmt.Sprintf("proxy-%d", i)
+		ob, err := outboundFor(s, tag)
+		if err != nil {
+			return nil, fmt.Errorf("server %q: %w", s.DisplayName(), err)
+		}
+		outbounds = append(outbounds, ob)
+		tags = append(tags, tag)
+		tagOf[s.ID] = tag
+	}
+	urltest := map[string]any{
+		"type":                        "urltest",
+		"tag":                         ProxyAutoTag,
+		"outbounds":                   tags,
+		"url":                         firstNonEmpty(opts.URLTestURL, "https://www.gstatic.com/generate_204"),
+		"interrupt_exist_connections": false,
+		"tolerance":                   1000,
+	}
+	if opts.URLTestInterval != "" {
+		urltest["interval"] = opts.URLTestInterval
+	}
+	selectorList := append([]any{ProxyAutoTag}, toAny(tags)...)
+	selector := map[string]any{
+		"type":                        "selector",
+		"tag":                         ProxyTag,
+		"outbounds":                   selectorList,
+		"interrupt_exist_connections": false,
+	}
+	if tag, ok := tagOf[defaultID]; ok {
+		selector["default"] = tag
+	} else {
+		selector["default"] = ProxyAutoTag
+	}
+	outbounds = append(outbounds, urltest, selector)
+	outbounds = append(outbounds, systemOutbounds()...)
+	cfg := androidBase(opts)
+	cfg["outbounds"] = outbounds
+	cfg["route"] = androidRouteConfig(opts.Mode, ProxyTag)
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
+func androidBase(opts AndroidOptions) map[string]any {
+	cfg := map[string]any{
+		"log":      map[string]any{"level": firstNonEmpty(opts.LogLevel, "info")},
+		"dns":      dnsConfig(opts.DNSMode),
+		"inbounds": androidInbounds(opts),
+	}
+	if opts.ClashPort > 0 {
+		cfg["experimental"] = map[string]any{
+			"clash_api": map[string]any{
+				"external_controller": fmt.Sprintf("127.0.0.1:%d", opts.ClashPort),
+				"secret":              opts.ClashSecret,
+			},
+		}
+	}
+	return cfg
+}
+
+// androidInbounds builds the Android TUN inbound.
+//
+// Verified against sing-box 1.14.1 experimental/libbox +
+// sing-box-for-android:
+//
+//   - No interface_name: libbox queries the TUN name from the fd itself
+//     (getTunnelName) after openTun returns.
+//   - auto_route: true does NOT manipulate host routes on Android.
+//     libbox intercepts TUN creation (UsePlatformInterface()=true) and
+//     only reports the flag via TunOptions.GetAutoRoute; the Kotlin
+//     openTun override adds 0.0.0.0/0 + ::/0 routes and DNS to the
+//     VpnService.Builder when it is set. Without it the builder would
+//     capture nothing.
+//   - strict_route is omitted: the VPN builder routes already define
+//     the capture set; the sing-box route section decides forwarding.
+//   - include/exclude_package ride the tun inbound natively into
+//     TunOptions and from there into addAllowedApplication /
+//     addDisallowedApplication. Never process_name.
+//   - dns_address is omitted: DNSServerAddress() derives the TUN
+//     gateway, Kotlin registers it via addDnsServer, queries enter the
+//     TUN and hit the hijack-dns rule (proxied or system per DNSMode).
+func androidInbounds(opts AndroidOptions) []any {
+	mtu := opts.MTU
+	if mtu <= 0 {
+		mtu = 9000
+	}
+	tun := map[string]any{
+		"type":       "tun",
+		"tag":        "tun-in",
+		"mtu":        mtu,
+		"stack":      "system",
+		"address":    []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
+		"auto_route": true,
+	}
+	if len(opts.ExcludeAddrs) > 0 {
+		tun["route_exclude_address"] = opts.ExcludeAddrs
+	}
+	pkgs := cleanAndroidPackages(opts.Split.Packages)
+	switch opts.Split.Mode {
+	case "bypass":
+		if len(pkgs) > 0 {
+			tun["exclude_package"] = pkgs
+		}
+	case "only":
+		if len(pkgs) > 0 {
+			tun["include_package"] = pkgs
+		}
+	}
+	return []any{tun}
+}
+
+// cleanAndroidPackages normalizes package names for the tun inbound:
+// trimmed, non-empty, capped (settings validation already normalizes,
+// this is defense in depth).
+func cleanAndroidPackages(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		out = append(out, s)
+		if len(out) >= 200 {
+			break
+		}
+	}
+	return out
+}
+
+// androidRouteConfig renders routing without any process_name rules:
+// Android per-app membership is enforced by the VPN builder, never by
+// the core. Mode still decides LAN/private handling, exactly like the
+// desktop posture.
+func androidRouteConfig(mode Mode, final string) map[string]any {
+	rules := []any{
+		map[string]any{"action": "sniff"},
+		map[string]any{"protocol": "dns", "action": "hijack-dns"},
+	}
+	if mode == ModeRules {
+		rules = append(rules, map[string]any{"ip_is_private": true, "action": "route", "outbound": "direct"})
+	} else {
+		rules = append(rules, map[string]any{
+			"ip_cidr":  []string{"127.0.0.0/8", "::1/128", "fe80::/10"},
+			"action":   "route",
+			"outbound": "direct",
+		})
+	}
+	if final == "" {
+		final = "proxy"
+	}
+	return map[string]any{
+		"rules":                   rules,
+		"final":                   final,
+		"auto_detect_interface":   true,
+		"default_domain_resolver": "local-dns",
+	}
+}

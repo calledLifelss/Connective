@@ -1,0 +1,87 @@
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+android {
+    namespace "com.connective.app"
+    // compileSdk 35 (targetSdk stays 34: no on-device behavior change).
+    // Rationale: Google's repo no longer ships a base android-34
+    // platform (only android-34-extN extension SDKs, which Gradle will
+    // not resolve for hash 'android-34'); android-35 base is the
+    // nearest resolvable platform. minSdk 26 / API-26+ support matrix
+    // is unchanged.
+    compileSdk 35
+
+    // AGP 8 disables BuildConfig generation by default; the VPN
+    // service reads the version name for diagnostics.
+    buildFeatures {
+        buildConfig true
+    }
+
+    defaultConfig {
+        applicationId "com.connective.app"
+        // Android 8.0 (API 26) minimum, per prototype requirements.
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        // Debug prototype identifier (visible in Settings → Apps;
+        // the full build id is in the in-app Debug Logs header).
+        versionName "6.0.0-debug"
+
+        ndk {
+            // arm64 devices + x86_64 emulator/dev support.
+            abiFilters "arm64-v8a", "x86_64"
+        }
+        // Pinned to the NDK available to the build (r26c). Without this
+        // the Flutter Gradle plugin tries to sdkmanager-install its own
+        // default NDK, which fails on networks without Google access.
+        ndkVersion = "26.2.11394342"
+    }
+
+    buildTypes {
+        release {
+            // Required true: the Flutter Gradle plugin enables
+            // shrinkResources on the release type, and AGP >= 8.11
+            // rejects that without code shrinking. Debug builds (this
+            // prototype's deliverable) are unaffected.
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+        debug {
+            // Keep the VPN service debuggable on dev builds.
+            debuggable true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        // Required by flutter_local_notifications (Java 8+ APIs on
+        // minSdk 26 need desugaring at build time).
+        coreLibraryDesugaringEnabled true
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"
+    implementation "androidx.core:core-ktx:1.13.1"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"
+
+    // Combined Go AAR (ONE gomobile bind — one Go runtime / go.Seq
+    // bridge; see scripts/build-android-libs.sh):
+    // - Connective engine (connective.mobile): state machine, selector,
+    //   subscriptions, configgen, persistence;
+    // - sing-box libbox (connective.libbox): CommandServer,
+    //   PlatformInterface, TunOptions. GPLv3, same as the desktop
+    //   sing-box binary (see packaging/LICENSE.sing-box).
+    implementation files("libs/combined.aar")
+}
+
+flutter {
+    source "../.."
+}

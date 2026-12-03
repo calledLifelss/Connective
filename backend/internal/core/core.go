@@ -31,6 +31,9 @@ type Config struct {
 	ShutdownTimeout time.Duration // grace between SIGTERM and SIGKILL
 	Ready           func() bool   // readiness probe, polled until true
 	OnLog           func(line string)
+	// Stdin, when set, is the child's stdin. The elevated launch path
+	// uses it to hand the session sudo password to `sudo -S`.
+	Stdin io.Reader
 }
 
 // Manager supervises at most one core process at a time.
@@ -98,6 +101,9 @@ func (m *Manager) Start() error {
 	if err != nil {
 		cancel()
 		return fmt.Errorf("core: %w", err)
+	}
+	if m.Config.Stdin != nil {
+		cmd.Stdin = m.Config.Stdin
 	}
 	if err := cmd.Start(); err != nil {
 		cancel()

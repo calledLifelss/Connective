@@ -24,66 +24,97 @@ class UpdateBanner extends StatelessWidget {
         return Padding(
           padding: const EdgeInsets.fromLTRB(
               ConnectiveTheme.pad, 12, ConnectiveTheme.pad, 0),
-          child: Card(
+          child: Container(
             key: const Key('update-banner'),
-            margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-                horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: ConnectiveTheme.surfaceElevated,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                        color: ConnectiveTheme.border),
-                  ),
-                  child: const Icon(Icons.system_update,
-                      size: 17,
-                      color: ConnectiveTheme.textSecondary),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Connective ${info.version} is available',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13),
-                      ),
-                      Text(
-                        info.sizeLabel,
-                        style: const TextStyle(
-                            color:
-                                ConnectiveTheme.textSecondary,
-                            fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => store.dismissUpdate(),
-                  child: const Text('Later'),
-                ),
-                const SizedBox(width: 4),
-                FilledButton(
-                  key: const Key('update-banner-now'),
-                  onPressed: () =>
-                      showUpdateDialog(context, store),
-                  child: const Text('Update'),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  ConnectiveTheme.accent.withValues(alpha: 0.13),
+                  ConnectiveTheme.surface.withValues(alpha: 0.72),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                  color: ConnectiveTheme.accent.withValues(alpha: 0.26)),
+              boxShadow: [
+                BoxShadow(
+                  color: ConnectiveTheme.accent.withValues(alpha: 0.05),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
                 ),
               ],
             ),
-          ),
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [
+                        ConnectiveTheme.accent.withValues(alpha: 0.28),
+                        ConnectiveTheme.accent.withValues(alpha: 0.08),
+                      ]),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color:
+                              ConnectiveTheme.accent.withValues(alpha: 0.32)),
+                    ),
+                    child: const Icon(Icons.auto_awesome_rounded,
+                        size: 17, color: ConnectiveTheme.accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Connective ${info.version} is available',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 12.5),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          '${info.sizeLabel} · a fresh build is ready',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: ConnectiveTheme.textSecondary,
+                              fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  TextButton(
+                    onPressed: () => store.dismissUpdate(),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    child: const Text('Later'),
+                  ),
+                  const SizedBox(width: 2),
+                  FilledButton(
+                    key: const Key('update-banner-now'),
+                    onPressed: () => showUpdateDialog(context, store),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 34),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    child: const Text('Update'),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
       },
     );
   }
 }
-

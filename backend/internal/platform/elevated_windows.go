@@ -31,6 +31,16 @@ func HelperRunner() []string {
 	return []string{"powershell", "-NoProfile", "-Command"}
 }
 
+// HelperRunnerOverride returns the explicit CONNECTIVE_HELPER_RUNNER
+// prefix, or nil for the normal flow (per-action UAC on Windows — the
+// session sudo password flow is Linux-only).
+func HelperRunnerOverride() []string {
+	if v := os.Getenv("CONNECTIVE_HELPER_RUNNER"); v != "" {
+		return splitFields(v)
+	}
+	return nil
+}
+
 // ElevateCommand builds the PowerShell elevation invocation for an
 // already-validated helper path and argument list. Single-quoted
 // arguments prevent injection; the helper itself re-validates.

@@ -44,6 +44,7 @@ const (
 	MethodTestServer         = "servers.test"
 	MethodAddServer          = "servers.add"
 	MethodUpdateServer       = "servers.update"
+	MethodEditServer         = "servers.edit"
 	MethodRemoveServer       = "servers.remove"
 	MethodDuplicateServer    = "servers.duplicate"
 	MethodExportServer       = "servers.export"
@@ -66,6 +67,14 @@ const (
 	MethodUpdateCancel       = "update.cancel"
 	MethodUpdateInstall      = "update.install"
 	MethodUpdateDismiss      = "update.dismiss"
+
+	// Session elevation (Linux desktop): the UI asks for the sudo
+	// password once per session; the daemon validates and caches it in
+	// memory and runs helpers through sudo -S. Windows reports
+	// needed:false (per-action UAC is the platform mechanism).
+	MethodAuthStatus = "auth.status"
+	MethodAuthSet    = "auth.set"
+	MethodAuthClear  = "auth.clear"
 )
 
 // Event names (backend to UI broadcasts).

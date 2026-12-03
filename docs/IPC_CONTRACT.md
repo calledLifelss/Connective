@@ -26,13 +26,14 @@ Frame: `{"v":"1","id":"<req id>","type":"<method|event>","payload":{...},"error"
 |---|---|---|
 | `ping` | — | `{"version":"1"}` |
 | `state.get` | — | `{state, server, auto, selectedServer, settings, foreignTun}` (`server` = connected server, `selectedServer` = manual selection, may differ) |
-| `connection.connect` | `{serverId?}` (empty = AUTO) | state |
+| `connection.connect` | `{serverId?}` (empty = AUTO) | state; only reported after an outbound probe succeeds through the core. A dead server returns an error and leaves the state `disconnected`; AUTO tries the next candidate |
 | `connection.disconnect` | — | state |
 | `servers.list` | — | `[Server]` |
 | `servers.select` | `{serverId}` (`"auto"` = AUTO) | selection |
 | `servers.test` | `{serverIds[]}` | async; per-server `event.health` |
 | `servers.add` | `{link}` or `{server}` | Server |
 | `servers.update` | `{server}` | Server (test results preserved) |
+| `servers.edit` | `{server}` | Server — exact alias of `servers.update` (same handler) |
 | `servers.remove` | `{id}` | guards: active connection, subscription-owned |
 | `servers.duplicate` | `{id}` | Server copy |
 | `servers.export` | `{id}` | `{link}` |
@@ -43,9 +44,9 @@ Frame: `{"v":"1","id":"<req id>","type":"<method|event>","payload":{...},"error"
 | `subscriptions.remove` | `{id}` | ok |
 | `settings.get` | — | Settings |
 | `settings.update` | Settings | Settings |
-| `logs.get` | `{n?, level?}` | `[Entry]` |
+| `logs.get` | `{n?, level?}` — `n` defaults to 200, `n=0` returns none, negative values are rejected and values above 2000 are clamped; `level` is `debug`/`info`/`warn`/`error` or `0..3` | `[Entry]` |
 | `logs.clear` | — | ok |
-| `stats.get` | — | `{up, down, upTotal, downTotal, durationMs}` |
+| `stats.get` | — | `{connected, upRate, downRate, upTotal, downTotal, durationMs}` — rates in bytes/s, totals are session traffic; disconnected returns the full shape with `connected:false` and every numeric field zero |
 | `apps.list` | — | `[App]` — distinct running programs (`{id, name, count}`, most instances first) for the split-tunnel picker |
 | `ui.get` / `ui.update` | — / `{state}` | UI state (collapse maps etc.) |
 | `update.check` | — | snapshot; check runs async, result via `event.update` |
@@ -54,6 +55,18 @@ Frame: `{"v":"1","id":"<req id>","type":"<method|event>","payload":{...},"error"
 | `update.cancel` | — | snapshot after cancelling in-flight work |
 | `update.install` | — | snapshot; assembles, spawns the detached installer, moves to `restarting` (close the app to finish); result via `event.update` + boot announcement |
 | `update.dismiss` | — | snapshot after hiding the available update |
+| `auth.status` | — | `{needed, cached, mechanism}` — whether privileged ops need a session password (Linux desktop) and whether one is cached. `mechanism`: `direct` (already privileged), `override` (`CONNECTIVE_HELPER_RUNNER` set), `uac` (Windows), `sudo` (Linux session password) |
+| `auth.set` | `{password}` | `{ok:true}` — validates the password against sudo (`sudo -S -k -p '' -v`) and caches it in daemon memory for the session; `auth: password rejected` on a wrong password. Never logged, never persisted |
+| `auth.clear` | — | `{cleared:true}` — drops the cached session password |
+
+Session elevation (Linux desktop): privileged helper operations
+(TUN bring-up, kill switch, TUN cleanup) run through `sudo -S` with
+the cached session password. With no cached password they fail with
+the marker error `auth: elevation password required`; the UI maps that
+to its password popup and retries after a successful `auth.set`. A
+cached password that sudo starts rejecting mid-session is dropped and
+the next privileged call returns the marker again, so the UI re-asks.
+Windows never uses this flow: UAC elevates per action.
 
 Phase-1 daemon implements: `ping`, `state.get`, `settings.get`,
 `settings.update`, `logs.get`. Remaining handlers land with their

@@ -55,7 +55,7 @@ Flutter UI (presentation only)
     ↓  versioned JSON-over-unix-socket IPC (docs/IPC_CONTRACT.md)
 Go daemon (connectived): state machine, selector, tester, updater
     ↓  supervises
-sing-box core + connective-helper (polkit, privileged TUN/firewall ops)
+sing-box core + connective-helper (privileged TUN/firewall ops)
 ```
 
 - `backend/` — Go, stdlib-only: connection lifecycle, subscriptions,
@@ -77,6 +77,7 @@ Key docs: `docs/ARCHITECTURE.md`, `docs/IPC_CONTRACT.md`,
 |---|---|
 | Linux x86_64 (Fedora / KDE Plasma / Wayland) | ✅ Released (RPM) |
 | Windows x64 (10 1809+ / 11) | 🧪 Prerelease (`Connective-*-windows-x64-setup.exe`) |
+| Android 8.0+ (API 26+) | 🧪 Prototype (local APK build only, see `docs/ANDROID_PROTOTYPE.md`) |
 
 ## Installation
 
@@ -89,8 +90,11 @@ sudo rpm -Uvh connective-0.4.0-*.fc44.x86_64.rpm
 ```
 
 Launch **Connective** from the application menu. The UI never runs as
-root — privileged TUN/firewall operations go through a small
-polkit-authorized helper (one auth prompt per connect).
+root — privileged TUN/firewall operations go through a small helper
+binary. On Linux the app asks for your password once per session in
+its own popup and reuses it (in memory only, never stored) for every
+privileged operation that session; on Windows, UAC elevates per
+action.
 
 **Windows** — download `Connective-<version>-windows-x64-setup.exe`
 from [GitHub Releases](https://github.com/calledLifelss/Connective/releases)

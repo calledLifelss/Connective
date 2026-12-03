@@ -2,7 +2,9 @@
 // connection state machine, subscriptions, servers, core supervision,
 // health monitoring, failover and the IPC endpoint the Flutter UI talks
 // to. The UI and daemon run unprivileged; TUN/firewall syscalls execute
-// in connective-helper via pkexec (one auth prompt per connect).
+// in connective-helper, elevated via the session sudo password the UI
+// collects once per session (auth.* IPC methods; UAC per action on
+// Windows).
 package main
 
 import (
@@ -12,11 +14,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -91,6 +95,12 @@ type Daemon struct {
 	// server to its positional outbound tag (proxy-N).
 	lastTargets []*servers.Server
 
+	// auth is the session-scoped sudo password cache (Linux desktop).
+	// The UI captures the password once per session in its own popup;
+	// every privileged helper call then runs through `sudo -S` without
+	// per-action polkit dialogs. Never persisted; dies with the daemon.
+	auth *platform.SessionAuth
+
 	ipc *ipc.Server
 }
 
@@ -120,6 +130,7 @@ func run() error {
 		machine:  connection.NewMachine(),
 		settings: settings.Defaults(),
 		sel:      selection{Auto: true},
+		auth:     &platform.SessionAuth{},
 	}
 	d.loadState()
 	// Undo kill switch/TUN state left behind by a crash before anything
@@ -278,11 +289,17 @@ func siblingBinary(exePath, name string) string {
 	return ""
 }
 
-// Elevation lives in internal/platform now (pkexec on Linux, UAC
-// PowerShell wrapper on Windows); tests override via
-// CONNECTIVE_HELPER_RUNNER. See ElevatedCommand.
+// Elevation lives in internal/platform (session sudo password on
+// Linux — see SessionAuth, auth.* IPC methods; UAC PowerShell wrapper
+// on Windows); tests override via CONNECTIVE_HELPER_RUNNER. See
+// helperCommand.
 
 // --- connect / disconnect ---
+
+// errPathDown marks a core that started but whose outbound path does
+// not work. connectLocked uses it to fail over in AUTO; user connects
+// surface it as a normal error.
+var errPathDown = errors.New("outbound path is not working")
 
 // Connect establishes the connection for serverID ("" = AUTO).
 func (d *Daemon) Connect(serverID string) error {
@@ -295,30 +312,51 @@ func (d *Daemon) Connect(serverID string) error {
 	if st != connection.StDisconnected && st != connection.StError {
 		return fmt.Errorf("busy: %s", st)
 	}
-	d.noteRecovery()
-	return d.connectLocked(serverID, "user")
+	err := d.connectLocked(serverID, "user")
+	if err != nil && d.machine.State() == connection.StError {
+		// The error is returned to the caller; the machine must not be
+		// left wedged in "error" after a failed user connect.
+		d.stopCore()
+		d.cleanupApplied()
+		d.machine.Reset("connect failed")
+	}
+	return err
 }
 
 func (d *Daemon) connectLocked(serverID, reason string) error {
 	d.mu.Lock()
 	st := d.settings
 	all := usableServers(d.serverList)
+	explicit := serverID != "" && serverID != "auto"
+	var manual *servers.Server
+	if explicit {
+		for _, s := range d.serverList {
+			if s.ID == serverID {
+				manual = s
+				break
+			}
+		}
+	}
 	d.mu.Unlock()
 
+	// Validate the explicit choice before touching the state machine: a
+	// bad ID is a request error, not a failed connection attempt.
+	if explicit && manual == nil {
+		return fmt.Errorf("server %q not found", serverID)
+	}
 	if len(all) == 0 {
 		_ = d.machine.Transition(connection.StError, "no servers available")
 		return fmt.Errorf("no servers available: add a subscription first")
 	}
-	// Foreign-TUN safety: never start a TUN core into a routing conflict
-	// with another VPN. Fail clearly before any state change beyond
-	// selecting; proxy-only mode (TUN off) is unaffected and may coexist.
+	// Foreign-TUN advisory: another VPN/TUN interface must never abort a
+	// connect. Connective's TUN can coexist with it; warn and continue as
+	// if no foreign tunnel existed. Proxy-only mode (TUN off) is unaffected.
 	if st.TunEnabled {
-		if err := platform.CheckSafeForTun(); err != nil {
-			d.log.Warn("connect refused: %v", err)
-			_ = d.machine.Transition(connection.StError, err.Error())
-			return err
+		if others := platform.OtherTunInterfaces(); len(others) > 0 {
+			d.log.Warn("%s", platform.ForeignTunWarning(others))
 		}
 	}
+	d.noteRecovery()
 	_ = d.machine.Transition(connection.StSelecting, reason)
 
 	d.quickTest(all)
@@ -327,54 +365,73 @@ func (d *Daemon) connectLocked(serverID, reason string) error {
 	d.mu.Unlock()
 
 	var targets []*servers.Server
-	if serverID != "" && serverID != "auto" {
+	if explicit {
 		// Manual selection honors the explicit choice even when the
 		// server is currently marked unhealthy: the user asked for
-		// THIS server (it may have recovered). Recovery still applies
-		// if the path proves dead.
-		for _, s := range d.serverList {
-			if s.ID == serverID {
-				targets = []*servers.Server{s}
-				break
-			}
-		}
-		if targets == nil {
-			_ = d.machine.Transition(connection.StError, "server not found")
-			return fmt.Errorf("server %q not found", serverID)
-		}
+		// THIS server (it may have recovered).
+		targets = []*servers.Server{manual}
 	} else {
 		targets = all
 	}
 
-	hist := historiesOf(all)
-	pick := selector.Select(targets, hist, d.machine.ServerID(), selector.Defaults())
-	if pick == nil {
-		_ = d.machine.Transition(connection.StError, "no usable server")
-		return fmt.Errorf("no usable server")
-	}
-	_ = d.machine.Transition(connection.StConnecting, pick.DisplayName())
-	d.machine.SetServer(pick.ID)
+	// In AUTO, a candidate whose core starts but whose outbound path
+	// fails verification is not a connection: drop it and try the next
+	// one instead of reporting success on a dead server.
+	auto := !explicit
+	candidates := targets
+	for {
+		hist := historiesOf(all)
+		pick := selector.Select(candidates, hist, d.machine.ServerID(), selector.Defaults())
+		if pick == nil {
+			_ = d.machine.Transition(connection.StError, "no usable server")
+			return fmt.Errorf("no usable server")
+		}
+		_ = d.machine.Transition(connection.StConnecting, pick.DisplayName())
+		d.machine.SetServer(pick.ID)
 
-	cfgBytes, clashSecret, err := d.renderConfig(targets, pick.ID)
-	if err != nil {
-		_ = d.machine.Transition(connection.StError, err.Error())
-		return err
-	}
-	cfgPath := filepath.Join(d.dataDir, "core.json")
-	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
-		_ = d.machine.Transition(connection.StError, err.Error())
-		return err
-	}
-	if h, err := dns.ResolverSnapshot(); err == nil {
-		d.resolvHash = h
-	}
+		cfgBytes, clashSecret, err := d.renderConfig(candidates, pick.ID)
+		if err != nil {
+			_ = d.machine.Transition(connection.StError, err.Error())
+			return err
+		}
+		cfgPath := filepath.Join(d.dataDir, "core.json")
+		if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
+			_ = d.machine.Transition(connection.StError, err.Error())
+			return err
+		}
+		if h, err := dns.ResolverSnapshot(); err == nil {
+			d.resolvHash = h
+		}
 
-	if err := d.bringUp(targets, pick, cfgPath, clashSecret, st); err != nil {
-		return err
+		if err := d.bringUp(candidates, pick, cfgPath, clashSecret, st); err != nil {
+			if !auto || !errors.Is(err, errPathDown) {
+				return err
+			}
+			d.log.Warn("AUTO server %s has no working path, trying the next one: %v",
+				pick.DisplayName(), err)
+			candidates = withoutServer(candidates, pick.ID)
+			if len(candidates) == 0 {
+				return fmt.Errorf("no working server: %w", err)
+			}
+			// bringUp stopped the failed core and parked the machine in
+			// error; re-enter selecting for the next candidate.
+			_ = d.machine.Transition(connection.StSelecting, "AUTO retry")
+			continue
+		}
+		d.startMonitors(st)
+		d.broadcastServers()
+		return nil
 	}
-	d.startMonitors(st)
-	d.broadcastServers()
-	return nil
+}
+
+func withoutServer(list []*servers.Server, id string) []*servers.Server {
+	out := make([]*servers.Server, 0, len(list))
+	for _, s := range list {
+		if s.ID != id {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func usableServers(list []*servers.Server) []*servers.Server {
@@ -476,12 +533,16 @@ func (d *Daemon) startCore(cfgPath, clashSecret string) (*core.Manager, int, err
 		if err := platform.TrustedBinary(sb); err != nil {
 			return nil, 0, fmt.Errorf("untrusted core binary: %w", err)
 		}
-		bin, args, via := d.elevatedCoreCommand(cfgPath)
+		bin, args, stdin, via, err := d.elevatedCoreCommand(cfgPath)
+		if err != nil {
+			return nil, 0, err
+		}
 		d.log.Info("starting core %s for TUN", via)
 		mgr = core.New(core.Config{
 			Binary: bin, Args: args,
 			StartupTimeout: 20 * time.Second, ShutdownTimeout: 5 * time.Second,
-			Ready: ready, OnLog: func(l string) { d.log.Debug("core: %s", l) },
+			Ready: ready, Stdin: stdin,
+			OnLog: func(l string) { d.log.Debug("core: %s", l) },
 		})
 	} else {
 		mgr = core.New(core.Config{
@@ -745,9 +806,10 @@ func (d *Daemon) cleanupApplied() {
 
 // bringUp starts the core for an already-written config and enforces the
 // full post-start verification — TUN device, effective routing, kill
-// switch — before declaring the connection. Shared by initial connect
-// and every reconnect so both offer identical guarantees. The caller
-// must hold connMu with the machine in connecting state.
+// switch, and a real request through the proxy — before declaring the
+// connection. Shared by initial connect and every reconnect so both
+// offer identical guarantees. The caller must hold connMu with the
+// machine in connecting state.
 func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPath, clashSecret string, st settings.Settings) error {
 	_ = d.machine.Transition(connection.StStartingCore, pick.DisplayName())
 	mgr, clashPort, err := d.startCore(cfgPath, clashSecret)
@@ -789,6 +851,16 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 			return fmt.Errorf("kill switch: %w", err)
 		}
 	}
+	// A live core is not a working tunnel. Prove the outbound path
+	// through the mixed inbound before reporting "connected"; otherwise
+	// a dead server would look successful until the first HTTP request.
+	if err := d.verifyOutbound(); err != nil {
+		d.log.Warn("connection verification failed for %s: %v", pick.DisplayName(), err)
+		d.stopCore()
+		d.cleanupApplied()
+		_ = d.machine.Transition(connection.StError, err.Error())
+		return fmt.Errorf("could not connect to %s: %w", pick.DisplayName(), err)
+	}
 	_ = d.machine.Transition(connection.StConnected, pick.DisplayName())
 	d.log.Info("connected via %s (%s)", pick.DisplayName(), pick.ID)
 	d.connectAt = time.Now()
@@ -802,16 +874,16 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 
 // elevatedCoreCommand builds the helper-mediated core launch. When the
 // daemon itself is privileged (tests, netns lab) the helper runs
-// directly; otherwise it goes through the elevation runner (pkexec).
-func (d *Daemon) elevatedCoreCommand(cfgPath string) (bin string, args []string, via string) {
+// directly; otherwise it goes through helperCommand (session sudo
+// password on Linux, UAC on Windows).
+func (d *Daemon) elevatedCoreCommand(cfgPath string) (bin string, args []string, stdin io.Reader, via string, err error) {
 	sb, _ := d.singBoxPath()
-	helper, _ := d.helperPath()
 	coreArgs := []string{"run-core", "--", sb, "run", "-c", cfgPath}
-	if platform.IsElevated() {
-		return helper, coreArgs, "via helper (already privileged)"
+	bin, full, stdin, err := d.helperCommand(coreArgs)
+	if err != nil {
+		return "", nil, nil, "", err
 	}
-	bin, full := platform.ElevatedCommand(helper, coreArgs)
-	return bin, full, fmt.Sprintf("elevated (%s)", bin)
+	return bin, full, stdin, fmt.Sprintf("elevated (%s)", bin), nil
 }
 
 // applyKillSwitch enforces egress lockdown: only the tunnel device,
@@ -849,22 +921,77 @@ func (d *Daemon) applyKillSwitch(targets []*servers.Server) error {
 }
 
 func (d *Daemon) runHelper(args ...string) error {
-	helper, err := d.helperPath()
+	// Every helper invocation is bounded (20s): an unbounded wait once
+	// wedged disconnect forever on cancel/rejection. run-core is never
+	// launched here (it goes through core.Manager with its own startup
+	// timeout); these are all short syscalls.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	bin, full, stdin, err := d.helperCommand(args)
 	if err != nil {
 		return err
 	}
-	// Every helper invocation is bounded (20s): an unbounded pkexec wait
-	// once wedged disconnect forever on cancel/rejection. run-core is
-	// never launched here (it goes through core.Manager with its own
-	// startup timeout); these are all short syscalls.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	bin, full := platform.ElevatedCommand(helper, args)
 	cmd := exec.CommandContext(ctx, bin, full...)
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
+		// A cached password rejected mid-session (changed system
+		// password): drop it and report auth-required so the UI pops
+		// the password dialog again instead of surfacing sudo stderr.
+		// Only when this call actually went through sudo (stdin set):
+		// an elevated/override helper can print the same words for an
+		// unrelated failure, and clearing + claiming "auth required"
+		// there would be false.
+		if stdin != nil && platform.BadPasswordOutput(string(out)) {
+			d.auth.Clear()
+			return platform.ErrAuthRequired
+		}
 		return fmt.Errorf("helper %v: %s: %w", args, string(out), err)
 	}
 	return nil
+}
+
+// helperCommand builds the command for one privileged helper
+// invocation: direct when already privileged (tests, netns lab), the
+// CONNECTIVE_HELPER_RUNNER override when set (tests/CI), per-action
+// UAC on Windows, and `sudo -S` with the session password on Linux.
+// With no cached password on Linux it fails with
+// platform.ErrAuthRequired — the UI maps that to its password popup
+// and retries, so the user sees ONE prompt per session instead of a
+// polkit dialog per action.
+func (d *Daemon) helperCommand(args []string) (bin string, full []string, stdin io.Reader, err error) {
+	helper, err := d.helperPath()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if platform.IsElevated() {
+		return helper, args, nil, nil
+	}
+	if r := platform.HelperRunnerOverride(); len(r) > 0 {
+		out := append([]string{}, r[1:]...)
+		out = append(out, helper)
+		return r[0], append(out, args...), nil, nil
+	}
+	if platform.IsWindows() {
+		b, f := platform.ElevatedCommand(helper, args)
+		return b, f, nil, nil
+	}
+	// Linux desktop: the session password is the elevation mechanism.
+	if !d.auth.Has() {
+		return "", nil, nil, platform.ErrAuthRequired
+	}
+	// Re-validate before every use: a password that went stale
+	// mid-session (changed system password) must surface as
+	// auth-required (the UI asks again), never as a cryptic
+	// helper failure.
+	vctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	verr := d.auth.Validate(vctx)
+	cancel()
+	if verr != nil {
+		return "", nil, nil, verr
+	}
+	return "sudo", platform.SudoArgs(helper, args), d.auth.Stdin(), nil
 }
 
 // monSet is one generation of monitor loops.
@@ -989,6 +1116,27 @@ func (d *Daemon) proxyURL() string {
 		return ""
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d", d.settings.MixedPort)
+}
+
+// verifyOutbound proves the active path carries traffic through the
+// mixed inbound before the daemon claims "connected". A running core is
+// not enough: a dead server still yields an open mixed port and a core
+// process. Two quick rounds tolerate a core that has just bound its
+// listener but has not finished bringing up its outbound yet.
+func (d *Daemon) verifyOutbound() error {
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(500 * time.Millisecond)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		last = monitor.ProbeURLs(ctx, d.proxyURL(), d.probeURLs(), 5*time.Second)
+		cancel()
+		if last == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %v", errPathDown, last)
 }
 
 func (d *Daemon) checkHealth(st settings.Settings) {
@@ -1488,6 +1636,9 @@ func (d *Daemon) registerHandlers() {
 	d.ipc.Handle(ipc.MethodTestServer, d.hTestServer)
 	d.ipc.Handle(ipc.MethodAddServer, d.hAddServer)
 	d.ipc.Handle(ipc.MethodUpdateServer, d.hUpdateServer)
+	// servers.edit is an exact alias of servers.update (same handler,
+	// same {server} -> Server contract), matching subscriptions.edit.
+	d.ipc.Handle(ipc.MethodEditServer, d.hUpdateServer)
 	d.ipc.Handle(ipc.MethodRemoveServer, d.hRemoveServer)
 	d.ipc.Handle(ipc.MethodDuplicateServer, d.hDuplicateServer)
 	d.ipc.Handle(ipc.MethodExportServer, d.hExportServer)
@@ -1506,6 +1657,63 @@ func (d *Daemon) registerHandlers() {
 	d.ipc.Handle(ipc.MethodUpdateCancel, d.hUpdateCancel)
 	d.ipc.Handle(ipc.MethodUpdateInstall, d.hUpdateInstall)
 	d.ipc.Handle(ipc.MethodUpdateDismiss, d.hUpdateDismiss)
+	d.ipc.Handle(ipc.MethodAuthStatus, d.hAuthStatus)
+	d.ipc.Handle(ipc.MethodAuthSet, d.hAuthSet)
+	d.ipc.Handle(ipc.MethodAuthClear, d.hAuthClear)
+}
+
+// --- session elevation (auth.*) ---
+
+func (d *Daemon) hAuthStatus(p json.RawMessage) (any, error) {
+	mech := "none"
+	switch {
+	case platform.IsElevated():
+		mech = "direct"
+	case platform.HelperRunnerOverride() != nil:
+		mech = "override"
+	case platform.IsWindows():
+		mech = "uac"
+	default:
+		mech = "sudo"
+	}
+	return map[string]any{
+		// needed: a password prompt stands between the user and any
+		// privileged operation. False when privileged already, when a
+		// test override is set, or on Windows (UAC prompts per action).
+		"needed":    !platform.IsElevated() && platform.HelperRunnerOverride() == nil && !platform.IsWindows(),
+		"cached":    d.auth.Has(),
+		"mechanism": mech,
+	}, nil
+}
+
+func (d *Daemon) hAuthSet(p json.RawMessage) (any, error) {
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := json.Unmarshal(p, &req); err != nil {
+		return nil, fmt.Errorf("bad auth request: %w", err)
+	}
+	if platform.IsWindows() {
+		return nil, fmt.Errorf("auth: session passwords are not used on Windows (UAC elevates per action)")
+	}
+	// The password itself is never logged; only the outcome is.
+	if err := d.auth.Set(req.Password); err != nil {
+		// Never log the password or raw sudo diagnostics that could
+		// embed it; distinguish "wrong password" from "cannot sudo".
+		if errors.Is(err, platform.ErrBadPassword) {
+			d.log.Warn("auth: password rejected")
+		} else {
+			d.log.Warn("auth: password validation failed: %v", err)
+		}
+		return nil, err
+	}
+	d.log.Info("auth: session password cached (sudo elevation unlocked for this session)")
+	return map[string]bool{"ok": true}, nil
+}
+
+func (d *Daemon) hAuthClear(p json.RawMessage) (any, error) {
+	d.auth.Clear()
+	return map[string]bool{"cleared": true}, nil
 }
 
 func (d *Daemon) hPing(p json.RawMessage) (any, error) {
@@ -1535,7 +1743,11 @@ func (d *Daemon) hGetSettings(p json.RawMessage) (any, error) {
 }
 
 func (d *Daemon) hUpdateSettings(p json.RawMessage) (any, error) {
-	var s settings.Settings
+	// Partial update: start from the current settings so fields absent
+	// from the request keep their existing values.
+	d.mu.Lock()
+	s := d.settings
+	d.mu.Unlock()
 	if err := json.Unmarshal(p, &s); err != nil {
 		return nil, fmt.Errorf("bad settings: %w", err)
 	}
@@ -1578,7 +1790,60 @@ func checkSplitApps(list []string) error {
 }
 
 func (d *Daemon) hGetLogs(p json.RawMessage) (any, error) {
-	return d.log.Recent(200, logging.DEBUG), nil
+	// Contract: {n?, level?}. Older clients send no payload; keep the
+	// 200/DEBUG defaults for them instead of rejecting the call.
+	n := 200
+	minLevel := logging.DEBUG
+	if len(p) > 0 {
+		var req struct {
+			N     *int            `json:"n"`
+			Level json.RawMessage `json:"level"`
+		}
+		if err := json.Unmarshal(p, &req); err != nil {
+			return nil, fmt.Errorf("bad logs request: %w", err)
+		}
+		if req.N != nil {
+			n = *req.N
+			if n < 0 {
+				return nil, fmt.Errorf("bad log count %d (want >= 0)", n)
+			}
+			if n > 2000 {
+				n = 2000
+			}
+		}
+		if len(req.Level) > 0 && string(req.Level) != "null" {
+			var name string
+			var num int
+			switch {
+			case json.Unmarshal(req.Level, &name) == nil:
+				switch strings.ToLower(strings.TrimSpace(name)) {
+				case "debug":
+					minLevel = logging.DEBUG
+				case "info":
+					minLevel = logging.INFO
+				case "warn", "warning":
+					minLevel = logging.WARN
+				case "error":
+					minLevel = logging.ERROR
+				default:
+					return nil, fmt.Errorf("bad log level %q (want debug/info/warn/error)", name)
+				}
+			case json.Unmarshal(req.Level, &num) == nil:
+				if num < int(logging.DEBUG) || num > int(logging.ERROR) {
+					return nil, fmt.Errorf("bad log level %d (want 0..3)", num)
+				}
+				minLevel = logging.Level(num)
+			default:
+				return nil, fmt.Errorf("bad log level %s", string(req.Level))
+			}
+		}
+	}
+	if n == 0 {
+		// Recent(0) means "all" internally; the IPC contract treats an
+		// explicit n=0 as "none".
+		return []logging.Entry{}, nil
+	}
+	return d.log.Recent(n, minLevel), nil
 }
 
 func (d *Daemon) hClearLogs(p json.RawMessage) (any, error) {
@@ -1793,15 +2058,23 @@ func (d *Daemon) hDuplicateServer(p json.RawMessage) (any, error) {
 // hExportServer renders a server back to its share link.
 func (d *Daemon) hExportServer(p json.RawMessage) (any, error) {
 	var req struct {
-		ID string `json:"id"`
+		ID       string `json:"id"`
+		ServerID string `json:"serverId"`
 	}
-	if err := json.Unmarshal(p, &req); err != nil || req.ID == "" {
+	if err := json.Unmarshal(p, &req); err != nil {
+		return nil, fmt.Errorf("bad export request")
+	}
+	id := req.ID
+	if id == "" {
+		id = req.ServerID
+	}
+	if id == "" {
 		return nil, fmt.Errorf("bad export request")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, s := range d.serverList {
-		if s.ID == req.ID {
+		if s.ID == id {
 			link, err := servers.ExportShareLink(s)
 			if err != nil {
 				return nil, err
@@ -1809,7 +2082,7 @@ func (d *Daemon) hExportServer(p json.RawMessage) (any, error) {
 			return map[string]string{"link": link}, nil
 		}
 	}
-	return nil, fmt.Errorf("server %q not found", req.ID)
+	return nil, fmt.Errorf("server %q not found", id)
 }
 
 func (d *Daemon) hAddSubscription(p json.RawMessage) (any, error) {
@@ -1913,10 +2186,21 @@ func (d *Daemon) hRemoveSubscription(p json.RawMessage) (any, error) {
 	var req struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(p, &req); err != nil {
-		return nil, fmt.Errorf("bad remove request: %w", err)
+	if err := json.Unmarshal(p, &req); err != nil || req.ID == "" {
+		return nil, fmt.Errorf("bad remove request")
 	}
 	d.mu.Lock()
+	found := false
+	for _, s := range d.subs {
+		if s.ID == req.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		d.mu.Unlock()
+		return nil, fmt.Errorf("subscription %q not found", req.ID)
+	}
 	var subs []*subscriptions.Subscription
 	for _, s := range d.subs {
 		if s.ID != req.ID {
@@ -1939,7 +2223,16 @@ func (d *Daemon) hRemoveSubscription(p json.RawMessage) (any, error) {
 
 func (d *Daemon) hGetStats(p json.RawMessage) (any, error) {
 	if !d.machine.Connected() || d.tracker == nil {
-		return map[string]any{"connected": false}, nil
+		// Contract shape is stable in both states; the UI reads fields
+		// without checking for presence.
+		return map[string]any{
+			"connected":  false,
+			"upRate":     int64(0),
+			"downRate":   int64(0),
+			"upTotal":    int64(0),
+			"downTotal":  int64(0),
+			"durationMs": int64(0),
+		}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	snap, err := d.tracker.Sample(ctx)

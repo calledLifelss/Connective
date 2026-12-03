@@ -1,0 +1,1 @@
+(fill from the app's Debug Logs header, or: adb shell dumpsys package com.connective.app | grep versionName)

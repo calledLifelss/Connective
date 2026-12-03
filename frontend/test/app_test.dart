@@ -1,3 +1,6 @@
+@Tags(['lab'])
+library;
+
 import 'package:connective/main.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:flutter/material.dart';
@@ -46,13 +49,25 @@ void main() {
     }
   }
 
+  /// Bring a lazy dashboard sliver into view. The hero grew into a
+  /// full connection surface, so list content can sit further below
+  /// the fixed test viewport than a single drag reaches.
+  Future<void> see(WidgetTester tester, Finder f) async {
+    final scrollable = find
+        .descendant(
+            of: find.byKey(const Key('dash-scroll')),
+            matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(f, 240, scrollable: scrollable);
+    await settle(tester);
+  }
+
   /// Flush pending fake-zone timers before teardown (debounces etc.).
   Future<void> flushTimers(WidgetTester tester) async {
     await tester.pump(const Duration(seconds: 30));
   }
 
-  testWidgets('dashboard shows backend state and connects',
-      (tester) async {
+  testWidgets('dashboard shows backend state and connects', (tester) async {
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
 
@@ -67,22 +82,17 @@ void main() {
     expect(find.byKey(const Key('dash-add-server')), findsOneWidget);
     expect(find.byKey(const Key('dash-import-server')), findsOneWidget);
     // Empty state sits below the fold in the test viewport: scroll first.
-    await tester.drag(
-        find.byKey(const Key('dash-scroll')), const Offset(0, -600));
-    await settle(tester);
+    await see(tester, find.textContaining('No servers yet'));
     expect(find.textContaining('No servers yet'), findsOneWidget);
 
     // Seed a subscription (real backend, real async zone).
-    await tester.runAsync(() => store.addSubscription(
-        'Lab', 'http://127.0.0.1:${lab.subPort}/sub'));
-    await tester
-        .runAsync(() => store.updateSubscriptions());
+    await tester.runAsync(() =>
+        store.addSubscription('Lab', 'http://127.0.0.1:${lab.subPort}/sub'));
+    await tester.runAsync(() => store.updateSubscriptions());
     await settle(tester);
 
     // Subscription card appears with servers; collapse hides them.
-    await tester.drag(
-        find.byKey(const Key('dash-scroll')), const Offset(0, -400));
-    await settle(tester);
+    await see(tester, find.text('Lab'));
     expect(find.text('Lab'), findsOneWidget);
     expect(find.text('T1'), findsOneWidget);
     await tester.tap(find.text('Lab'));
@@ -110,8 +120,7 @@ void main() {
     // real-time waits between pumps.
     var connected = false;
     for (var i = 0; i < 8 && !connected; i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(seconds: 2)));
+      await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
       await settle(tester);
       connected = find.text('Connected').evaluate().isNotEmpty;
     }
@@ -121,8 +130,7 @@ void main() {
     await tester.tap(find.byKey(const Key('connect-button')));
     var gone = false;
     for (var i = 0; i < 6 && !gone; i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(seconds: 2)));
+      await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
       await settle(tester);
       gone = find.text('Connected').evaluate().isEmpty;
     }
@@ -158,8 +166,8 @@ void main() {
   testWidgets('routing page persists TUN and mode', (tester) async {
     Future<void> waitFor(bool Function() cond) async {
       for (var i = 0; i < 10 && !cond(); i++) {
-        await tester.runAsync(
-            () => Future.delayed(const Duration(milliseconds: 500)));
+        await tester
+            .runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
         await settle(tester);
       }
     }
@@ -210,9 +218,7 @@ void main() {
     await settle(tester);
     // Expand the big subscription inline, then scroll deep
     // into the list without jank failures.
-    await tester.drag(
-        find.byKey(const Key('dash-scroll')), const Offset(0, -600));
-    await settle(tester);
+    await see(tester, find.text('Big'));
     await tester.tap(find.text('Big'));
     await settle(tester);
     await tester.drag(

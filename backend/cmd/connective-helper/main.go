@@ -11,8 +11,9 @@
 //	connective-helper tun-cleanup --if connective0
 //	connective-helper stop-core --pid 1234
 //
-// The daemon launches it via pkexec (interactive polkit auth, one prompt
-// per connect) or directly when already root (tests). Every subcommand is
+// The daemon launches it via `sudo -S` with the session password the UI
+// collects once per session (or directly when already root, or via the
+// CONNECTIVE_HELPER_RUNNER override in tests). Every subcommand is
 // idempotent: re-running and cleaning a clean state both succeed.
 package main
 

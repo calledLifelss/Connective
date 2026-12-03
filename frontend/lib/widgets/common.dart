@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/connective_theme.dart';
 
-/// Compact status tag: small dot + uppercase label on a flat surface.
-/// Muted by default — color is reserved for the dot only.
+/// Compact status tag: warm pill with a tiny semantic light.
 class StatusBadge extends StatelessWidget {
   final String label;
   final Color color;
@@ -14,29 +13,37 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: ConnectiveTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: ConnectiveTheme.border),
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.24)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 6,
-            height: 6,
-            decoration:
-                BoxDecoration(color: color, shape: BoxShape.circle),
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: color.withValues(alpha: 0.4),
+                  blurRadius: 5,
+                ),
+              ],
+            ),
           ),
           const SizedBox(width: 6),
           Text(
             label.toUpperCase(),
-            style: const TextStyle(
-              color: ConnectiveTheme.textSecondary,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.4,
+            style: TextStyle(
+              color: color,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
             ),
           ),
         ],
@@ -45,27 +52,61 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// Section header: small uppercase label, generous spacing.
+/// Section header: a tiny amber rule, an uppercase label, optional
+/// supporting count and action. Quiet, but unmistakably deliberate.
 class SectionHeader extends StatelessWidget {
   final String title;
   final Widget? action;
+  final String? count;
+  final IconData? icon;
 
-  const SectionHeader({super.key, required this.title, this.action});
+  const SectionHeader({
+    super.key,
+    required this.title,
+    this.action,
+    this.count,
+    this.icon,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 6),
+      padding: const EdgeInsets.only(top: 18, bottom: 9),
       child: Row(
         children: [
-          Expanded(
-            child: Text(title.toUpperCase(),
-                style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.8,
-                    color: ConnectiveTheme.textMuted)),
+          if (icon != null) ...[
+            Icon(icon, size: 14, color: ConnectiveTheme.accent),
+            const SizedBox(width: 7),
+          ] else ...[
+            Container(
+              width: 12,
+              height: 1,
+              color: ConnectiveTheme.accent.withValues(alpha: 0.7),
+            ),
+            const SizedBox(width: 7),
+          ],
+          Text(
+            title.toUpperCase(),
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.45,
+              color: ConnectiveTheme.textSecondary,
+            ),
           ),
+          if (count != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              count!,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.4,
+                color: ConnectiveTheme.textMuted,
+              ),
+            ),
+          ],
+          const Spacer(),
           if (action != null) action!,
         ],
       ),
@@ -73,7 +114,7 @@ class SectionHeader extends StatelessWidget {
   }
 }
 
-/// Dismissible message banner with a flat surface and thin border.
+/// Dismissible message banner with a soft semantic wash.
 class ErrorBanner extends StatelessWidget {
   final String message;
   final VoidCallback onDismiss;
@@ -83,41 +124,41 @@ class ErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      color: ConnectiveTheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-            horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            Container(
-              width: 3,
-              height: 32,
-              decoration: BoxDecoration(
-                color: ConnectiveTheme.danger,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Icon(Icons.error_outline,
-                color: ConnectiveTheme.danger, size: 18),
-            const SizedBox(width: 8),
-            Expanded(
-                child: Text(message,
-                    style: const TextStyle(fontSize: 13))),
-            IconButton(
-              icon: const Icon(Icons.close, size: 16),
-              onPressed: onDismiss,
-              tooltip: 'Dismiss',
-            ),
-          ],
-        ),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: [
+          ConnectiveTheme.danger.withValues(alpha: 0.10),
+          ConnectiveTheme.surface.withValues(alpha: 0.85),
+        ]),
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusSmall),
+        border: Border.all(
+            color: ConnectiveTheme.danger.withValues(alpha: 0.32)),
+      ),
+      padding: const EdgeInsets.fromLTRB(13, 9, 7, 9),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline,
+              color: ConnectiveTheme.danger, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(message,
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: ConnectiveTheme.textPrimary))),
+          IconButton(
+            icon: const Icon(Icons.close, size: 16),
+            onPressed: onDismiss,
+            tooltip: 'Dismiss',
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Loading row with shimmer-free progress indicator.
+/// Loading row with a warm spinner and breathing label.
 class LoadingRow extends StatelessWidget {
   final String label;
 
@@ -126,25 +167,75 @@ class LoadingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: 18),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2)),
+          SizedBox(
+            width: 15,
+            height: 15,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: ConnectiveTheme.accent.withValues(alpha: 0.85),
+            ),
+          ),
           const SizedBox(width: 10),
           Text(label,
-              style: const TextStyle(color: ConnectiveTheme.textSecondary)),
+              style: const TextStyle(
+                  fontSize: 12,
+                  color: ConnectiveTheme.textSecondary)),
         ],
       ),
     );
   }
 }
 
-/// Health indicator: color AND icon AND text, never color alone.
-/// ● Healthy / ⚠ Degraded / × Offline-or-worse / ○ Unknown.
+/// Generic informational banner with a semantic accent.
+class ToneBanner extends StatelessWidget {
+  final IconData icon;
+  final String message;
+  final Color tone;
+  final Widget? action;
+
+  const ToneBanner({
+    super.key,
+    required this.icon,
+    required this.message,
+    required this.tone,
+    this.action,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: [
+          tone.withValues(alpha: 0.09),
+          ConnectiveTheme.surface.withValues(alpha: 0.78),
+        ]),
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusSmall),
+        border: Border.all(color: tone.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: tone, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(message,
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: ConnectiveTheme.textPrimary))),
+          if (action != null) action!,
+        ],
+      ),
+    );
+  }
+}
+
+/// Health indicator with a soft pill: color AND text, never color alone.
 class HealthBadge extends StatelessWidget {
   final String health;
   final bool compact;
@@ -154,42 +245,55 @@ class HealthBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Color c;
-    final IconData icon;
     final String label;
     switch (health) {
       case 'healthy':
         c = ConnectiveTheme.success;
-        icon = Icons.circle;
         label = 'Healthy';
         break;
       case 'degraded':
         c = ConnectiveTheme.warning;
-        icon = Icons.warning_amber;
         label = 'Degraded';
         break;
       case 'unhealthy':
         c = ConnectiveTheme.danger;
-        icon = Icons.close;
         label = 'Offline';
         break;
       default:
         c = ConnectiveTheme.textMuted;
-        icon = Icons.circle_outlined;
         label = 'Unknown';
         break;
     }
-    final double iconSize = health == 'healthy' ? 8 : 13;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: iconSize, color: c, semanticLabel: label),
-        const SizedBox(width: 6),
-        Text(label,
-            style: TextStyle(
-                fontSize: compact ? 12 : 12.5,
-                color: ConnectiveTheme.textSecondary,
-                fontWeight: FontWeight.w500)),
-      ],
+    return Semantics(
+      label: 'Health: $label',
+      child: Container(
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? 7 : 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: c.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: c.withValues(alpha: 0.20)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 5,
+              height: 5,
+              decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: compact ? 10.5 : 11,
+                fontWeight: FontWeight.w600,
+                color: c,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -279,7 +383,7 @@ class _TrafficGraphState extends State<TrafficGraph> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            height: 120,
+            height: 126,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -304,7 +408,7 @@ class _TrafficGraphState extends State<TrafficGraph> {
                       // which is the plot area itself (the 52px axis
                       // gutter is its left sibling) — so no gutter
                       // subtraction, only the plot width for scaling.
-                      final w = box.size.width - 52;
+                      final w = box.size.width;
                       if (w <= 0) return;
                       final dx = e.localPosition.dx.clamp(0.0, w);
                       final raw =
@@ -333,14 +437,26 @@ class _TrafficGraphState extends State<TrafficGraph> {
               const SizedBox(width: 52),
               Expanded(
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    for (final i in tickIdx)
-                      Text(
-                        xLabel(i < 0
-                            ? 0
-                            : (i > n - 1 ? n - 1 : i)),
-                        style: _axisStyle,
+                    for (var t = 0; t < tickIdx.length; t++)
+                      Expanded(
+                        child: Align(
+                          alignment: t == 0
+                              ? Alignment.centerLeft
+                              : t == tickIdx.length - 1
+                                  ? Alignment.centerRight
+                                  : Alignment.center,
+                          child: Text(
+                            xLabel(tickIdx[t] < 0
+                                ? 0
+                                : (tickIdx[t] > n - 1
+                                    ? n - 1
+                                    : tickIdx[t])),
+                            maxLines: 1,
+                            softWrap: false,
+                            style: _axisStyle,
+                          ),
+                        ),
                       ),
                   ],
                 ),
@@ -362,7 +478,7 @@ class _TrafficGraphState extends State<TrafficGraph> {
           const Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              _LegendDot(color: ConnectiveTheme.success, label: 'Download'),
+              _LegendDot(color: ConnectiveTheme.accent, label: 'Download'),
               SizedBox(width: 12),
               _LegendDot(color: ConnectiveTheme.info, label: 'Upload'),
             ],
@@ -429,26 +545,29 @@ class _TrafficPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Gridlines.
+    // Dotted gridlines: present enough to read values, quiet enough
+    // to let the traffic line carry the composition.
     final grid = Paint()
-      ..color = const Color(0xFF232932)
+      ..color = ConnectiveTheme.borderSubtle.withValues(alpha: 0.9)
       ..strokeWidth = 1;
     for (var i = 0; i < 3; i++) {
       final y = 4 + (size.height - 8) * i / 2;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+      for (var x = 0.0; x < size.width; x += 7) {
+        canvas.drawLine(Offset(x, y), Offset(x + 2.5, y), grid);
+      }
     }
     if (down.length < 2 && up.length < 2) {
       canvas.drawLine(
         Offset(0, size.height - 1),
         Offset(size.width, size.height - 1),
         Paint()
-          ..color = const Color(0xFF2D333D)
+          ..color = ConnectiveTheme.border
           ..strokeWidth = 1,
       );
       return;
     }
-    _stroke(canvas, size, up, ConnectiveTheme.info, 0.85, true);
-    _stroke(canvas, size, down, ConnectiveTheme.success, 0.95, false);
+    _stroke(canvas, size, up, ConnectiveTheme.info, 0.82, true);
+    _stroke(canvas, size, down, ConnectiveTheme.accent, 1.0, false);
     if (hover != null) {
       final n = down.length > up.length ? down.length : up.length;
       if (n > 1) {
@@ -458,7 +577,7 @@ class _TrafficPainter extends CustomPainter {
           Offset(x, 0),
           Offset(x, size.height),
           Paint()
-            ..color = const Color(0xFF3A424D)
+            ..color = ConnectiveTheme.accent.withValues(alpha: 0.25)
             ..strokeWidth = 1,
         );
         for (final series in [down, up]) {
@@ -467,9 +586,12 @@ class _TrafficPainter extends CustomPainter {
           final v = series[si];
           final y = size.height - 4 - (v / peak) * (size.height - 8);
           canvas.drawCircle(Offset(x, y), 3.5,
-              Paint()..color = const Color(0xFFE8EBEF));
+              Paint()..color = ConnectiveTheme.textPrimary);
           canvas.drawCircle(Offset(x, y), 2,
-              Paint()..color = ConnectiveTheme.success);
+              Paint()
+                ..color = series == down
+                    ? ConnectiveTheme.accent
+                    : ConnectiveTheme.info);
         }
       }
     }
@@ -479,32 +601,51 @@ class _TrafficPainter extends CustomPainter {
       double alpha, bool dashed) {
     if (values.length < 2) return;
     final dx = size.width / (values.length - 1);
-    final path = Path();
+    final points = <Offset>[];
     for (var i = 0; i < values.length; i++) {
       final x = i * dx;
       final y = size.height - 4 - (values[i] / peak) * (size.height - 8);
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
+      points.add(Offset(x, y));
     }
+
+    // Catmull-Rom -> cubic Bezier. Gentle smoothing makes the data
+    // feel alive without inventing values or overshooting the axis.
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (var i = 0; i < points.length - 1; i++) {
+      final p0 = i == 0 ? points[i] : points[i - 1];
+      final p1 = points[i];
+      final p2 = points[i + 1];
+      final p3 = i + 2 < points.length ? points[i + 2] : p2;
+      final c1 = Offset(p1.dx + (p2.dx - p0.dx) / 6,
+          p1.dy + (p2.dy - p0.dy) / 6);
+      final c2 = Offset(p2.dx - (p3.dx - p1.dx) / 6,
+          p2.dy - (p3.dy - p1.dy) / 6);
+      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
+    }
+
     final fill = Path.from(path)
       ..lineTo(size.width, size.height)
       ..lineTo(0, size.height)
       ..close();
     canvas.drawPath(
-        fill, Paint()..color = color.withValues(alpha: 0.10) ..style = PaintingStyle.fill);
+      fill,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: dashed ? 0.045 : 0.15),
+            color.withValues(alpha: 0),
+          ],
+        ).createShader(Offset.zero & size)
+        ..style = PaintingStyle.fill,
+    );
     final stroke = Paint()
       ..color = color.withValues(alpha: alpha)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
+      ..strokeWidth = dashed ? 1.25 : 1.65
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round;
-    if (dashed) {
-      // Subtle distinction for upload: thinner, slightly transparent.
-      stroke.strokeWidth = 1.2;
-    }
     canvas.drawPath(path, stroke);
   }
 

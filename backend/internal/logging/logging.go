@@ -86,7 +86,11 @@ type Logger struct {
 	level   Level
 	entries []Entry
 	max     int
-	sink    func(Entry)
+	// total is the absolute number of entries appended since New/Clear.
+	// Since uses it as a monotonic cursor: entries is a sliding window,
+	// so a raw slice index would stop advancing once the ring trims.
+	total int
+	sink  func(Entry)
 }
 
 // New returns a Logger keeping at most max buffered entries.
@@ -111,6 +115,7 @@ func (l *Logger) log(level Level, format string, args ...any) {
 	e := Entry{At: time.Now(), Level: level, Message: Redact(fmt.Sprintf(format, args...))}
 	l.mu.Lock()
 	l.entries = append(l.entries, e)
+	l.total++
 	if len(l.entries) > l.max {
 		l.entries = l.entries[len(l.entries)-l.max:]
 	}
@@ -148,4 +153,38 @@ func (l *Logger) Clear() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.entries = nil
+	l.total = 0
+}
+
+// Since returns entries appended after cursor (a value previously
+// returned as the second result) plus the new cursor. It powers the
+// Android debug drain: Kotlin polls for fresh engine log lines and
+// persists them to the session file.
+//
+// The cursor is an absolute append sequence, not an index into entries:
+// entries is a bounded ring that drops from the front, so an index-based
+// cursor would equal len(entries) forever once the ring is full and the
+// drain would silently stop returning new lines. A cursor older than the
+// retained window is clamped (worst case some lines are skipped), both
+// acceptable for diagnostics.
+func (l *Logger) Since(cursor int) ([]Entry, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if cursor < 0 {
+		cursor = 0
+	}
+	if cursor > l.total {
+		cursor = l.total
+	}
+	// Absolute index of entries[0]; everything before it was dropped.
+	base := l.total - len(l.entries)
+	start := cursor - base
+	if start < 0 {
+		start = 0
+	}
+	if start > len(l.entries) {
+		start = len(l.entries)
+	}
+	out := append([]Entry(nil), l.entries[start:]...)
+	return out, l.total
 }

@@ -1,3 +1,6 @@
+@Tags(['lab'])
+library;
+
 import 'dart:io' show Platform;
 
 import 'package:connective/main.dart';
@@ -31,9 +34,7 @@ void main() {
         'Germany Servers', 'http://127.0.0.1:${lab.subPort}/sub');
     await store.updateSubscriptions();
     await store.testServers();
-    for (var i = 0;
-        i < 40 && store.testingServers.isNotEmpty;
-        i++) {
+    for (var i = 0; i < 40 && store.testingServers.isNotEmpty; i++) {
       await Future.delayed(const Duration(milliseconds: 250));
     }
   });
@@ -55,30 +56,27 @@ void main() {
     // layout golden). Banner logic itself is covered by the dashboard
     // conditional + backend OtherTunInterfaces unit tests.
     store.foreignTun = [];
-    await t.pumpWidget(SizedBox(
-        width: 1280,
-        height: 800,
-        child: ConnectiveApp(store: store)));
+    await t.pumpWidget(
+        SizedBox(width: 1280, height: 800, child: ConnectiveApp(store: store)));
     await settle(t);
-    await expectLater(
-        find.byType(ConnectiveApp),
-        matchesGoldenFile(
-            'goldens/dashboard-disconnected.png'));
-  }, skip: Platform.isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
+    await expectLater(find.byType(ConnectiveApp),
+        matchesGoldenFile('goldens/dashboard-disconnected.png'));
+  },
+      skip: Platform
+          .isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
 
   testWidgets('golden servers expanded', (t) async {
-    await t.pumpWidget(SizedBox(
-        width: 1280,
-        height: 800,
-        child: ConnectiveApp(store: store)));
+    await t.pumpWidget(
+        SizedBox(width: 1280, height: 800, child: ConnectiveApp(store: store)));
     await settle(t);
     Future<void> scrollIntoView(Finder f) async {
-      final view = find.byKey(const Key('dash-scroll'));
-      for (var i = 0; i < 10; i++) {
-        if (f.evaluate().isNotEmpty) break;
-        await t.drag(view, const Offset(0, -400));
-        await settle(t);
-      }
+      final scrollable = find
+          .descendant(
+              of: find.byKey(const Key('dash-scroll')),
+              matching: find.byType(Scrollable))
+          .first;
+      await t.scrollUntilVisible(f, 300, scrollable: scrollable);
+      await settle(t);
     }
 
     await scrollIntoView(find.text('Germany Servers'));
@@ -105,27 +103,25 @@ void main() {
       await t.drag(view, Offset(0, y <= 180 ? 200 : -200));
       await settle(t);
     }
-    await expectLater(
-        find.byType(ConnectiveApp),
+    await expectLater(find.byType(ConnectiveApp),
         matchesGoldenFile('goldens/servers-expanded.png'));
-  }, skip: Platform.isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
+  },
+      skip: Platform
+          .isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
 
   testWidgets('golden dashboard connected', (t) async {
     await t.runAsync(() async {
       await store.toggleConnection();
-      for (var i = 0;
-          i < 20 && store.connectionState != 'connected';
-          i++) {
+      for (var i = 0; i < 20 && store.connectionState != 'connected'; i++) {
         await Future.delayed(const Duration(seconds: 1));
       }
     });
-    await t.pumpWidget(SizedBox(
-        width: 1280,
-        height: 800,
-        child: ConnectiveApp(store: store)));
+    await t.pumpWidget(
+        SizedBox(width: 1280, height: 800, child: ConnectiveApp(store: store)));
     await settle(t);
-    await expectLater(
-        find.byType(ConnectiveApp),
+    await expectLater(find.byType(ConnectiveApp),
         matchesGoldenFile('goldens/dashboard-connected.png'));
-  }, skip: Platform.isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
+  },
+      skip: Platform
+          .isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
 }

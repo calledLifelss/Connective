@@ -1,3 +1,6 @@
+@Tags(['lab'])
+library;
+
 import 'dart:io';
 
 import 'package:connective/state/app_store.dart';

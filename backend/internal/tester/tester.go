@@ -52,6 +52,9 @@ func TCPing(ctx context.Context, address string, port int, timeout time.Duration
 		return -1, err
 	}
 	conn.Close()
+	// Milliseconds truncates, so a sub-millisecond loopback connect
+	// legitimately reports 0. That is distinct from the -1 sentinel
+	// used for "never tested"; do not rewrite it to 1.
 	return time.Since(start).Milliseconds(), nil
 }
 

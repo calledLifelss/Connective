@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- App-private Connective state (servers, subscriptions, settings)
+         may be backed up; no keys or caches outside filesDir are used. -->
+    <include domain="file" path="connective/" />
+</full-backup-content>
