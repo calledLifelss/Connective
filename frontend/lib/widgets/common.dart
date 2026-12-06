@@ -88,10 +88,11 @@ Future<T?> showConnectiveDialog<T>({
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel:
-        MaterialLocalizations.of(context).modalBarrierDismissLabel,
+        Localizations.of<MaterialLocalizations>(context, MaterialLocalizations)
+                ?.modalBarrierDismissLabel ??
+            'Dismiss',
     barrierColor: ConnectiveTheme.transparent,
-    transitionDuration:
-        reduce ? Duration.zero : ConnectiveMotion.dialogEnter,
+    transitionDuration: reduce ? Duration.zero : ConnectiveMotion.dialogEnter,
     pageBuilder: (dialogContext, _, __) => builder(dialogContext),
     transitionBuilder: (dialogContext, animation, _, child) {
       Widget scrim(double opacity) => Positioned.fill(
@@ -162,8 +163,7 @@ Future<T?> showConnectiveDialog<T>({
                       ConnectiveMotion.dialogSlide * hidden,
                     ),
                     child: Transform.scale(
-                      scale: 1 -
-                          (1 - ConnectiveMotion.dialogScale) * hidden,
+                      scale: 1 - (1 - ConnectiveMotion.dialogScale) * hidden,
                       child: child,
                     ),
                   ),
@@ -186,8 +186,7 @@ class CStatusSwap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
-      duration:
-          ConnectiveMotion.dur(context, ConnectiveMotion.statusSwitch),
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.statusSwitch),
       switchInCurve: ConnectiveMotion.enter,
       switchOutCurve: ConnectiveMotion.exit,
       transitionBuilder: (child, animation) {
@@ -285,15 +284,13 @@ class _CExpandInState extends State<CExpandIn> {
   Widget build(BuildContext context) {
     final reduce = ConnectiveMotion.reduced(context);
     return AnimatedSize(
-      duration:
-          reduce ? Duration.zero : ConnectiveMotion.bannerExpand,
+      duration: reduce ? Duration.zero : ConnectiveMotion.bannerExpand,
       curve: ConnectiveMotion.standard,
       alignment: Alignment.topCenter,
       clipBehavior: Clip.hardEdge,
       child: AnimatedOpacity(
         opacity: _open ? 1 : 0,
-        duration:
-            reduce ? Duration.zero : ConnectiveMotion.bannerFade,
+        duration: reduce ? Duration.zero : ConnectiveMotion.bannerFade,
         curve: ConnectiveMotion.standard,
         child: _open ? widget.child : const SizedBox.shrink(),
       ),
@@ -1616,8 +1613,8 @@ class ErrorBanner extends StatelessWidget {
           Icon(Icons.error_outline, color: t.danger, size: 18),
           const SizedBox(width: ConnectiveTheme.s10),
           Expanded(
-              child: Text(message,
-                  style: t.body.copyWith(color: t.textPrimary))),
+              child:
+                  Text(message, style: t.body.copyWith(color: t.textPrimary))),
           IconButton(
             icon: const Icon(Icons.close, size: 16),
             onPressed: onDismiss,
@@ -1679,7 +1676,8 @@ class ToneBanner extends StatelessWidget {
     final t = ConnectiveTheme.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: ConnectiveTheme.s10),
-      padding: const EdgeInsets.fromLTRB(ConnectiveTheme.s14, ConnectiveTheme.s11, ConnectiveTheme.s12, ConnectiveTheme.s11),
+      padding: const EdgeInsets.fromLTRB(ConnectiveTheme.s14,
+          ConnectiveTheme.s11, ConnectiveTheme.s12, ConnectiveTheme.s11),
       decoration: BoxDecoration(
         color: tone.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
@@ -1690,8 +1688,8 @@ class ToneBanner extends StatelessWidget {
           Icon(icon, color: tone, size: 18),
           const SizedBox(width: ConnectiveTheme.s10),
           Expanded(
-              child: Text(message,
-                  style: t.body.copyWith(color: t.textPrimary))),
+              child:
+                  Text(message, style: t.body.copyWith(color: t.textPrimary))),
           if (action != null) action!,
         ],
       ),
@@ -1732,7 +1730,9 @@ class HealthBadge extends StatelessWidget {
     return Semantics(
       label: 'Health: $label',
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: compact ? ConnectiveTheme.s7 : ConnectiveTheme.s8, vertical: ConnectiveTheme.s3),
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? ConnectiveTheme.s7 : ConnectiveTheme.s8,
+            vertical: ConnectiveTheme.s3),
         decoration: BoxDecoration(
           color: c.withValues(alpha: 0.07),
           borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),

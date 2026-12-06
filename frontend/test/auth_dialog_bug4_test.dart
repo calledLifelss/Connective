@@ -1,0 +1,91 @@
+import 'dart:async';
+
+import 'package:connective/main.dart';
+import 'package:connective/services/backend_client.dart';
+import 'package:connective/state/app_store.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Bug 4 regression test: when a connect attempt hits the daemon's
+/// "elevation password required" error, the app must show the auth
+/// dialog. Before the fix, the dialog was shown with the app State's
+/// own context (above MaterialApp), crashed on
+/// MaterialLocalizations.of, and Connect hung forever.
+class _FakeClient extends BackendClient {
+  final _events = StreamController<Map<String, dynamic>>.broadcast();
+  Object? errorFor; // thrown by connection.connect
+
+  @override
+  Stream<Map<String, dynamic>> get events => _events.stream;
+  @override
+  bool get isConnected => true;
+  @override
+  Future<void> connect(String address) async {}
+  @override
+  Future<void> close() async {}
+  @override
+  Future<void> dispose() async => _events.close();
+
+  @override
+  Future<dynamic> call(String method,
+      [Map<String, dynamic>? payload]) async {
+    if (method == 'connection.connect' && errorFor != null) {
+      throw errorFor!;
+    }
+    return null;
+  }
+}
+
+void main() {
+  late AppStore store;
+  late _FakeClient client;
+
+  setUp(() {
+    store = AppStore();
+    client = _FakeClient();
+    store.client = client;
+  });
+
+  tearDown(() {
+    store.dispose();
+  });
+
+  Future<void> pumpFrames(WidgetTester tester, [int n = 8]) async {
+    for (var i = 0; i < n; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  testWidgets('Bug 4: auth dialog appears on elevation demand, no crash',
+      (tester) async {
+    await tester.pumpWidget(ConnectiveApp(store: store));
+    await pumpFrames(tester);
+
+    client.errorFor = Exception('elevation password required');
+    unawaited(store.toggleConnection());
+    await pumpFrames(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(store.authRequired, isTrue);
+    expect(find.text('Administrator permission'), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
+  });
+
+  testWidgets('Bug 4: cancelling the auth dialog ends the prompt visibly',
+      (tester) async {
+    await tester.pumpWidget(ConnectiveApp(store: store));
+    await pumpFrames(tester);
+
+    client.errorFor = Exception('elevation password required');
+    unawaited(store.toggleConnection());
+    await pumpFrames(tester);
+    expect(find.text('Administrator permission'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await pumpFrames(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Administrator permission'), findsNothing);
+    expect(store.authRequired, isFalse);
+    expect(store.lastError, contains('Administrator permission'));
+  });
+}

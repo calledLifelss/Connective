@@ -70,8 +70,7 @@ Future<void> _bootAndroid() async {
     store.quitApp = () => bridge.closeApp();
   } catch (e) {
     debug.error('Flutter', 'boot failed: $e');
-    store.lastError =
-        'Could not reach the VPN service. Restart the app. ($e)';
+    store.lastError = 'Could not reach the VPN service. Restart the app. ($e)';
   }
   runApp(ConnectiveAndroidApp(store: store, bridge: bridge, debug: debug));
 }
@@ -112,8 +111,8 @@ Future<void> _initDesktop(AppStore store) async {
     // alive — a zombie with no way back.
     await windowManager.setPreventClose(true);
     // tray_manager needs .ico on Windows, .png elsewhere.
-    await trayManager.setIcon(
-        Platform.isWindows ? 'assets/tray.ico' : 'assets/tray.png');
+    await trayManager
+        .setIcon(Platform.isWindows ? 'assets/tray.ico' : 'assets/tray.png');
     await trayManager.setToolTip('Connective');
     await trayManager.setContextMenu(Menu(items: [
       MenuItem(key: 'show', label: 'Show'),
@@ -143,6 +142,13 @@ class _ConnectiveAppState extends State<ConnectiveApp>
   int _index = 0;
   bool _authDialogOpen = false;
 
+  /// Root navigator key: dialogs must be shown from the Navigator's
+  /// context (inside MaterialApp), never from this State's own context,
+  /// which sits ABOVE MaterialApp and has no Navigator or
+  /// MaterialLocalizations (that was the Bug 4 null-check crash that
+  /// left Connect hanging forever).
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
@@ -170,15 +176,29 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     if (!widget.store.authRequired || _authDialogOpen) return;
     _authDialogOpen = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _showAuthDialog();
-      _authDialogOpen = false;
+      try {
+        await _showAuthDialog();
+      } catch (_) {
+        // Never let a dialog failure wedge the connect flow: end the
+        // auth prompt visibly instead of hanging on "Connecting".
+        widget.store.dismissAuthPrompt();
+      } finally {
+        _authDialogOpen = false;
+      }
     });
   }
 
   Future<void> _showAuthDialog() async {
     final store = widget.store;
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null) {
+      // No Navigator yet (dialog requested before the first frame):
+      // fail visibly instead of crashing or hanging.
+      store.dismissAuthPrompt();
+      return;
+    }
     final ok = await showConnectiveDialog<bool>(
-      context: context,
+      context: navContext,
       barrierDismissible: false,
       builder: (dialogContext) => _AuthDialog(store: store),
     );
@@ -240,6 +260,7 @@ class _ConnectiveAppState extends State<ConnectiveApp>
           LogsPage(store: widget.store),
         ];
         return MaterialApp(
+          navigatorKey: _navigatorKey,
           title: 'Connective',
           theme: ConnectiveTheme.buildLightTheme(),
           darkTheme: ConnectiveTheme.buildDarkTheme(),
@@ -350,8 +371,8 @@ class _ScreenSwitcherState extends State<_ScreenSwitcher>
                   child: widget.pages[i],
                   builder: (context, child) => Opacity(
                     opacity: (1 -
-                            ConnectiveMotion.exit.transform(
-                                _out.value.clamp(0.0, 1.0)))
+                            ConnectiveMotion.exit
+                                .transform(_out.value.clamp(0.0, 1.0)))
                         .clamp(0.0, 1.0),
                     child: child,
                   ),
@@ -605,8 +626,7 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
           Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s8),
+            padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s8),
             child: SizedBox(
               height: _labels.length * _SidebarItem.pitch -
                   (_SidebarItem.pitch - _SidebarItem.height),
@@ -635,7 +655,9 @@ class _Sidebar extends StatelessWidget {
                       for (var i = 0; i < _labels.length; i++)
                         Padding(
                           padding: EdgeInsets.only(
-                            bottom: i == _labels.length - 1 ? 0 : ConnectiveTheme.s2,
+                            bottom: i == _labels.length - 1
+                                ? 0
+                                : ConnectiveTheme.s2,
                           ),
                           child: _SidebarItem(
                             label: _labels[i],
@@ -734,8 +756,7 @@ class _SidebarItemState extends State<_SidebarItem> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: AnimatedContainer(
-              duration:
-                  ConnectiveMotion.dur(context, ConnectiveMotion.hover),
+              duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
               curve: ConnectiveMotion.standard,
               height: _SidebarItem.height,
               padding: const EdgeInsets.symmetric(
@@ -834,8 +855,7 @@ class _SidebarStatusState extends State<_SidebarStatus> {
         : connected
             ? 'Protected'
             : 'Not protected';
-    final captionColor =
-        alive && connected ? t.success : t.textSecondary;
+    final captionColor = alive && connected ? t.success : t.textSecondary;
 
     return CFocusRing(
       radius: ConnectiveTheme.rSm,
@@ -850,8 +870,7 @@ class _SidebarStatusState extends State<_SidebarStatus> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: AnimatedContainer(
-              duration:
-                  ConnectiveMotion.dur(context, ConnectiveMotion.hover),
+              duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
               curve: ConnectiveMotion.standard,
               padding: const EdgeInsets.symmetric(
                 horizontal: ConnectiveTheme.s12,
@@ -941,12 +960,11 @@ class ConnectiveAndroidApp extends StatefulWidget {
       required this.debug});
 
   @override
-  State<ConnectiveAndroidApp> createState() =>
-      _ConnectiveAndroidAppState();
+  State<ConnectiveAndroidApp> createState() => _ConnectiveAndroidAppState();
 }
 
-class _ConnectiveAndroidAppState
-    extends State<ConnectiveAndroidApp> with WidgetsBindingObserver {
+class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
+    with WidgetsBindingObserver {
   int _index = 0;
 
   @override
@@ -966,8 +984,8 @@ class _ConnectiveAndroidAppState
     if (state == AppLifecycleState.resumed) {
       widget.debug.info('Flutter', 'app resumed (VPN session untouched)');
     } else if (state == AppLifecycleState.paused) {
-      widget.debug.info(
-          'Flutter', 'app paused (backgrounded; VPN keeps running)');
+      widget.debug
+          .info('Flutter', 'app paused (backgrounded; VPN keeps running)');
     }
   }
 
@@ -1025,8 +1043,7 @@ class _ConnectiveAndroidAppState
       ),
       AndroidServersPage(store: widget.store),
       AndroidSubscriptionsPage(store: widget.store),
-      AndroidSettingsPage(
-          store: widget.store, bridge: widget.bridge),
+      AndroidSettingsPage(store: widget.store, bridge: widget.bridge),
       LogsPage(store: widget.store),
     ];
     const labels = [
@@ -1060,8 +1077,7 @@ class _ConnectiveAndroidAppState
               listenable: widget.store,
               builder: (context, _) {
                 final s = widget.store.connectionState;
-                final connected =
-                    ConnectionStates.isConnected(s);
+                final connected = ConnectionStates.isConnected(s);
                 final t = ConnectiveTheme.of(context);
                 return Row(
                   children: [
@@ -1080,8 +1096,7 @@ class _ConnectiveAndroidAppState
                       itemBuilder: (_) => const [
                         PopupMenuItem(
                           value: 'close',
-                          child: Text(
-                              'Close app (disconnects VPN)'),
+                          child: Text('Close app (disconnects VPN)'),
                         ),
                       ],
                     ),
