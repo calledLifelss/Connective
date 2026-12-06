@@ -538,7 +538,7 @@ class _MtuField extends StatelessWidget {
           isDense: true,
           contentPadding: EdgeInsets.symmetric(
             horizontal: _fieldPadH,
-            vertical: 9,
+            vertical: ConnectiveTheme.s9,
           ),
           constraints: BoxConstraints(minHeight: _mtuFieldHeight),
         ),
@@ -704,7 +704,7 @@ class _RadioMark extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: Colors.transparent,
+        color: ConnectiveTheme.transparent,
         border: Border.all(
           color: selected ? t.accent : t.border,
           width: _radioBorder,
@@ -767,7 +767,7 @@ class _AppRowState extends State<_AppRow> {
               padding: const EdgeInsets.symmetric(
                 horizontal: ConnectiveTheme.s16,
               ),
-              color: _hover ? t.surfaceHover : Colors.transparent,
+              color: _hover ? t.surfaceHover : ConnectiveTheme.transparent,
               child: Row(
                 children: [
                   _CheckBox(checked: row.selected),
@@ -783,7 +783,7 @@ class _AppRowState extends State<_AppRow> {
                           overflow: TextOverflow.ellipsis,
                           style: t.rowTitle,
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: ConnectiveTheme.s2),
                         Text(
                           caption,
                           maxLines: 1,
@@ -818,7 +818,7 @@ class _CheckBox extends StatelessWidget {
       height: _checkboxSize,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: checked ? t.accent : Colors.transparent,
+        color: checked ? t.accent : ConnectiveTheme.transparent,
         borderRadius: BorderRadius.circular(_checkboxRadius),
         border: Border.all(
           color: checked ? t.accent : t.border,

@@ -49,19 +49,19 @@ class UpdateProgressBar extends StatelessWidget {
           )
         else
           ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
             child: LinearProgressIndicator(
               minHeight: 8,
               color: t.accent,
               backgroundColor: t.neutralChip,
             ),
           ),
-        const SizedBox(height: ConnectiveTheme.s8 - 1),
+        const SizedBox(height: ConnectiveTheme.s7),
         Row(
           children: [
             Icon(Icons.downloading_rounded,
                 size: 12, color: t.textTertiary),
-            const SizedBox(width: ConnectiveTheme.s4 + 1),
+            const SizedBox(width: ConnectiveTheme.s5),
             Expanded(
               child: Text(
                 _detail(),

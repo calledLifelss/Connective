@@ -122,7 +122,7 @@ class CountryFlag extends StatelessWidget {
           size: 20, color: t.textSecondary);
     }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(3),
+      borderRadius: BorderRadius.circular(ConnectiveTheme.rXxs),
       child: Image.asset(
         path,
         width: width,

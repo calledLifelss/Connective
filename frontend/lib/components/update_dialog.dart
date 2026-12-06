@@ -48,10 +48,10 @@ class _Body extends StatelessWidget {
       children: [
         if (info != null) ...[
           Container(
-            padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+            padding: const EdgeInsets.fromLTRB(ConnectiveTheme.s13, ConnectiveTheme.s11, ConnectiveTheme.s13, ConnectiveTheme.s11),
             decoration: BoxDecoration(
               color: t.surfaceHover,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
               border: Border.all(color: t.border),
             ),
             child: Row(
@@ -65,9 +65,9 @@ class _Body extends StatelessWidget {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s10),
                   child: Icon(Icons.arrow_forward_rounded,
-                      size: 15, color: t.accent),
+                      size: 15, color: t.textTertiary),
                 ),
                 Expanded(
                   child: _Version(
@@ -80,24 +80,24 @@ class _Body extends StatelessWidget {
             ),
           ),
           if (info.releaseNotes.isNotEmpty) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: ConnectiveTheme.s14),
             Text("What's new:",
                 style: t.caption.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 7),
+            const SizedBox(height: ConnectiveTheme.s7),
             for (final n in info.releaseNotes)
               Padding(
-                padding: const EdgeInsets.only(bottom: 5),
+                padding: const EdgeInsets.only(bottom: ConnectiveTheme.s5),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
                       width: 4,
                       height: 4,
-                      margin: const EdgeInsets.only(top: 6),
+                      margin: const EdgeInsets.only(top: ConnectiveTheme.s6),
                       decoration: BoxDecoration(
-                          color: t.accent, shape: BoxShape.circle),
+                          color: t.textTertiary, shape: BoxShape.circle),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: ConnectiveTheme.s8),
                     Expanded(
                         child: Text(n,
                             style: t.caption
@@ -106,19 +106,19 @@ class _Body extends StatelessWidget {
                 ),
               ),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: ConnectiveTheme.s8),
           Row(
             children: [
               Icon(Icons.inventory_2_outlined,
                   size: 13, color: t.textTertiary),
-              const SizedBox(width: 6),
+              const SizedBox(width: ConnectiveTheme.s6),
               Text(
                 'Download: ${info.sizeLabel} · ${info.artifactType}',
                 style: t.caption.copyWith(color: t.textTertiary),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: ConnectiveTheme.s14),
         ],
         if (store.updateBusy)
           UpdateProgressBar(state: state, progress: store.updateProgress),
@@ -131,7 +131,7 @@ class _Body extends StatelessWidget {
           ),
         if (state == UpdateStates.restarting)
           _Notice(
-            color: t.accent,
+            color: t.warning,
             icon: Icons.restart_alt_rounded,
             text:
                 'The new version is ready. Close Connective to finish installing — your VPN disconnects — then start it again from the menu.',
@@ -171,11 +171,11 @@ class _Version extends StatelessWidget {
         Text(label,
             style: t.caption.copyWith(
                 fontWeight: FontWeight.w500, color: t.textTertiary)),
-        const SizedBox(height: 2),
+        const SizedBox(height: ConnectiveTheme.s2),
         Text(value,
             overflow: TextOverflow.ellipsis,
             style: t.body.copyWith(
-                fontSize: 14,
+                fontSize: ConnectiveTheme.fs14,
                 fontWeight: FontWeight.w600,
                 fontFeatures: const [FontFeature.tabularFigures()],
                 color: muted ? t.textSecondary : t.textPrimary)),
@@ -196,20 +196,20 @@ class _Notice extends StatelessWidget {
     final t = ConnectiveTheme.of(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(ConnectiveTheme.s12),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
         border: Border.all(color: color.withValues(alpha: 0.22)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: color, size: 17),
-          const SizedBox(width: 9),
+          const SizedBox(width: ConnectiveTheme.s9),
           Expanded(
             child: Text(text,
-                style: t.body.copyWith(fontSize: 12, height: 1.45)),
+                style: t.body.copyWith(fontSize: ConnectiveTheme.fs12, height: 1.45)),
           ),
         ],
       ),

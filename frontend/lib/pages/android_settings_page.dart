@@ -62,7 +62,7 @@ class _AndroidSettingsPageState
         final s = store.settings;
         return ListView(
           key: const Key('android-settings-scroll'),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(ConnectiveTheme.s16),
           children: [
             if (store.lastError != null)
               ErrorBanner(
@@ -131,7 +131,7 @@ class _AndroidSettingsPageState
                   ),
                   Padding(
                     padding:
-                        const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        const EdgeInsets.fromLTRB(ConnectiveTheme.s16, 0, ConnectiveTheme.s16, ConnectiveTheme.s12),
                     child: Text(
                       'No app can bypass the VPN while connected. '
                       'Full device lockdown ("Block connections without '
@@ -144,7 +144,7 @@ class _AndroidSettingsPageState
                   if (_lockdown != null)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
-                          16, 0, 16, 12),
+                          ConnectiveTheme.s16, 0, ConnectiveTheme.s16, ConnectiveTheme.s12),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
@@ -157,7 +157,7 @@ class _AndroidSettingsPageState
                     ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
-                        16, 0, 16, 12),
+                        ConnectiveTheme.s16, 0, ConnectiveTheme.s16, ConnectiveTheme.s12),
                     child: SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
@@ -206,7 +206,7 @@ class _AndroidSettingsPageState
                   if (s.splitMode != 'off') ...[
                     const Divider(height: 1),
                     Padding(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(ConnectiveTheme.s12),
                       child: Row(
                         children: [
                           Expanded(
@@ -224,7 +224,7 @@ class _AndroidSettingsPageState
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: ConnectiveTheme.s8),
                           FilledButton(
                             onPressed: () async {
                               final v = _pkgCtrl.text
@@ -266,7 +266,7 @@ class _AndroidSettingsPageState
                     Padding(
                       padding:
                           const EdgeInsets.fromLTRB(
-                              12, 0, 12, 12),
+                              ConnectiveTheme.s12, 0, ConnectiveTheme.s12, ConnectiveTheme.s12),
                       child: SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
@@ -286,7 +286,7 @@ class _AndroidSettingsPageState
                     if (_loadingApps)
                       const Padding(
                         padding:
-                            EdgeInsets.only(bottom: 12),
+                            EdgeInsets.only(bottom: ConnectiveTheme.s12),
                         child:
                             CircularProgressIndicator(),
                       ),
@@ -306,11 +306,11 @@ class _AndroidSettingsPageState
                       ),
                     const Padding(
                       padding: EdgeInsets.fromLTRB(
-                          16, 0, 16, 12),
+                          ConnectiveTheme.s16, 0, ConnectiveTheme.s16, ConnectiveTheme.s12),
                       child: Text(
                         'Only launchable apps are listed (no broad package-visibility permission). Any package can still be added by name above.',
                         style: TextStyle(
-                            fontSize: 12,
+                            fontSize: ConnectiveTheme.fs12,
                             color: ConnectiveTheme
                                 .textSecondary),
                       ),
@@ -366,7 +366,7 @@ class _AndroidSettingsPageState
             const SectionHeader(title: 'ABOUT THIS PROTOTYPE'),
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(ConnectiveTheme.s16),
                 child: Text(
                   'No boot auto-connect. No self-update. '
                   'Settings apply on the next connect while connected.',

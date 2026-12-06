@@ -180,12 +180,22 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // Radii (spec section 1)
   // ---------------------------------------------------------------------------
 
+  static const double rXxs = 3;
+  static const double rCheck = 5;
   static const double rXs = 6;
   static const double rSm = 8;
+  static const double rFocus = 9;
   static const double rMd = 10;
   static const double rLg = 14;
   static const double rXl = 16;
   static const double rPill = 999;
+
+  /// Fully transparent, so no widget file needs a raw colour literal.
+  static const Color transparent = Color(0x00000000);
+
+  /// Neutral shade for hairlines drawn over photographic content (flags),
+  /// where a palette colour would not stay neutral in both themes.
+  static const Color photoBorder = Color(0xFF000000);
 
   /// Focus ring geometry (spec section 1): 2px accent at 45% alpha, offset 2.
   static const double focusRingWidth = 2;
@@ -195,13 +205,49 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // Spacing scale: 4px base (spec section 1)
   // ---------------------------------------------------------------------------
 
+  static const double s1 = 1;
+  static const double s2 = 2;
+  static const double s3 = 3;
   static const double s4 = 4;
+  static const double s5 = 5;
+  static const double s6 = 6;
+  static const double s7 = 7;
   static const double s8 = 8;
+  static const double s9 = 9;
+  static const double s10 = 10;
+  static const double s11 = 11;
   static const double s12 = 12;
+  static const double s13 = 13;
+  static const double s14 = 14;
+  static const double s15 = 15;
   static const double s16 = 16;
+  static const double s18 = 18;
   static const double s20 = 20;
   static const double s24 = 24;
+  static const double s28 = 28;
   static const double s32 = 32;
+  static const double s36 = 36;
+
+  // ---------------------------------------------------------------------------
+  // Type scale (logical pixels). Widgets must not hard-code font sizes; use
+  // these constants, or a semantic text style from the getters below.
+  // ---------------------------------------------------------------------------
+
+  static const double fs0 = 0;
+  static const double fs10 = 10;
+  static const double fs10_5 = 10.5;
+  static const double fs11 = 11;
+  static const double fs11_5 = 11.5;
+  static const double fs12 = 12;
+  static const double fs12_5 = 12.5;
+  static const double fs13 = 13;
+  static const double fs13_5 = 13.5;
+  static const double fs14 = 14;
+  static const double fs15 = 15;
+  static const double fs16 = 16;
+  static const double fs18 = 18;
+  static const double fs20 = 20;
+  static const double fs22 = 22;
 
   // ---------------------------------------------------------------------------
   // Layout metrics shared by the shell and pages (spec sections 0 and 2).
@@ -465,7 +511,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
           );
 
     const buttonTextStyle = TextStyle(
-      fontSize: 13,
+      fontSize: fs13,
       fontWeight: FontWeight.w500,
       fontFamily: _textFamily,
       fontFamilyFallback: _textFallback,
@@ -505,7 +551,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       cardTheme: CardThemeData(
         color: t.surface,
         elevation: 0,
-        margin: const EdgeInsets.symmetric(vertical: 6),
+        margin: const EdgeInsets.symmetric(vertical: s6),
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(rLg),
@@ -518,25 +564,25 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         isDense: true,
         hintStyle: TextStyle(
           color: t.textTertiary,
-          fontSize: 13,
+          fontSize: fs13,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
         labelStyle: TextStyle(
           color: t.textSecondary,
-          fontSize: 13,
+          fontSize: fs13,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
         floatingLabelStyle: TextStyle(
           color: t.accent,
-          fontSize: 13,
+          fontSize: fs13,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
         errorStyle: TextStyle(
           color: t.danger,
-          fontSize: 12,
+          fontSize: fs12,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
@@ -591,7 +637,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
           shadowColor: WidgetStateProperty.all(Colors.transparent),
           textStyle: WidgetStateProperty.all(buttonTextStyle),
           padding: WidgetStateProperty.all(
-            const EdgeInsets.symmetric(horizontal: 14, vertical: s8),
+            const EdgeInsets.symmetric(horizontal: s14, vertical: s8),
           ),
           minimumSize: WidgetStateProperty.all(const Size(0, 36)),
           shape: WidgetStateProperty.all(
@@ -627,7 +673,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
           elevation: WidgetStateProperty.all(0),
           textStyle: WidgetStateProperty.all(buttonTextStyle),
           padding: WidgetStateProperty.all(
-            const EdgeInsets.symmetric(horizontal: 14, vertical: s8),
+            const EdgeInsets.symmetric(horizontal: s14, vertical: s8),
           ),
           minimumSize: WidgetStateProperty.all(const Size(0, 36)),
           shape: WidgetStateProperty.all(
@@ -711,28 +757,28 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         }),
         checkColor: WidgetStateProperty.all(t.onAccent),
         side: BorderSide(color: t.border, width: 1.5),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(rCheck)),
         overlayColor: WidgetStateProperty.all(Colors.transparent),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: t.surface,
         surfaceTintColor: Colors.transparent,
-        elevation: 24,
-        shadowColor: const Color(0x24101828),
+        elevation: 0,
+        shadowColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(rXl),
           side: BorderSide(color: t.border, width: 1),
         ),
         titleTextStyle: TextStyle(
           color: t.textPrimary,
-          fontSize: 16,
+          fontSize: fs16,
           fontWeight: FontWeight.w600,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
         contentTextStyle: TextStyle(
           color: t.textSecondary,
-          fontSize: 13,
+          fontSize: fs13,
           height: 18 / 13,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
@@ -741,15 +787,15 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       popupMenuTheme: PopupMenuThemeData(
         color: t.surface,
         surfaceTintColor: Colors.transparent,
-        elevation: 8,
-        shadowColor: const Color(0x1A101828),
+        elevation: 0,
+        shadowColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(rMd),
           side: BorderSide(color: t.border, width: 1),
         ),
         textStyle: TextStyle(
           color: t.textPrimary,
-          fontSize: 13,
+          fontSize: fs13,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
@@ -762,7 +808,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         ),
         textStyle: TextStyle(
           color: t.textPrimary,
-          fontSize: 12,
+          fontSize: fs12,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
@@ -785,7 +831,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         backgroundColor: t.surface,
         contentTextStyle: TextStyle(
           color: t.textPrimary,
-          fontSize: 13,
+          fontSize: fs13,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
@@ -805,7 +851,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: t.textPrimary,
-          fontSize: 16,
+          fontSize: fs16,
           fontWeight: FontWeight.w600,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
@@ -817,14 +863,14 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         unselectedIconTheme: IconThemeData(color: t.textSecondary, size: 18),
         selectedLabelTextStyle: TextStyle(
           color: t.accent,
-          fontSize: 13,
+          fontSize: fs13,
           fontWeight: FontWeight.w500,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
         ),
         unselectedLabelTextStyle: TextStyle(
           color: t.textSecondary,
-          fontSize: 13,
+          fontSize: fs13,
           fontWeight: FontWeight.w500,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
@@ -837,7 +883,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           return TextStyle(
-            fontSize: 11,
+            fontSize: fs11,
             fontWeight: FontWeight.w500,
             color: states.contains(WidgetState.selected)
                 ? t.accent
@@ -860,10 +906,10 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         selectedItemColor: t.accent,
         unselectedItemColor: t.textSecondary,
         selectedLabelStyle: const TextStyle(
-          fontSize: 11,
+          fontSize: fs11,
           fontWeight: FontWeight.w500,
         ),
-        unselectedLabelStyle: const TextStyle(fontSize: 11),
+        unselectedLabelStyle: const TextStyle(fontSize: fs11),
         type: BottomNavigationBarType.fixed,
         elevation: 0,
       ),
@@ -882,7 +928,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         hintStyle: WidgetStateProperty.all(
           TextStyle(
             color: t.textTertiary,
-            fontSize: 13,
+            fontSize: fs13,
             fontFamily: _textFamily,
             fontFamilyFallback: _textFallback,
           ),
@@ -890,7 +936,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         textStyle: WidgetStateProperty.all(
           TextStyle(
             color: t.textPrimary,
-            fontSize: 13,
+            fontSize: fs13,
             fontFamily: _textFamily,
             fontFamilyFallback: _textFallback,
           ),
@@ -1010,11 +1056,6 @@ extension ConnectiveThemeTokens on ConnectiveTheme {
   /// Keyboard focus ring: accent at 45% alpha (spec section 1).
   Color get focusRing => _accent.withValues(alpha: 0.45);
 
-  /// Dialog shadow: rgba(16,24,40,0.14), 0 8 24 (spec section 7).
-  Color get dialogShadow => const Color(0x24101828);
-
-  /// Popup-menu / tooltip shadow: rgba(16,24,40,0.10).
-  Color get popupShadow => const Color(0x1A101828);
 }
 
 /// Motion tokens (spec section 9.1 and 9.2). Every duration and curve used by

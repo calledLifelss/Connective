@@ -89,7 +89,7 @@ Future<T?> showConnectiveDialog<T>({
     barrierDismissible: barrierDismissible,
     barrierLabel:
         MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.transparent,
+    barrierColor: ConnectiveTheme.transparent,
     transitionDuration:
         reduce ? Duration.zero : ConnectiveMotion.dialogEnter,
     pageBuilder: (dialogContext, _, __) => builder(dialogContext),
@@ -572,7 +572,7 @@ class _CRowState extends State<CRow> {
         ? t.accentTint
         : showHover
             ? t.surfaceHover
-            : Colors.transparent;
+            : ConnectiveTheme.transparent;
     final iconColor = widget.selected ? t.accent : t.textSecondary;
 
     final content = Padding(
@@ -832,7 +832,7 @@ class _CSegmentedState<T> extends State<CSegmented<T>>
                             decoration: BoxDecoration(
                               color: t.surface,
                               borderRadius: BorderRadius.circular(
-                                ConnectiveTheme.rSm + 1,
+                                ConnectiveTheme.rFocus,
                               ),
                               border: Border.all(color: t.border, width: 1),
                             ),
@@ -858,7 +858,7 @@ class _CSegmentedState<T> extends State<CSegmented<T>>
     final selected = item.value == widget.value;
     final color = selected ? t.accent : t.textSecondary;
     return CFocusRing(
-      radius: ConnectiveTheme.rSm + 1,
+      radius: ConnectiveTheme.rFocus,
       onActivate: () => widget.onChanged(item.value),
       child: Semantics(
         button: true,
@@ -929,10 +929,10 @@ class CChip extends StatelessWidget {
               height: _chipHeight,
               padding: const EdgeInsets.symmetric(horizontal: _chipPadH),
               decoration: BoxDecoration(
-                color: selected ? t.accentTint : Colors.transparent,
+                color: selected ? t.accentTint : ConnectiveTheme.transparent,
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
                 border: Border.all(
-                  color: selected ? Colors.transparent : t.border,
+                  color: selected ? ConnectiveTheme.transparent : t.border,
                   width: 1,
                 ),
               ),
@@ -1072,7 +1072,7 @@ class _CButtonState extends State<CButton> {
         background =
             _pressed ? t.accentPressed : (_hover ? t.accentHover : t.accent);
         foreground = t.onAccent;
-        borderColor = Colors.transparent;
+        borderColor = ConnectiveTheme.transparent;
         break;
       case CButtonVariant.secondary:
         background =
@@ -1081,10 +1081,10 @@ class _CButtonState extends State<CButton> {
         borderColor = t.border;
         break;
       case CButtonVariant.text:
-        background = Colors.transparent;
+        background = ConnectiveTheme.transparent;
         foreground =
             _pressed ? t.accentPressed : (_hover ? t.accentHover : t.accent);
-        borderColor = Colors.transparent;
+        borderColor = ConnectiveTheme.transparent;
         break;
     }
 
@@ -1196,7 +1196,7 @@ class _CIconButtonState extends State<CIconButton> {
         widget.iconColor ?? (widget.tinted ? t.accent : t.textSecondary);
     final background = widget.tinted
         ? t.accentTint
-        : (_hover && enabled ? t.surfaceHover : Colors.transparent);
+        : (_hover && enabled ? t.surfaceHover : ConnectiveTheme.transparent);
 
     final button = CFocusRing(
       radius: ConnectiveTheme.rSm,
@@ -1374,9 +1374,9 @@ class _CFieldState extends State<CField> {
                       labelText: widget.inputLabel,
                       floatingLabelBehavior: FloatingLabelBehavior.never,
                       labelStyle: const TextStyle(
-                        fontSize: 0,
+                        fontSize: ConnectiveTheme.fs0,
                         height: 0,
-                        color: Colors.transparent,
+                        color: ConnectiveTheme.transparent,
                       ),
                     ),
                   ),
@@ -1474,7 +1474,8 @@ class CFlag extends StatelessWidget {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(_flagRadius),
                     border: Border.all(
-                      color: Colors.black.withValues(alpha: _flagBorderAlpha),
+                      color: ConnectiveTheme.photoBorder
+                          .withValues(alpha: _flagBorderAlpha),
                       width: 1,
                     ),
                   ),
@@ -1498,29 +1499,32 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(
+        horizontal: ConnectiveTheme.s10,
+        vertical: ConnectiveTheme.s4,
+      ),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
         border: Border.all(color: color.withValues(alpha: 0.24)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 5,
-            height: 5,
+            width: ConnectiveTheme.rCheck,
+            height: ConnectiveTheme.rCheck,
             decoration: BoxDecoration(
               color: color,
               shape: BoxShape.circle,
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: ConnectiveTheme.s6),
           Text(
             label,
             style: TextStyle(
               color: color,
-              fontSize: 11,
+              fontSize: ConnectiveTheme.fs11,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -1550,23 +1554,26 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 9),
+      padding: const EdgeInsets.only(
+        top: ConnectiveTheme.s18,
+        bottom: ConnectiveTheme.s8,
+      ),
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 14, color: t.accent),
-            const SizedBox(width: 7),
+            Icon(icon, size: ConnectiveTheme.s14, color: t.textTertiary),
+            const SizedBox(width: ConnectiveTheme.s8),
           ] else ...[
             Container(
-              width: 12,
+              width: ConnectiveTheme.s12,
               height: 1,
-              color: t.accent,
+              color: t.border,
             ),
-            const SizedBox(width: 7),
+            const SizedBox(width: ConnectiveTheme.s8),
           ],
           Text(title, style: t.sectionLabel),
           if (count != null) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: ConnectiveTheme.s8),
             Text(
               count!,
               style: t.caption.copyWith(color: t.textTertiary),
@@ -1592,17 +1599,22 @@ class ErrorBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: ConnectiveTheme.s10),
       decoration: BoxDecoration(
         color: t.dangerTint,
         borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
         border: Border.all(color: t.danger.withValues(alpha: 0.32)),
       ),
-      padding: const EdgeInsets.fromLTRB(13, 9, 7, 9),
+      padding: const EdgeInsets.fromLTRB(
+        ConnectiveTheme.s12,
+        ConnectiveTheme.s8,
+        ConnectiveTheme.s8,
+        ConnectiveTheme.s8,
+      ),
       child: Row(
         children: [
           Icon(Icons.error_outline, color: t.danger, size: 18),
-          const SizedBox(width: 10),
+          const SizedBox(width: ConnectiveTheme.s10),
           Expanded(
               child: Text(message,
                   style: t.body.copyWith(color: t.textPrimary))),
@@ -1627,19 +1639,19 @@ class LoadingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 18),
+      padding: const EdgeInsets.symmetric(vertical: ConnectiveTheme.s18),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           SizedBox(
-            width: 15,
-            height: 15,
+            width: ConnectiveTheme.s15,
+            height: ConnectiveTheme.s15,
             child: CircularProgressIndicator(
               strokeWidth: 2,
               color: t.accent,
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: ConnectiveTheme.s10),
           Text(label, style: t.caption.copyWith(color: t.textSecondary)),
         ],
       ),
@@ -1666,8 +1678,8 @@ class ToneBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+      margin: const EdgeInsets.only(bottom: ConnectiveTheme.s10),
+      padding: const EdgeInsets.fromLTRB(ConnectiveTheme.s14, ConnectiveTheme.s11, ConnectiveTheme.s12, ConnectiveTheme.s11),
       decoration: BoxDecoration(
         color: tone.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
@@ -1676,7 +1688,7 @@ class ToneBanner extends StatelessWidget {
       child: Row(
         children: [
           Icon(icon, color: tone, size: 18),
-          const SizedBox(width: 10),
+          const SizedBox(width: ConnectiveTheme.s10),
           Expanded(
               child: Text(message,
                   style: t.body.copyWith(color: t.textPrimary))),
@@ -1720,10 +1732,10 @@ class HealthBadge extends StatelessWidget {
     return Semantics(
       label: 'Health: $label',
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 8, vertical: 3),
+        padding: EdgeInsets.symmetric(horizontal: compact ? ConnectiveTheme.s7 : ConnectiveTheme.s8, vertical: ConnectiveTheme.s3),
         decoration: BoxDecoration(
           color: c.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
           border: Border.all(color: c.withValues(alpha: 0.20)),
         ),
         child: Row(
@@ -1734,7 +1746,7 @@ class HealthBadge extends StatelessWidget {
               height: 5,
               decoration: BoxDecoration(color: c, shape: BoxShape.circle),
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: ConnectiveTheme.s5),
             Text(
               label,
               style: TextStyle(
@@ -2039,13 +2051,6 @@ class _TrafficGraphState extends State<TrafficGraph>
             color: t.surface,
             borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
             border: Border.all(color: t.border, width: 1),
-            boxShadow: [
-              BoxShadow(
-                color: t.textPrimary.withValues(alpha: 0.08),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(

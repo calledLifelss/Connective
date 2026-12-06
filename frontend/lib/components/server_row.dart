@@ -59,7 +59,7 @@ class _ServerRowState extends State<ServerRow> {
                 ? t.accentTint
                 : _hover
                     ? t.surfaceHover
-                    : Colors.transparent;
+                    : ConnectiveTheme.transparent;
 
         return CFocusRing(
           radius: ConnectiveTheme.rSm,
@@ -140,7 +140,7 @@ class _ServerRowState extends State<ServerRow> {
                                         Text(
                                           'SELECTED',
                                           style: t.caption.copyWith(
-                                            fontSize: 10,
+                                            fontSize: ConnectiveTheme.fs10,
                                             fontWeight: FontWeight.w600,
                                             color: t.accent,
                                           ),
@@ -148,7 +148,7 @@ class _ServerRowState extends State<ServerRow> {
                                       ],
                                     ],
                                   ),
-                                  const SizedBox(height: 2),
+                                  const SizedBox(height: ConnectiveTheme.s2),
                                   Text(
                                     _subline(server, widget.subscriptionName),
                                     maxLines: 1,
@@ -229,7 +229,7 @@ class _ServerRowState extends State<ServerRow> {
           const SizedBox(height: ConnectiveTheme.s8),
           for (final row in server.detailRows())
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
+              padding: const EdgeInsets.symmetric(vertical: ConnectiveTheme.s2),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -286,8 +286,8 @@ class _ServerRowState extends State<ServerRow> {
                   tooltip: 'More actions',
                   onSelected: (v) => _action(context, v),
                   color: t.surface,
-                  elevation: 4,
-                  shadowColor: t.popupShadow,
+                  elevation: 0,
+                  shadowColor: ConnectiveTheme.transparent,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
                     side: BorderSide(color: t.border),
@@ -479,8 +479,8 @@ class _Latency extends StatelessWidget {
         child: Align(
           alignment: Alignment.centerRight,
           child: SizedBox(
-            width: 12,
-            height: 12,
+            width: ConnectiveTheme.s12,
+            height: ConnectiveTheme.s12,
             child: CircularProgressIndicator(
               strokeWidth: 1.5,
               color: t.textTertiary,
@@ -507,7 +507,7 @@ class _Latency extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: t.caption.copyWith(
-            fontSize: 12,
+            fontSize: ConnectiveTheme.fs12,
             fontFeatures: const [FontFeature.tabularFigures()],
             color: color,
           ),
@@ -553,7 +553,7 @@ class _HealthTag extends StatelessWidget {
     }
     return Container(
       height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s6),
       decoration: BoxDecoration(
         color: t.neutralChip,
         borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
@@ -566,11 +566,11 @@ class _HealthTag extends StatelessWidget {
             height: 5,
             decoration: BoxDecoration(color: tone, shape: BoxShape.circle),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: ConnectiveTheme.s4),
           Text(
             label,
             style: t.caption.copyWith(
-              fontSize: 10.5,
+              fontSize: ConnectiveTheme.fs10_5,
               color: t.textSecondary,
             ),
           ),
@@ -592,6 +592,6 @@ class StatusDot extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(label,
         style: TextStyle(
-            color: color, fontSize: 11, fontWeight: FontWeight.w500));
+            color: color, fontSize: ConnectiveTheme.fs11, fontWeight: FontWeight.w500));
   }
 }

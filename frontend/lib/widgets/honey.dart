@@ -66,7 +66,7 @@ class HoneyDialog extends StatelessWidget {
     final t = ConnectiveTheme.of(context);
     final size = MediaQuery.sizeOf(context);
     return Dialog(
-      backgroundColor: Colors.transparent,
+      backgroundColor: ConnectiveTheme.transparent,
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(
         horizontal: ConnectiveTheme.s24,
@@ -82,13 +82,6 @@ class HoneyDialog extends StatelessWidget {
             color: t.surface,
             borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
             border: Border.all(color: t.border, width: 1),
-            boxShadow: [
-              BoxShadow(
-                color: t.dialogShadow,
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
@@ -109,11 +102,11 @@ class HoneyDialog extends StatelessWidget {
                         height: 32,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: t.accentTint,
+                          color: t.surfaceHover,
                           borderRadius:
                               BorderRadius.circular(ConnectiveTheme.rMd),
                         ),
-                        child: Icon(icon, size: 18, color: t.accent),
+                        child: Icon(icon, size: 18, color: t.textSecondary),
                       ),
                       const SizedBox(width: ConnectiveTheme.s12),
                       Expanded(
@@ -126,13 +119,13 @@ class HoneyDialog extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.body.copyWith(
-                                fontSize: 16,
+                                fontSize: ConnectiveTheme.fs16,
                                 fontWeight: FontWeight.w600,
                                 color: t.textPrimary,
                               ),
                             ),
                             if (subtitle != null) ...[
-                              const SizedBox(height: 2),
+                              const SizedBox(height: ConnectiveTheme.s2),
                               Text(
                                 subtitle!,
                                 maxLines: 1,

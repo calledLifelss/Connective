@@ -34,7 +34,7 @@ class _AndroidServersPageState extends State<AndroidServersPage> {
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.fromLTRB(ConnectiveTheme.s16, ConnectiveTheme.s12, ConnectiveTheme.s16, 0),
               child: Column(
                 children: [
                   if (store.lastError != null)
@@ -61,7 +61,7 @@ class _AndroidServersPageState extends State<AndroidServersPage> {
                     onChanged: (v) =>
                         setState(() => _query = v),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: ConnectiveTheme.s8),
                   Row(
                     children: [
                       Expanded(
@@ -80,7 +80,7 @@ class _AndroidServersPageState extends State<AndroidServersPage> {
                               : 'Test all'),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: ConnectiveTheme.s8),
                       Expanded(
                         child: OutlinedButton.icon(
                           key: const Key(
@@ -111,7 +111,7 @@ class _AndroidServersPageState extends State<AndroidServersPage> {
                     )
                   : ListView.builder(
                       padding:
-                          const EdgeInsets.all(16),
+                          const EdgeInsets.all(ConnectiveTheme.s16),
                       itemCount: servers.length,
                       itemBuilder: (context, i) {
                         final s = servers[i];
@@ -148,7 +148,7 @@ class AndroidSubscriptionsPage extends StatelessWidget {
           children: [
             Padding(
               padding:
-                  const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  const EdgeInsets.fromLTRB(ConnectiveTheme.s16, ConnectiveTheme.s12, ConnectiveTheme.s16, 0),
               child: Column(
                 children: [
                   if (store.lastError != null)
@@ -173,7 +173,7 @@ class AndroidSubscriptionsPage extends StatelessWidget {
                               'Update all'),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: ConnectiveTheme.s8),
                       Expanded(
                         child: OutlinedButton.icon(
                           key: const Key(
@@ -205,7 +205,7 @@ class AndroidSubscriptionsPage extends StatelessWidget {
                     )
                   : ListView.builder(
                       padding:
-                          const EdgeInsets.all(16),
+                          const EdgeInsets.all(ConnectiveTheme.s16),
                       itemCount: subs.length,
                       itemBuilder: (context, i) {
                         final sub = subs[i];

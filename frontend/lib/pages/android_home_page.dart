@@ -154,7 +154,7 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
           onRefresh: () => store.refreshAll(),
           child: ListView(
             key: const Key('android-home-scroll'),
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(ConnectiveTheme.s16),
             children: [
               if (store.lastError != null)
                 ErrorBanner(
@@ -193,13 +193,13 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
               // Status hero.
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(ConnectiveTheme.s20),
                   child: Column(
                     children: [
                       StatusBadge(
                           label: ConnectionStates.label(state),
                           color: dot),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: ConnectiveTheme.s12),
                       Text(
                         connected
                             ? (store.activeServer?.displayName ??
@@ -208,20 +208,20 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                                 ? target.displayName
                                 : 'No server selected'),
                         style: const TextStyle(
-                            fontSize: 18,
+                            fontSize: ConnectiveTheme.fs18,
                             fontWeight: FontWeight.w600),
                         textAlign: TextAlign.center,
                       ),
                       if (store.headerLatency.isNotEmpty)
                         Padding(
                           padding:
-                              const EdgeInsets.only(top: 4),
+                              const EdgeInsets.only(top: ConnectiveTheme.s4),
                           child: Text(
                             store.headerLatency,
                             style: t.caption.copyWith(color: t.textSecondary),
                           ),
                         ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: ConnectiveTheme.s16),
                       SizedBox(
                         width: double.infinity,
                         height: 52,
@@ -233,8 +233,8 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                               : _onConnectPressed,
                           icon: busy
                               ? SizedBox(
-                                  width: 18,
-                                  height: 18,
+                                  width: ConnectiveTheme.s18,
+                                  height: ConnectiveTheme.s18,
                                   child: CircularProgressIndicator(
                                       strokeWidth: 2, color: t.onAccent))
                               : Icon(connected
@@ -245,12 +245,12 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                                   ? 'Disconnect'
                                   : 'Connect',
                               style: const TextStyle(
-                                  fontSize: 16)),
+                                  fontSize: ConnectiveTheme.fs16)),
                         ),
                       ),
                       if (!_vpnGranted && !connected)
                         Padding(
-                          padding: const EdgeInsets.only(top: 8),
+                          padding: const EdgeInsets.only(top: ConnectiveTheme.s8),
                           child: Text(
                             'First connect asks for Android VPN permission.',
                             style:
@@ -283,7 +283,7 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
               if (state == ConnectionStates.error)
                 Padding(
                   padding:
-                      const EdgeInsets.only(top: 8),
+                      const EdgeInsets.only(top: ConnectiveTheme.s8),
                   child: Text(
                     'Last error: ${store.lastError ?? 'see Logs'}',
                     style: t.caption.copyWith(color: t.danger),
@@ -308,7 +308,7 @@ class _StatsCard extends StatelessWidget {
     final s = store.stats;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(ConnectiveTheme.s16),
         child: Row(
           mainAxisAlignment:
               MainAxisAlignment.spaceAround,
@@ -327,7 +327,7 @@ class _StatsCard extends StatelessWidget {
       children: [
         Text('$icon $value',
             style: t.body.copyWith(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 2),
+        const SizedBox(height: ConnectiveTheme.s2),
         Text(label,
             style: t.caption.copyWith(color: t.textSecondary)),
       ],

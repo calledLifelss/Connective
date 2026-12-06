@@ -270,8 +270,10 @@ class SettingsPage extends StatelessWidget {
     return _section(context, 'Appearance', [
       Padding(
         padding: const EdgeInsets.all(ConnectiveTheme.s16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Wrap(
+          spacing: _tileGap,
+          runSpacing: _tileGap,
+          crossAxisAlignment: WrapCrossAlignment.start,
           children: [
             _ThemeTile(
               previewTheme: ConnectiveTheme.light(),
@@ -280,7 +282,6 @@ class SettingsPage extends StatelessWidget {
               selected: s.theme == 'light',
               onTap: () => store.updateSettings(s.copyWith(theme: 'light')),
             ),
-            const SizedBox(width: _tileGap),
             _ThemeTile(
               previewTheme: ConnectiveTheme.dark(),
               label: 'Dark theme',
@@ -628,7 +629,7 @@ class _ThemeTile extends StatelessWidget {
                       color: t.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: ConnectiveTheme.s2),
                   Text(caption, style: t.caption),
                 ],
               ),
@@ -728,8 +729,8 @@ class _UpdateChannelMenu extends StatelessWidget {
         onSelected: (v) =>
             store.updateSettings(store.settings.copyWith(updateChannel: v)),
         color: t.surface,
-        elevation: 4,
-        shadowColor: Theme.of(context).popupMenuTheme.shadowColor,
+        elevation: 0,
+        shadowColor: ConnectiveTheme.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
           side: BorderSide(color: t.border),
@@ -753,7 +754,7 @@ class _UpdateChannelMenu extends StatelessWidget {
               Text(
                 label,
                 style: t.body.copyWith(
-                  fontSize: 13,
+                  fontSize: ConnectiveTheme.fs13,
                   fontWeight: FontWeight.w500,
                   color: t.textPrimary,
                 ),
@@ -810,7 +811,7 @@ class _UpToDateActionState extends State<_UpToDateAction> {
               duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
               curve: ConnectiveMotion.standard,
               height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s14),
               decoration: BoxDecoration(
                 color: _pressed
                     ? t.surfacePressed
@@ -821,18 +822,26 @@ class _UpToDateActionState extends State<_UpToDateAction> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    'Check for updates — ',
-                    style: t.buttonText.copyWith(color: t.textPrimary),
+                  Flexible(
+                    child: Text(
+                      'Check for updates — ',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.buttonText.copyWith(color: t.textPrimary),
+                    ),
                   ),
                   _DrawCheck(
                     size: SettingsPage._updateCheckIcon,
                     color: t.success,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    'Up to date',
-                    style: t.buttonText.copyWith(color: t.success),
+                  const SizedBox(width: ConnectiveTheme.s4),
+                  Flexible(
+                    child: Text(
+                      'Up to date',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.buttonText.copyWith(color: t.success),
+                    ),
                   ),
                 ],
               ),
@@ -935,13 +944,13 @@ class _SettingsField extends StatelessWidget {
         onTap: onTap,
         cursorColor: t.accent,
         style: mono
-            ? t.logText.copyWith(fontSize: 12)
+            ? t.logText.copyWith(fontSize: ConnectiveTheme.fs12)
             : t.body.copyWith(color: t.textPrimary),
         decoration: InputDecoration(
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: SettingsPage._fieldPadH,
-            vertical: 9,
+            vertical: ConnectiveTheme.s9,
           ),
           constraints: const BoxConstraints(
             minHeight: SettingsPage._fieldHeight,

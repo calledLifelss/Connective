@@ -153,45 +153,76 @@ class _LogsPageState extends State<LogsPage> {
   }
 
   Widget _header(ConnectiveTheme t, AppStore store, List<LogEntry> entries) {
-    return SizedBox(
-      height: _headerHeight,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: _headerPadH),
-        child: Row(
+    final status = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _LogLiveDot(active: store.backendAlive, size: _liveDot),
+        const SizedBox(width: _liveDot),
+        Text(
+          'Live',
+          style: t.caption.copyWith(
+            fontWeight: FontWeight.w600,
+            color: t.textSecondary,
+          ),
+        ),
+        const SizedBox(width: ConnectiveTheme.s12),
+        Text(
+          '${entries.length} '
+          '${entries.length == 1 ? 'entry' : 'entries'}',
+          style: t.caption.copyWith(color: t.textTertiary),
+        ),
+      ],
+    );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _LevelFilter(store: store),
+        const SizedBox(width: _headerGap),
+        CIconButton(
+          icon: Icons.copy_rounded,
+          tooltip: 'Copy visible',
+          onPressed: () => _copy(entries),
+        ),
+        const SizedBox(width: ConnectiveTheme.s4),
+        CIconButton(
+          icon: Icons.delete_outline_rounded,
+          tooltip: 'Clear',
+          onPressed: () => store.clearLogs(),
+        ),
+      ],
+    );
+    return LayoutBuilder(builder: (context, box) {
+      // The status and the level/actions cluster need ~360px with the
+      // bundled deterministic font. Below that, stack them instead of
+      // clipping the clear button.
+      if (box.maxWidth >= 460) {
+        return SizedBox(
+          height: _headerHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: _headerPadH),
+            child: Row(
+              children: [status, const Spacer(), actions],
+            ),
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          _headerPadH,
+          ConnectiveTheme.s8,
+          _headerPadH,
+          ConnectiveTheme.s8,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _LogLiveDot(active: store.backendAlive, size: _liveDot),
-            const SizedBox(width: _liveDot),
-            Text(
-              'Live',
-              style: t.caption.copyWith(
-                fontWeight: FontWeight.w600,
-                color: t.textSecondary,
-              ),
-            ),
-            const SizedBox(width: ConnectiveTheme.s12),
-            Text(
-              '${entries.length} '
-              '${entries.length == 1 ? 'entry' : 'entries'}',
-              style: t.caption.copyWith(color: t.textTertiary),
-            ),
-            const Spacer(),
-            _LevelFilter(store: store),
-            const SizedBox(width: _headerGap),
-            CIconButton(
-              icon: Icons.copy_rounded,
-              tooltip: 'Copy visible',
-              onPressed: () => _copy(entries),
-            ),
-            const SizedBox(width: ConnectiveTheme.s4),
-            CIconButton(
-              icon: Icons.delete_outline_rounded,
-              tooltip: 'Clear',
-              onPressed: () => store.clearLogs(),
-            ),
+            status,
+            const SizedBox(height: ConnectiveTheme.s8),
+            Align(alignment: Alignment.centerRight, child: actions),
           ],
         ),
-      ),
-    );
+      );
+    });
   }
 
   Future<void> _copy(List<LogEntry> entries) async {
@@ -377,7 +408,7 @@ class _LogRowState extends State<_LogRow> {
           horizontal: _rowPadH,
           vertical: _rowPadV,
         ),
-        color: _hover ? t.surfaceHover : Colors.transparent,
+        color: _hover ? t.surfaceHover : ConnectiveTheme.transparent,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -439,7 +470,7 @@ class _LogRowState extends State<_LogRow> {
 
   static (Color, Color) _levelColors(ConnectiveTheme t, int level) {
     return switch (level) {
-      1 => (t.accentTint, t.accent),
+      1 => (t.neutralChip, t.textPrimary),
       2 => (t.warningTint, t.warning),
       3 => (t.dangerTint, t.danger),
       _ => (t.neutralChip, t.textSecondary),

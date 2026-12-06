@@ -70,11 +70,11 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
         final content = AnimatedContainer(
           duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
           curve: ConnectiveMotion.standard,
-          color: _hover ? t.surfaceHover : Colors.transparent,
+          color: _hover ? t.surfaceHover : ConnectiveTheme.transparent,
           constraints: const BoxConstraints(minHeight: 64),
           padding: const EdgeInsets.symmetric(
             horizontal: ConnectiveTheme.s16,
-            vertical: ConnectiveTheme.s12 - 2,
+            vertical: ConnectiveTheme.s10,
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -90,7 +90,7 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                 child: Text(
                   initial,
                   style: t.body.copyWith(
-                    fontSize: 14,
+                    fontSize: ConnectiveTheme.fs14,
                     fontWeight: FontWeight.w600,
                     color: t.textSecondary,
                   ),
@@ -121,7 +121,7 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                           '$count servers',
                           style: t.caption.copyWith(color: t.textTertiary),
                         ),
-                        const SizedBox(width: ConnectiveTheme.s4 + 2),
+                        const SizedBox(width: ConnectiveTheme.s6),
                         Tooltip(
                           message: infoTip,
                           child: Icon(
@@ -140,7 +140,7 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                       TrafficBar(traffic: traffic),
                     ],
                     if (expiry.isNotEmpty) ...[
-                      const SizedBox(height: ConnectiveTheme.s4 - 2),
+                      const SizedBox(height: ConnectiveTheme.s2),
                       Text(
                         expiry,
                         style: t.caption.copyWith(
@@ -162,8 +162,8 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                   tooltip: 'Manage subscription',
                   onSelected: (v) => subscriptionMenu(context, store, sub, v),
                   color: t.surface,
-                  elevation: 4,
-                  shadowColor: t.popupShadow,
+                  elevation: 0,
+                  shadowColor: ConnectiveTheme.transparent,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
                     side: BorderSide(color: t.border),
@@ -175,8 +175,8 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                     _menuItem(t, 'delete', 'Delete subscription'),
                   ],
                   child: SizedBox(
-                    width: 32,
-                    height: 32,
+                    width: ConnectiveTheme.s32,
+                    height: ConnectiveTheme.s32,
                     child: Icon(
                       Icons.more_horiz_rounded,
                       size: 18,
@@ -475,8 +475,8 @@ class _RefreshButtonState extends State<_RefreshButton>
       );
     }
     return SizedBox(
-      width: 32,
-      height: 32,
+      width: ConnectiveTheme.s32,
+      height: ConnectiveTheme.s32,
       child: Center(
         child: RotationTransition(
           turns: _c,
@@ -596,7 +596,7 @@ Future<void> showSubscriptionDialog(
         }
 
         return Dialog(
-          backgroundColor: Colors.transparent,
+          backgroundColor: ConnectiveTheme.transparent,
           elevation: 0,
           insetPadding: const EdgeInsets.all(ConnectiveTheme.s24),
           child: ConstrainedBox(
@@ -606,13 +606,6 @@ Future<void> showSubscriptionDialog(
                 color: t.surface,
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
                 border: Border.all(color: t.border, width: 1),
-                boxShadow: [
-                  BoxShadow(
-                    color: t.dialogShadow,
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
@@ -630,18 +623,18 @@ Future<void> showSubscriptionDialog(
                       child: Row(
                         children: [
                           Container(
-                            width: 32,
-                            height: 32,
+                            width: ConnectiveTheme.s32,
+                            height: ConnectiveTheme.s32,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: t.accentTint,
+                              color: t.surfaceHover,
                               borderRadius:
                                   BorderRadius.circular(ConnectiveTheme.rMd),
                             ),
                             child: Icon(
                               Icons.cloud_download_outlined,
                               size: 18,
-                              color: t.accent,
+                              color: t.textSecondary,
                             ),
                           ),
                           const SizedBox(width: ConnectiveTheme.s12),
@@ -651,7 +644,7 @@ Future<void> showSubscriptionDialog(
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.body.copyWith(
-                                fontSize: 16,
+                                fontSize: ConnectiveTheme.fs16,
                                 fontWeight: FontWeight.w600,
                                 color: t.textPrimary,
                               ),
@@ -699,7 +692,7 @@ Future<void> showSubscriptionDialog(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text('Enabled', style: t.rowTitle),
-                                    const SizedBox(height: 2),
+                                    const SizedBox(height: ConnectiveTheme.s2),
                                     Text(
                                       'Disabled subscriptions are skipped on update',
                                       style: t.caption.copyWith(
@@ -816,18 +809,18 @@ class _DialogSaveButtonState extends State<_DialogSaveButton> {
             return t.accent;
           }),
           foregroundColor: WidgetStateProperty.all(t.onAccent),
-          overlayColor: WidgetStateProperty.all(Colors.transparent),
+          overlayColor: WidgetStateProperty.all(ConnectiveTheme.transparent),
           elevation: WidgetStateProperty.all(0),
-          shadowColor: WidgetStateProperty.all(Colors.transparent),
+          shadowColor: WidgetStateProperty.all(ConnectiveTheme.transparent),
           padding: WidgetStateProperty.all(
-            const EdgeInsets.symmetric(horizontal: 14),
+            const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s14),
           ),
           minimumSize: WidgetStateProperty.all(const Size(0, 36)),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           shape: WidgetStateProperty.all(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
-              side: const BorderSide(color: Colors.transparent, width: 1),
+              side: const BorderSide(color: ConnectiveTheme.transparent, width: 1),
             ),
           ),
           textStyle: WidgetStateProperty.all(t.buttonText),
@@ -837,8 +830,8 @@ class _DialogSaveButtonState extends State<_DialogSaveButton> {
           child: widget.saving
               ? SizedBox(
                   key: const ValueKey('save-loading'),
-                  width: 14,
-                  height: 14,
+                  width: ConnectiveTheme.s14,
+                  height: ConnectiveTheme.s14,
                   child: CircularProgressIndicator(
                     strokeWidth: 1.5,
                     color: t.onAccent,

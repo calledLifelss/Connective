@@ -446,7 +446,7 @@ class _AuthDialogState extends State<_AuthDialog> {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     return Dialog(
-      backgroundColor: Colors.transparent,
+      backgroundColor: ConnectiveTheme.transparent,
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(
         horizontal: ConnectiveTheme.s24,
@@ -468,7 +468,7 @@ class _AuthDialogState extends State<_AuthDialog> {
               Text(
                 'Administrator permission',
                 style: t.body.copyWith(
-                  fontSize: 15,
+                  fontSize: ConnectiveTheme.fs15,
                   fontWeight: FontWeight.w600,
                   color: t.textPrimary,
                 ),
@@ -595,7 +595,7 @@ class _Sidebar extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.body.copyWith(
-                      fontSize: 15,
+                      fontSize: ConnectiveTheme.fs15,
                       fontWeight: FontWeight.w600,
                       color: t.textPrimary,
                     ),
@@ -635,7 +635,7 @@ class _Sidebar extends StatelessWidget {
                       for (var i = 0; i < _labels.length; i++)
                         Padding(
                           padding: EdgeInsets.only(
-                            bottom: i == _labels.length - 1 ? 0 : 2,
+                            bottom: i == _labels.length - 1 ? 0 : ConnectiveTheme.s2,
                           ),
                           child: _SidebarItem(
                             label: _labels[i],
@@ -670,16 +670,16 @@ class _BrandMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     return Container(
-      width: 28,
-      height: 28,
+      width: ConnectiveTheme.s28,
+      height: ConnectiveTheme.s28,
       decoration: BoxDecoration(
-        color: t.accent,
+        color: t.textPrimary,
         borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
       ),
       child: Icon(
         Icons.all_inclusive,
-        size: 18,
-        color: t.onAccent,
+        size: ConnectiveTheme.s18,
+        color: t.surface,
       ),
     );
   }
@@ -718,7 +718,7 @@ class _SidebarItemState extends State<_SidebarItem> {
     final selected = widget.selected;
     final foreground = selected ? t.accent : t.textSecondary;
     final background =
-        !selected && _hover ? t.surfaceHover : Colors.transparent;
+        !selected && _hover ? t.surfaceHover : ConnectiveTheme.transparent;
 
     return CFocusRing(
       radius: ConnectiveTheme.rMd,
@@ -765,7 +765,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                           ConnectiveMotion.dur(context, ConnectiveMotion.fast),
                       curve: ConnectiveMotion.standard,
                       style: t.rowTitle.copyWith(
-                        fontSize: 13.5,
+                        fontSize: ConnectiveTheme.fs13_5,
                         fontWeight:
                             selected ? FontWeight.w600 : FontWeight.w500,
                         color: foreground,
@@ -858,7 +858,7 @@ class _SidebarStatusState extends State<_SidebarStatus> {
                 vertical: ConnectiveTheme.s12,
               ),
               decoration: BoxDecoration(
-                color: _hover ? t.surfaceHover : Colors.transparent,
+                color: _hover ? t.surfaceHover : ConnectiveTheme.transparent,
                 border: Border(
                   top: BorderSide(color: t.divider, width: 1),
                 ),
@@ -886,13 +886,13 @@ class _SidebarStatusState extends State<_SidebarStatus> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.body.copyWith(
-                              fontSize: 12.5,
+                              fontSize: ConnectiveTheme.fs12_5,
                               fontWeight: FontWeight.w500,
                               color: t.textPrimary,
                             ),
                           ),
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: ConnectiveTheme.s2),
                         CStatusSwap(
                           child: Text(
                             caption,
@@ -909,7 +909,7 @@ class _SidebarStatusState extends State<_SidebarStatus> {
                   Text(
                     'v6',
                     style: t.caption.copyWith(
-                      fontSize: 10,
+                      fontSize: ConnectiveTheme.fs10,
                       fontWeight: FontWeight.w600,
                       color: t.textTertiary,
                     ),

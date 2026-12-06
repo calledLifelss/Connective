@@ -74,12 +74,12 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
             _infoHeader(t),
             Padding(
               padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12, vertical: ConnectiveTheme.s6),
               child: Row(
                 children: [
                   for (var i = 0; i < 4; i++)
                     Padding(
-                      padding: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.only(right: ConnectiveTheme.s6),
                       child: ChoiceChip(
                         label: Text(DebugEntry.levelName(i)),
                         selected: _minLevel == i,
@@ -111,16 +111,16 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
             if (_exportMsg != null)
               Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12),
+                    const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12),
                 child: Text(_exportMsg!,
                     style: t.caption.copyWith(color: t.textSecondary)),
               ),
             Expanded(
               child: Container(
-                margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                margin: const EdgeInsets.fromLTRB(ConnectiveTheme.s12, 0, ConnectiveTheme.s12, ConnectiveTheme.s12),
                 decoration: BoxDecoration(
                   color: t.bg,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
                   border: Border.all(color: t.border),
                 ),
                 child: shown.isEmpty
@@ -131,7 +131,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
                       )
                     : ListView.builder(
                         controller: _scroll,
-                        padding: const EdgeInsets.all(8),
+                        padding: const EdgeInsets.all(ConnectiveTheme.s8),
                         itemCount: shown.length,
                         itemBuilder: (context, i) {
                           final e = shown[i];
@@ -139,7 +139,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
                             '${_ts(e.at)} [${DebugEntry.levelName(e.level)}] [${e.comp}] ${e.msg}',
                             style: TextStyle(
                               fontFamily: 'monospace',
-                              fontSize: 11,
+                              fontSize: ConnectiveTheme.fs11,
                               height: 1.35,
                               color: _color(t, e.level),
                             ),
@@ -165,12 +165,12 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
             'vpnPrepared=${m['vpnPrepared']}';
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.fromLTRB(ConnectiveTheme.s12, ConnectiveTheme.s8, ConnectiveTheme.s12, ConnectiveTheme.s4),
       child: Text(
         eng is Map
             ? '$line\nengine go=${eng['goVersion']} singbox=${eng['singBox']}'
             : line,
-        style: t.caption.copyWith(fontSize: 11, color: t.textSecondary),
+        style: t.caption.copyWith(fontSize: ConnectiveTheme.fs11, color: t.textSecondary),
       ),
     );
   }

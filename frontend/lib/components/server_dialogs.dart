@@ -72,7 +72,7 @@ Future<void> showServerEditor(
               decoration: const InputDecoration(
                   labelText: 'Name', hintText: 'e.g. Frankfurt · edge'),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: ConnectiveTheme.s10),
             Row(
               children: [
                 Expanded(
@@ -84,7 +84,7 @@ Future<void> showServerEditor(
                         labelText: 'Address', hintText: 'host or IP'),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: ConnectiveTheme.s10),
                 Expanded(
                   child: TextField(
                     controller: port,
@@ -94,7 +94,7 @@ Future<void> showServerEditor(
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: ConnectiveTheme.s10),
             Row(
               children: [
                 Expanded(
@@ -115,7 +115,7 @@ Future<void> showServerEditor(
                         setState(() => protocol = v ?? protocol),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: ConnectiveTheme.s10),
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: transport,
@@ -130,7 +130,7 @@ Future<void> showServerEditor(
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: ConnectiveTheme.s10),
             DropdownButtonFormField<String>(
               initialValue: security,
               decoration: const InputDecoration(labelText: 'Security'),
@@ -140,44 +140,44 @@ Future<void> showServerEditor(
                   .toList(),
               onChanged: (v) => setState(() => security = v ?? security),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: ConnectiveTheme.s8),
             Container(
-              margin: const EdgeInsets.only(top: 4),
+              margin: const EdgeInsets.only(top: ConnectiveTheme.s4),
               decoration: BoxDecoration(
                 color: ConnectiveTheme.of(c).surfaceHover,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
                 border:
                     Border.all(color: ConnectiveTheme.of(c).border),
               ),
               child: ExpansionTile(
                 initiallyExpanded: !isNew,
                 shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(12))),
+                    borderRadius: BorderRadius.all(Radius.circular(ConnectiveTheme.rMd))),
                 collapsedShape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(12))),
+                    borderRadius: BorderRadius.all(Radius.circular(ConnectiveTheme.rMd))),
                 iconColor: ConnectiveTheme.of(c).accent,
                 collapsedIconColor: ConnectiveTheme.of(c).textTertiary,
-                tilePadding: const EdgeInsets.symmetric(horizontal: 13),
-                childrenPadding: const EdgeInsets.fromLTRB(13, 0, 13, 13),
+                tilePadding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s13),
+                childrenPadding: const EdgeInsets.fromLTRB(ConnectiveTheme.s13, 0, ConnectiveTheme.s13, ConnectiveTheme.s13),
                 title: const Text('Authentication & TLS details',
                     style: TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        fontSize: ConnectiveTheme.fs12_5, fontWeight: FontWeight.w600)),
                 children: [
                   TextField(
                       controller: uuid,
                       decoration:
                           const InputDecoration(labelText: 'UUID / ID')),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: ConnectiveTheme.s8),
                   TextField(
                       controller: password,
                       obscureText: true,
                       decoration:
                           const InputDecoration(labelText: 'Password')),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: ConnectiveTheme.s8),
                   TextField(
                       controller: sni,
                       decoration: const InputDecoration(labelText: 'SNI')),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: ConnectiveTheme.s8),
                   TextField(
                       controller: fp,
                       decoration: const InputDecoration(
@@ -222,19 +222,19 @@ Future<void> showImportDialog(BuildContext context, AppStore store) async {
             autofocus: true,
             maxLines: 4,
             minLines: 3,
-            style: const TextStyle(fontSize: 12.5, height: 1.5),
+            style: const TextStyle(fontSize: ConnectiveTheme.fs12_5, height: 1.5),
             decoration: const InputDecoration(
               labelText: 'Paste share link (vless://, vmess://, …)',
               alignLabelWithHint: true,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: ConnectiveTheme.s12),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(Icons.lock_outline_rounded,
                   size: 14, color: ConnectiveTheme.of(c).textTertiary),
-              const SizedBox(width: 7),
+              const SizedBox(width: ConnectiveTheme.s7),
               Expanded(
                 child: Text(
                   'Credentials are stored locally and never leave this device.',

@@ -220,7 +220,7 @@ class _DashboardPageState extends State<DashboardPage>
                     top: 24,
                   ),
                   ..._body(store),
-                  const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                  const SliverToBoxAdapter(child: SizedBox(height: ConnectiveTheme.s24)),
                 ],
               ),
             ),
@@ -463,7 +463,7 @@ class _CompactBar extends StatelessWidget {
           ),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 840),
+              constraints: const BoxConstraints(maxWidth: ConnectiveTheme.contentMaxWidth),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                     horizontal: _DashboardPageState._pagePadH),
@@ -477,7 +477,7 @@ class _CompactBar extends StatelessWidget {
                         key: ValueKey('compact-${ConnectionStates.label(state)}'),
                         maxLines: 1,
                         style: t.body.copyWith(
-                          fontSize: 13,
+                          fontSize: ConnectiveTheme.fs13,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -648,7 +648,7 @@ class _StatusSection extends StatelessWidget {
                 Row(
                   children: [
                     Icon(Icons.autorenew, size: 14, color: t.textSecondary),
-                    const SizedBox(width: ConnectiveTheme.s4 + 2),
+                    const SizedBox(width: ConnectiveTheme.s6),
                     Expanded(
                       child: Text(
                         'AUTO — best server is picked automatically',
@@ -677,7 +677,7 @@ class _StatusSection extends StatelessWidget {
                     size: 14,
                     color: connected ? t.success : t.textSecondary,
                   ),
-                  const SizedBox(width: ConnectiveTheme.s4 + 2),
+                  const SizedBox(width: ConnectiveTheme.s6),
                   Expanded(
                     child: CStatusSwap(
                       child: Text(
@@ -735,7 +735,7 @@ class _StatusSection extends StatelessWidget {
               const SizedBox(height: ConnectiveTheme.s12),
               Text(
                 'Selected: ${selected.displayName} — press Connect to switch.',
-                style: t.caption.copyWith(color: t.accent),
+                style: t.caption.copyWith(color: t.textSecondary),
               ),
             ],
             if (!connected && busy) ...[
@@ -898,7 +898,7 @@ class _ConnectionOrbState extends State<_ConnectionOrb>
     final Color iconColor;
     if (connected) {
       fill = _hover && widget.enabled ? t.accentHover : t.accent;
-      border = Colors.transparent;
+      border = ConnectiveTheme.transparent;
       iconColor = t.onAccent;
     } else if (error) {
       fill = t.dangerTint;
@@ -1123,7 +1123,7 @@ class _HeroServerLine extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               text: TextSpan(
                 style: t.body.copyWith(
-                  fontSize: 14,
+                  fontSize: ConnectiveTheme.fs14,
                   fontWeight: FontWeight.w600,
                   color: t.textPrimary,
                 ),
@@ -1132,7 +1132,7 @@ class _HeroServerLine extends StatelessWidget {
                   TextSpan(
                     text: latencySuffix,
                     style: t.body.copyWith(
-                      fontSize: 13,
+                      fontSize: ConnectiveTheme.fs13,
                       color: t.textSecondary,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
@@ -1161,7 +1161,7 @@ class _ModeCaption extends StatelessWidget {
       return Row(
         children: [
           Icon(Icons.autorenew, size: 13, color: t.textTertiary),
-          const SizedBox(width: ConnectiveTheme.s4 + 2),
+          const SizedBox(width: ConnectiveTheme.s6),
           Expanded(
             child: Text(
               'via AUTO selection',
@@ -1181,16 +1181,16 @@ class _ModeCaption extends StatelessWidget {
             shape: BoxShape.circle,
           ),
         ),
-        const SizedBox(width: ConnectiveTheme.s4 + 2),
+        const SizedBox(width: ConnectiveTheme.s6),
         Text(
           'SELECTED',
           style: t.caption.copyWith(
-            fontSize: 12,
+            fontSize: ConnectiveTheme.fs12,
             fontWeight: FontWeight.w600,
             color: t.textSecondary,
           ),
         ),
-        const SizedBox(width: ConnectiveTheme.s4 + 2),
+        const SizedBox(width: ConnectiveTheme.s6),
         Expanded(
           child: Text(
             'Manual selection',
@@ -1345,7 +1345,7 @@ class _TrafficCell extends StatelessWidget {
               children: [
                 Icon(icon,
                     size: _LiveTrafficSection._iconSize, color: t.textTertiary),
-                const SizedBox(width: ConnectiveTheme.s4 + 2),
+                const SizedBox(width: ConnectiveTheme.s6),
                 Expanded(
                   child: Text(
                     label,
@@ -1384,7 +1384,7 @@ class _LiveDot extends StatelessWidget {
             shape: BoxShape.circle,
           ),
         ),
-        const SizedBox(width: ConnectiveTheme.s4 + 2),
+        const SizedBox(width: ConnectiveTheme.s6),
         Text(
           'Live',
           style: t.caption.copyWith(
@@ -1414,7 +1414,7 @@ class _TunSection extends StatelessWidget {
       preferBelow: false,
       child: Container(
         height: 28,
-        padding: const EdgeInsets.only(left: ConnectiveTheme.s12, right: 2),
+        padding: const EdgeInsets.only(left: ConnectiveTheme.s12, right: ConnectiveTheme.s2),
         decoration: BoxDecoration(
           color: t.surface,
           borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
@@ -1428,11 +1428,11 @@ class _TunSection extends StatelessWidget {
               size: 13,
               color: tun ? t.success : t.textTertiary,
             ),
-            const SizedBox(width: ConnectiveTheme.s4 + 2),
+            const SizedBox(width: ConnectiveTheme.s6),
             Text(
               'TUN',
               style: t.chipText.copyWith(
-                fontSize: 11.5,
+                fontSize: ConnectiveTheme.fs11_5,
                 fontWeight: FontWeight.w600,
                 color: t.textSecondary,
               ),
@@ -1482,70 +1482,94 @@ class _ServersToolbar extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            const _SectionLabel('Servers'),
-            const SizedBox(width: ConnectiveTheme.s8),
-            Text(
-              '${store.servers.length} total',
-              style: t.caption.copyWith(color: t.textTertiary),
+        LayoutBuilder(builder: (context, box) {
+          // Below ~420px the title and the action cluster cannot share a
+          // row: the four 32px icon buttons alone need more than the space
+          // left over by the section label. Stack them instead of clipping.
+          final narrow = box.maxWidth < 420;
+          final title = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const _SectionLabel('Servers'),
+              const SizedBox(width: ConnectiveTheme.s8),
+              Text(
+                '${store.servers.length} total',
+                style: t.caption.copyWith(color: t.textTertiary),
+              ),
+            ],
+          );
+          final search = ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 220),
+            child: _ServerSearchField(
+              key: const Key('dash-search'),
+              controller: controller,
+              onChanged: onQuery,
             ),
-            Expanded(
-              child: Row(
+          );
+          final buttons = <Widget>[
+            CIconButton(
+              key: const Key('dash-add-subscription'),
+              icon: Icons.add_rounded,
+              tooltip: 'Add subscription',
+              tinted: true,
+              onPressed: () => showSubscriptionDialog(context, store, null),
+            ),
+            CIconButton(
+              key: const Key('dash-add-server'),
+              icon: Icons.dns_outlined,
+              tooltip: 'Add server',
+              onPressed: () => showServerEditor(context, store, null),
+            ),
+            CIconButton(
+              key: const Key('dash-import-server'),
+              icon: Icons.link_rounded,
+              tooltip: 'Import from link',
+              onPressed: () => showImportDialog(context, store),
+            ),
+            CIconButton(
+              key: const Key('dash-update-all'),
+              icon: Icons.sync_rounded,
+              tooltip: 'Update all subscriptions',
+              onPressed: store.subscriptions.isEmpty || updating
+                  ? null
+                  : () => store.updateSubscriptions(),
+            ),
+          ];
+          Widget actions() => Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: _ServerSearchField(
-                        key: const Key('dash-search'),
-                        controller: controller,
-                        onChanged: onQuery,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  CIconButton(
-                    key: const Key('dash-add-subscription'),
-                    icon: Icons.add_rounded,
-                    tooltip: 'Add subscription',
-                    tinted: true,
-                    onPressed: () =>
-                        showSubscriptionDialog(context, store, null),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  CIconButton(
-                    key: const Key('dash-add-server'),
-                    icon: Icons.dns_outlined,
-                    tooltip: 'Add server',
-                    onPressed: () => showServerEditor(context, store, null),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  CIconButton(
-                    key: const Key('dash-import-server'),
-                    icon: Icons.link_rounded,
-                    tooltip: 'Import from link',
-                    onPressed: () => showImportDialog(context, store),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  CIconButton(
-                    key: const Key('dash-update-all'),
-                    icon: Icons.sync_rounded,
-                    tooltip: 'Update all subscriptions',
-                    onPressed: store.subscriptions.isEmpty || updating
-                        ? null
-                        : () => store.updateSubscriptions(),
-                  ),
+                  if (narrow)
+                    Expanded(child: search)
+                  else
+                    Flexible(child: search),
+                  for (final b in buttons) ...[
+                    const SizedBox(width: ConnectiveTheme.s8),
+                    b,
+                  ],
                 ],
-              ),
-            ),
-          ],
-        ),
+              );
+          if (!narrow) {
+            return Row(
+              children: [
+                title,
+                Expanded(child: actions()),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title,
+              const SizedBox(height: ConnectiveTheme.s8),
+              actions(),
+            ],
+          );
+        }),
         const SizedBox(height: ConnectiveTheme.s12),
         LayoutBuilder(builder: (context, box) {
           final filters = Wrap(
-            spacing: ConnectiveTheme.s4 + 2,
-            runSpacing: ConnectiveTheme.s4 + 2,
+            spacing: ConnectiveTheme.s6,
+            runSpacing: ConnectiveTheme.s6,
             children: [
               for (final (value, label) in _filters)
                 CChip(
@@ -1598,8 +1622,8 @@ class _SortMenu extends StatelessWidget {
         tooltip: 'Sort servers',
         onSelected: (v) => store.setServerSort(v),
         color: t.surface,
-        elevation: 4,
-        shadowColor: t.popupShadow,
+        elevation: 0,
+        shadowColor: ConnectiveTheme.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
           side: BorderSide(color: t.border),
@@ -1621,11 +1645,11 @@ class _SortMenu extends StatelessWidget {
                 'Sort',
                 style: t.caption.copyWith(color: t.textTertiary),
               ),
-              const SizedBox(width: ConnectiveTheme.s4 + 2),
+              const SizedBox(width: ConnectiveTheme.s6),
               Text(
                 current,
                 style: t.body.copyWith(
-                  fontSize: 13,
+                  fontSize: ConnectiveTheme.fs13,
                   fontWeight: FontWeight.w500,
                   color: t.textPrimary,
                 ),
@@ -1723,7 +1747,7 @@ class _ServerSearchFieldState extends State<_ServerSearchField> {
                 onChanged: widget.onChanged,
                 cursorColor: t.accent,
                 style: t.body.copyWith(
-                  fontSize: 13,
+                  fontSize: ConnectiveTheme.fs13,
                   color: t.textPrimary,
                 ),
                 decoration: InputDecoration(
@@ -1731,7 +1755,7 @@ class _ServerSearchFieldState extends State<_ServerSearchField> {
                   border: InputBorder.none,
                   hintText: 'Search servers…',
                   hintStyle: t.body.copyWith(
-                    fontSize: 13,
+                    fontSize: ConnectiveTheme.fs13,
                     color: t.textTertiary,
                   ),
                 ),
@@ -2012,7 +2036,7 @@ class _Notice extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(
         vertical: ConnectiveTheme.s12,
-        horizontal: ConnectiveTheme.s16 - 2,
+        horizontal: ConnectiveTheme.s14,
       ),
       decoration: BoxDecoration(
         color: fill,

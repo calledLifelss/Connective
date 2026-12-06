@@ -42,13 +42,13 @@ class UpdateBanner extends StatelessWidget {
                 height: 32,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: t.accentTint,
+                  color: t.surfaceHover,
                   borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
                 ),
                 child: Icon(
                   Icons.system_update_alt_rounded,
                   size: 17,
-                  color: t.accent,
+                  color: t.textSecondary,
                 ),
               ),
               const SizedBox(width: ConnectiveTheme.s12),
@@ -65,7 +65,7 @@ class UpdateBanner extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 1),
+                    const SizedBox(height: ConnectiveTheme.s1),
                     Text(
                       '${info.sizeLabel} · a fresh build is ready',
                       maxLines: 1,
