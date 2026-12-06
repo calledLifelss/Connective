@@ -1,18 +1,41 @@
 import 'package:flutter/material.dart';
 
+import '../models/settings.dart';
 import '../models/update.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
 import '../widgets/common.dart';
-import '../widgets/honey.dart';
 
-/// Organized settings (§13): Connection / Auto Server / Subscriptions /
-/// Appearance / Advanced (core paths) — progressive disclosure, no giant
-/// dump. Everything persists through the backend.
+/// Preferences: connection, auto-server behaviour, appearance, updates,
+/// notifications and advanced paths. Every control maps to the existing
+/// settings/update backend logic; this screen only restyles it.
 class SettingsPage extends StatelessWidget {
   final AppStore store;
 
   const SettingsPage({super.key, required this.store});
+
+  static const double _pageMaxWidth = 840;
+  static const double _pagePadH = 24;
+  static const double _pagePadTop = 20;
+  static const double _pagePadBottom = 32;
+  static const double _sectionGap = 24;
+  static const double _labelGap = 8;
+
+  static const double _numberFieldWidth = 96;
+  static const double _pathFieldWidth = 280;
+  static const double _fieldHeight = 36;
+  static const double _fieldPadH = 12;
+
+  static const double _tileWidth = 132;
+  static const double _tileHeight = 84;
+  static const double _tileGap = 16;
+  static const double _tileBorder = 1;
+  static const double _tileBorderSelected = 2;
+
+  static const double _updateCheckIcon = 14;
+  static const double _tinySpinner = 14;
+  static const double _noticeIcon = 16;
+  static const double _pathButtonGap = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -20,456 +43,913 @@ class SettingsPage extends StatelessWidget {
       listenable: store,
       builder: (context, _) {
         final s = store.settings;
+        final t = ConnectiveTheme.of(context);
         return ListView(
           key: const Key('settings-scroll'),
           padding: const EdgeInsets.fromLTRB(
-              ConnectiveTheme.pad, 24, ConnectiveTheme.pad, 32),
+            _pagePadH,
+            _pagePadTop,
+            _pagePadH,
+            _pagePadBottom,
+          ),
           children: [
-            const PageHeader(
-              eyebrow: 'Preferences',
-              title: 'Make it yours',
-              subtitle:
-                  'Small decisions that shape how Connective behaves and feels.',
-            ),
-            if (store.lastError != null)
-              ErrorBanner(
-                message: store.lastError!,
-                onDismiss: store.dismissError,
+            _frame(Text('Preferences', style: t.pageTitle)),
+            if (store.lastError != null) _errorNotice(t),
+            _section(context, 'Connection', [
+              _switchRow(
+                icon: Icons.power_settings_new_rounded,
+                title: 'Auto-connect on startup',
+                value: s.autoConnect,
+                onChanged: (v) =>
+                    store.updateSettings(s.copyWith(autoConnect: v)),
               ),
-            const SectionHeader(title: 'Connection'),
-            _Group(
-              children: [
-                SwitchListTile(
-                  secondary: const _LeadIcon(Icons.power_settings_new_rounded),
-                  title: const Text('Auto-connect on startup'),
-                  value: s.autoConnect,
-                  onChanged: (v) =>
-                      store.updateSettings(s.copyWith(autoConnect: v)),
-                ),
-                SwitchListTile(
-                  secondary: const _LeadIcon(Icons.sync_rounded),
-                  title: const Text('Update subscriptions on startup'),
-                  value: s.updateOnStart,
-                  onChanged: (v) =>
-                      store.updateSettings(s.copyWith(updateOnStart: v)),
-                ),
-                _NumberTile(
-                  icon: Icons.lan_outlined,
-                  title: 'Local proxy port',
-                  subtitle: 'Mixed SOCKS5+HTTP inbound',
-                  fieldKey: ValueKey(s.mixedPort),
-                  value: '${s.mixedPort}',
-                  onSubmitted: (v) => store.updateSettings(s.copyWith(
-                      mixedPort: int.tryParse(v) ?? s.mixedPort)),
-                ),
-              ],
-            ),
-            const SectionHeader(title: 'Auto server'),
-            _Group(
-              children: [
-                _NumberTile(
-                  icon: Icons.monitor_heart_outlined,
-                  title: 'Health check interval',
-                  subtitle: 'Seconds between path probes',
-                  fieldKey: ValueKey(s.healthIntervalSec),
-                  value: '${s.healthIntervalSec}',
-                  onSubmitted: (v) => store.updateSettings(s.copyWith(
-                      healthIntervalSec:
-                          int.tryParse(v) ?? s.healthIntervalSec)),
-                ),
-                _NumberTile(
-                  icon: Icons.timer_outlined,
-                  title: 'Test timeout',
-                  subtitle: 'Milliseconds per server test',
-                  fieldKey: ValueKey(s.testTimeoutMs),
-                  value: '${s.testTimeoutMs}',
-                  onSubmitted: (v) => store.updateSettings(s.copyWith(
-                      testTimeoutMs: int.tryParse(v) ?? s.testTimeoutMs)),
-                ),
-                _NumberTile(
-                  icon: Icons.speed_rounded,
-                  title: 'Test concurrency',
-                  subtitle: 'Parallel server tests',
-                  fieldKey: ValueKey(s.testConcurrency),
-                  value: '${s.testConcurrency}',
-                  onSubmitted: (v) => store.updateSettings(s.copyWith(
-                      testConcurrency: int.tryParse(v) ?? s.testConcurrency)),
-                ),
-              ],
-            ),
-            const SectionHeader(title: 'Appearance'),
-            SurfaceCard(
-              padding: const EdgeInsets.all(12),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => store.updateSettings(s.copyWith(theme: 'dark')),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 66,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF241D15), Color(0xFF0E0C09)],
-                        ),
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: ConnectiveTheme.border),
-                      ),
-                      child: Stack(
-                        children: [
-                          Positioned(
-                            left: 7,
-                            top: 7,
-                            child: Container(
-                              width: 12,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF17130E),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: 25,
-                            top: 9,
-                            child: Container(
-                              width: 24,
-                              height: 5,
-                              decoration: BoxDecoration(
-                                gradient: ConnectiveTheme.honeyGradient,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: 25,
-                            top: 19,
-                            child: Container(
-                              width: 32,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: ConnectiveTheme.border,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: 25,
-                            top: 27,
-                            child: Container(
-                              width: 20,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: ConnectiveTheme.borderSubtle,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 13),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Dark theme',
-                              style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600)),
-                          SizedBox(height: 2),
-                          Text('Midnight honey · warm charcoal',
-                              style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: ConnectiveTheme.textSecondary)),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: ConnectiveTheme.accent,
-                      ),
-                      child: const Icon(Icons.check_rounded,
-                          size: 13, color: ConnectiveTheme.onAccent),
-                    ),
-                  ],
-                ),
+              _switchRow(
+                icon: Icons.sync_rounded,
+                title: 'Update subscriptions on startup',
+                value: s.updateOnStart,
+                onChanged: (v) =>
+                    store.updateSettings(s.copyWith(updateOnStart: v)),
               ),
-            ),
-            const SectionHeader(title: 'Updates'),
-            SurfaceCard(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      const _LeadIcon(Icons.auto_awesome_outlined),
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Current version',
-                                style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w500)),
-                            SizedBox(height: 2),
-                            Text('Stable channel',
-                                style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: ConnectiveTheme.textSecondary)),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        store.updateCurrent.isEmpty
-                            ? '—'
-                            : store.updateCurrent,
-                        style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: [FontFeature.tabularFigures()]),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-                    leading: const _LeadIcon(Icons.tune_rounded),
-                    title: const Text('Update channel'),
-                    trailing: DropdownButton<String>(
-                      value:
-                          const ['stable', 'beta', 'dev'].contains(s.updateChannel)
-                              ? s.updateChannel
-                              : 'stable',
-                      underline: const SizedBox.shrink(),
-                      items: const [
-                        DropdownMenuItem(value: 'stable', child: Text('Stable')),
-                        DropdownMenuItem(value: 'beta', child: Text('Beta')),
-                        DropdownMenuItem(value: 'dev', child: Text('Dev')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) {
-                          store.updateSettings(s.copyWith(updateChannel: v));
-                        }
-                      },
-                    ),
-                  ),
-                  SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-                    secondary: const _LeadIcon(Icons.update_rounded),
-                    title: const Text('Check automatically'),
-                    subtitle:
-                        const Text('Background check at most every few hours'),
-                    value: s.updateAutoCheck,
-                    onChanged: (v) =>
-                        store.updateSettings(s.copyWith(updateAutoCheck: v)),
-                  ),
-                  ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-                    leading: const _LeadIcon(Icons.history_rounded),
-                    title: const Text('Last checked'),
-                    trailing: Text(store.updateLastCheckLabel(),
-                        style: const TextStyle(
-                            fontSize: 12,
-                            color: ConnectiveTheme.textSecondary)),
-                  ),
-                  const SizedBox(height: 2),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      key: const Key('settings-check-updates'),
-                      onPressed: store.updateBusy
-                          ? null
-                          : () => store.checkForUpdates(),
-                      icon: store.updateState == UpdateStates.checking
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.sync_rounded, size: 17),
-                      label: Text(
-                          'Check for updates — ${UpdateStates.label(store.updateState)}'),
-                    ),
-                  ),
-                ],
+              _numberRow(
+                icon: Icons.lan_outlined,
+                title: 'Local proxy port',
+                caption: 'Mixed SOCKS5+HTTP inbound',
+                fieldKey: ValueKey(s.mixedPort),
+                value: '${s.mixedPort}',
+                onSubmitted: (v) => store.updateSettings(
+                    s.copyWith(mixedPort: int.tryParse(v) ?? s.mixedPort)),
               ),
-            ),
-            const SectionHeader(title: 'Notifications'),
-            _Group(
-              children: [
-                SwitchListTile(
-                  secondary: const _LeadIcon(Icons.notifications_none_rounded),
-                  title: const Text('Desktop notifications'),
-                  subtitle: const Text(
-                      'Connect, failover, updates (never spam)'),
-                  value: store.notificationsEnabled,
-                  onChanged: (v) => store.setNotifications(v),
-                ),
-                SwitchListTile(
-                  secondary: const _LeadIcon(Icons.rocket_launch_outlined),
-                  title: const Text('Launch on login'),
-                  subtitle:
-                      const Text('Start Connective with the desktop session'),
-                  value: store.launchOnLogin,
-                  onChanged: (v) => store.setLaunchOnLogin(v),
-                ),
-              ],
-            ),
-            const SectionHeader(title: 'Advanced'),
-            _Group(
-              children: [
-                _pathTile(context, 'sing-box binary', s.corePath, 'Core',
-                    (v) => store.updateSettings(s.copyWith(corePath: v))),
-                _pathTile(context, 'Privileged helper', s.helperPath, 'Helper',
-                    (v) => store.updateSettings(s.copyWith(helperPath: v))),
-                _NumberTile(
-                  icon: Icons.api_rounded,
-                  title: 'Clash API port',
-                  subtitle: 'Local stats/control (127.0.0.1 only)',
-                  fieldKey: ValueKey(s.clashApiPort),
-                  value: '${s.clashApiPort}',
-                  onSubmitted: (v) => store.updateSettings(s.copyWith(
-                      clashApiPort: int.tryParse(v) ?? s.clashApiPort)),
-                ),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(4, 14, 4, 0),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline_rounded,
-                      size: 13, color: ConnectiveTheme.textMuted),
-                  SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Port and path changes apply on the next connect.',
-                      style: TextStyle(
-                          color: ConnectiveTheme.textMuted, fontSize: 11.5),
-                    ),
-                  ),
-                ],
+            ]),
+            _section(context, 'Auto server', [
+              _numberRow(
+                icon: Icons.monitor_heart_outlined,
+                title: 'Health check interval',
+                caption: 'Seconds between path probes',
+                fieldKey: ValueKey(s.healthIntervalSec),
+                value: '${s.healthIntervalSec}',
+                suffix: 's',
+                onSubmitted: (v) => store.updateSettings(s.copyWith(
+                    healthIntervalSec: int.tryParse(v) ?? s.healthIntervalSec)),
               ),
-            ),
+              _numberRow(
+                icon: Icons.timer_outlined,
+                title: 'Test timeout',
+                caption: 'Milliseconds per server test',
+                fieldKey: ValueKey(s.testTimeoutMs),
+                value: '${s.testTimeoutMs}',
+                suffix: 'ms',
+                onSubmitted: (v) => store.updateSettings(s.copyWith(
+                    testTimeoutMs: int.tryParse(v) ?? s.testTimeoutMs)),
+              ),
+              _numberRow(
+                icon: Icons.speed_rounded,
+                title: 'Test concurrency',
+                caption: 'Parallel server tests',
+                fieldKey: ValueKey(s.testConcurrency),
+                value: '${s.testConcurrency}',
+                onSubmitted: (v) => store.updateSettings(s.copyWith(
+                    testConcurrency: int.tryParse(v) ?? s.testConcurrency)),
+              ),
+            ]),
+            _appearanceSection(context, s),
+            _updatesSection(context, s),
+            _section(context, 'Notifications', [
+              _switchRow(
+                icon: Icons.notifications_none_rounded,
+                title: 'Desktop notifications',
+                caption: 'Connect, failover, updates (never spam)',
+                value: store.notificationsEnabled,
+                onChanged: store.setNotifications,
+              ),
+              _switchRow(
+                icon: Icons.rocket_launch_outlined,
+                title: 'Launch on login',
+                caption: 'Start Connective with the desktop session',
+                value: store.launchOnLogin,
+                onChanged: store.setLaunchOnLogin,
+              ),
+            ]),
+            _advancedSection(context, s),
           ],
         );
       },
     );
   }
 
-  Widget _pathTile(BuildContext context, String title, String value,
-      String label, void Function(String) save) {
-    final c = TextEditingController(text: value);
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      leading: const _LeadIcon(Icons.folder_outlined),
-      title: Text(title),
-      subtitle: Text(value.isEmpty ? 'Auto-detect' : value,
-          overflow: TextOverflow.ellipsis),
-      trailing: const Icon(Icons.edit_outlined, size: 16),
-      onTap: () async {
-        await showDialog(
-          context: context,
-          builder: (d) => AlertDialog(
-            title: Text(title),
-            content: TextField(
-                controller: c,
-                decoration: const InputDecoration(
-                    labelText: 'Absolute path (empty = auto)')),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(d),
-                  child: const Text('Cancel')),
-              FilledButton(
-                  onPressed: () {
-                    Navigator.pop(d);
-                    save(c.text.trim());
-                  },
-                  child: const Text('Save')),
+  // ---------------------------------------------------------------------------
+  // Frame and section helpers
+  // ---------------------------------------------------------------------------
+
+  Widget _frame(Widget child) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _pageMaxWidth),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    );
+  }
+
+  Widget _section(
+    BuildContext context,
+    String label,
+    List<Widget> rows,
+  ) {
+    final t = ConnectiveTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: _sectionGap),
+      child: _frame(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: t.sectionLabel),
+            const SizedBox(height: _labelGap),
+            CGroup(children: rows),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _errorNotice(ConnectiveTheme t) {
+    return _frame(
+      Padding(
+        padding: const EdgeInsets.only(top: ConnectiveTheme.s16),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(
+            ConnectiveTheme.s12,
+            ConnectiveTheme.s8,
+            ConnectiveTheme.s8,
+            ConnectiveTheme.s8,
+          ),
+          decoration: BoxDecoration(
+            color: t.dangerTint,
+            borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+            border: Border.all(
+              color: t.danger.withValues(alpha: 0.32),
+              width: 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.error_outline_rounded,
+                size: _noticeIcon,
+                color: t.danger,
+              ),
+              const SizedBox(width: ConnectiveTheme.s8),
+              Expanded(
+                child: Text(
+                  store.lastError!,
+                  style: t.body.copyWith(color: t.textPrimary),
+                ),
+              ),
+              CIconButton(
+                icon: Icons.close,
+                tooltip: 'Dismiss',
+                onPressed: store.dismissError,
+              ),
             ],
           ),
-        );
-      },
-    );
-  }
-}
-
-class _Group extends StatelessWidget {
-  final List<Widget> children;
-  const _Group({required this.children});
-
-  @override
-  Widget build(BuildContext context) {
-    return SurfaceCard(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(children: children),
-    );
-  }
-}
-
-class _LeadIcon extends StatelessWidget {
-  final IconData icon;
-  const _LeadIcon(this.icon);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(
-        color: ConnectiveTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: ConnectiveTheme.borderSubtle),
+        ),
       ),
-      child: Icon(icon, size: 16, color: ConnectiveTheme.textSecondary),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rows
+  // ---------------------------------------------------------------------------
+
+  Widget _switchRow({
+    required IconData icon,
+    required String title,
+    String? caption,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return CRow(
+      icon: icon,
+      title: title,
+      caption: caption,
+      onTap: () => onChanged(!value),
+      trailing: CSwitch(value: value, onChanged: onChanged),
+    );
+  }
+
+  Widget _numberRow({
+    required IconData icon,
+    required String title,
+    required String caption,
+    required String value,
+    required ValueChanged<String> onSubmitted,
+    Key? fieldKey,
+    String? suffix,
+  }) {
+    return CRow(
+      icon: icon,
+      title: title,
+      caption: caption,
+      trailing: SizedBox(
+        width: _numberFieldWidth,
+        child: _SettingsField(
+          fieldKey: fieldKey,
+          initialValue: value,
+          textAlign: TextAlign.end,
+          keyboardType: TextInputType.number,
+          suffixText: suffix,
+          onSubmitted: onSubmitted,
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Appearance
+  // ---------------------------------------------------------------------------
+
+  Widget _appearanceSection(BuildContext context, AppSettings s) {
+    return _section(context, 'Appearance', [
+      Padding(
+        padding: const EdgeInsets.all(ConnectiveTheme.s16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _ThemeTile(
+              previewTheme: ConnectiveTheme.light(),
+              label: 'Light theme',
+              caption: 'Soft light — cool grey',
+              selected: s.theme == 'light',
+              onTap: () => store.updateSettings(s.copyWith(theme: 'light')),
+            ),
+            const SizedBox(width: _tileGap),
+            _ThemeTile(
+              previewTheme: ConnectiveTheme.dark(),
+              label: 'Dark theme',
+              caption: 'Soft dark — graphite',
+              selected: s.theme == 'dark',
+              onTap: () => store.updateSettings(s.copyWith(theme: 'dark')),
+            ),
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Updates
+  // ---------------------------------------------------------------------------
+
+  Widget _updatesSection(BuildContext context, AppSettings s) {
+    final t = ConnectiveTheme.of(context);
+    return _section(context, 'Updates', [
+      CRow(
+        icon: Icons.auto_awesome_outlined,
+        title: 'Current version',
+        caption: 'Stable channel',
+        trailing: Text(
+          store.updateCurrent.isEmpty ? '—' : store.updateCurrent,
+          style: t.body.copyWith(
+            color: t.textSecondary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+      CRow(
+        icon: Icons.tune_rounded,
+        title: 'Update channel',
+        trailing: _UpdateChannelMenu(store: store, channel: s.updateChannel),
+      ),
+      _switchRow(
+        icon: Icons.update_rounded,
+        title: 'Check automatically',
+        caption: 'Background check at most every few hours',
+        value: s.updateAutoCheck,
+        onChanged: (v) => store.updateSettings(s.copyWith(updateAutoCheck: v)),
+      ),
+      CRow(
+        icon: Icons.history_rounded,
+        title: 'Last checked',
+        trailing: Text(
+          store.updateLastCheckLabel(),
+          style: t.body.copyWith(color: t.textSecondary),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: ConnectiveTheme.s16,
+          vertical: ConnectiveTheme.s12,
+        ),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: _updateAction(context),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _updateAction(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final state = store.updateState;
+
+    final Widget child;
+    if (state == UpdateStates.failed ||
+        state == UpdateStates.rolledBack ||
+        state == UpdateStates.cancelled) {
+      child = Row(
+        children: [
+          Icon(
+            Icons.error_outline_rounded,
+            size: _noticeIcon,
+            color: t.danger,
+          ),
+          const SizedBox(width: ConnectiveTheme.s8),
+          Expanded(
+            child: Text(
+              store.updateError ?? UpdateStates.label(state),
+              style: t.body.copyWith(color: t.danger),
+            ),
+          ),
+          const SizedBox(width: ConnectiveTheme.s8),
+          CButton(
+            key: const Key('settings-check-updates'),
+            label: 'Retry',
+            variant: CButtonVariant.text,
+            onPressed: store.checkForUpdates,
+          ),
+        ],
+      );
+    } else if (store.updateBusy) {
+      child = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: _tinySpinner,
+            height: _tinySpinner,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              color: t.accent,
+            ),
+          ),
+          const SizedBox(width: ConnectiveTheme.s8),
+          Text(
+            UpdateStates.label(state),
+            style: t.body.copyWith(color: t.textSecondary),
+          ),
+        ],
+      );
+    } else if (state == UpdateStates.noUpdate) {
+      child = _UpToDateAction(
+        key: const Key('settings-check-updates'),
+        onPressed: store.checkForUpdates,
+      );
+    } else if (state == UpdateStates.available) {
+      child = CButton(
+        key: const Key('settings-check-updates'),
+        label: 'Check for updates — ${UpdateStates.label(state)}',
+        variant: CButtonVariant.primary,
+        onPressed: store.checkForUpdates,
+      );
+    } else if (state == UpdateStates.updated) {
+      child = CButton(
+        key: const Key('settings-check-updates'),
+        label: 'Check for updates — ${UpdateStates.label(state)}',
+        variant: CButtonVariant.secondary,
+        onPressed: store.checkForUpdates,
+      );
+    } else {
+      child = CButton(
+        key: const Key('settings-check-updates'),
+        label: 'Check for updates',
+        variant: CButtonVariant.secondary,
+        onPressed: store.checkForUpdates,
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.updateSwitch),
+      switchInCurve: ConnectiveMotion.standard,
+      switchOutCurve: ConnectiveMotion.standard,
+      child: KeyedSubtree(
+        key: ValueKey('update-action-${store.updateBusy}-$state'),
+        child: child,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Advanced
+  // ---------------------------------------------------------------------------
+
+  Widget _advancedSection(BuildContext context, AppSettings s) {
+    final t = ConnectiveTheme.of(context);
+    return _section(context, 'Advanced', [
+      _pathRow(
+        context,
+        title: 'sing-box binary',
+        value: s.corePath,
+        save: (v) => store.updateSettings(s.copyWith(corePath: v)),
+      ),
+      _pathRow(
+        context,
+        title: 'Privileged helper',
+        value: s.helperPath,
+        save: (v) => store.updateSettings(s.copyWith(helperPath: v)),
+      ),
+      _numberRow(
+        icon: Icons.api_rounded,
+        title: 'Clash API port',
+        caption: 'Local stats/control (127.0.0.1 only)',
+        fieldKey: ValueKey(s.clashApiPort),
+        value: '${s.clashApiPort}',
+        onSubmitted: (v) => store.updateSettings(
+            s.copyWith(clashApiPort: int.tryParse(v) ?? s.clashApiPort)),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: ConnectiveTheme.s16,
+          vertical: ConnectiveTheme.s12,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.info_outline_rounded,
+              size: 14,
+              color: t.textTertiary,
+            ),
+            const SizedBox(width: ConnectiveTheme.s8),
+            Expanded(
+              child: Text(
+                'Port and path changes apply on the next connect.',
+                style: t.caption.copyWith(color: t.textTertiary),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  Widget _pathRow(
+    BuildContext context, {
+    required String title,
+    required String value,
+    required void Function(String) save,
+  }) {
+    return CRow(
+      icon: Icons.folder_outlined,
+      title: title,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: _pathFieldWidth,
+            child: _SettingsField(
+              initialValue: value.isEmpty ? 'Auto-detect' : value,
+              mono: true,
+              readOnly: true,
+              onTap: () => _editPath(context, title, value, save),
+            ),
+          ),
+          const SizedBox(width: _pathButtonGap),
+          CIconButton(
+            icon: Icons.folder_open_rounded,
+            tooltip: 'Browse…',
+            onPressed: () => _editPath(context, title, value, save),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Existing path-edit flow: open a small dialog, then save the trimmed
+  /// absolute path (empty means auto-detect).
+  Future<void> _editPath(
+    BuildContext context,
+    String title,
+    String value,
+    void Function(String) save,
+  ) async {
+    final c = TextEditingController(text: value);
+    await showConnectiveDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: c,
+          decoration: const InputDecoration(
+            labelText: 'Absolute path (empty = auto)',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(d);
+              save(c.text.trim());
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class _NumberTile extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final Key fieldKey;
-  final String value;
-  final ValueChanged<String> onSubmitted;
+// -----------------------------------------------------------------------------
+// Local widgets
+// -----------------------------------------------------------------------------
 
-  const _NumberTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.fieldKey,
-    required this.value,
-    required this.onSubmitted,
+/// Theme preview tile: a tiny flat schematic in the target theme's colours,
+/// with the label and caption underneath. Selected uses a 2px accent border.
+class _ThemeTile extends StatelessWidget {
+  final ConnectiveTheme previewTheme;
+  final String label;
+  final String caption;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ThemeTile({
+    required this.previewTheme,
+    required this.label,
+    required this.caption,
+    required this.selected,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      leading: _LeadIcon(icon),
-      title: Text(title),
-      subtitle: Text(subtitle),
-      trailing: SizedBox(
-        width: 86,
-        child: TextFormField(
-          key: fieldKey,
-          initialValue: value,
-          keyboardType: TextInputType.number,
-          textAlign: TextAlign.end,
-          decoration: const InputDecoration(
-            isDense: true,
-            contentPadding:
-                EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+    final t = ConnectiveTheme.of(context);
+    return CFocusRing(
+      radius: ConnectiveTheme.rLg,
+      onActivate: onTap,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: SizedBox(
+              width: SettingsPage._tileWidth,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedContainer(
+                    duration:
+                        ConnectiveMotion.dur(context, ConnectiveMotion.selection),
+                    curve: ConnectiveMotion.standard,
+                    width: SettingsPage._tileWidth,
+                    height: SettingsPage._tileHeight,
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(ConnectiveTheme.rLg),
+                    ),
+                    foregroundDecoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(ConnectiveTheme.rLg),
+                      border: Border.all(
+                        color: selected ? t.accent : t.border,
+                        width: selected
+                            ? SettingsPage._tileBorderSelected
+                            : SettingsPage._tileBorder,
+                      ),
+                    ),
+                    child: _ThemePreview(theme: previewTheme),
+                  ),
+                  const SizedBox(height: ConnectiveTheme.s8),
+                  Text(
+                    label,
+                    style: t.caption.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: t.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(caption, style: t.caption),
+                ],
+              ),
+            ),
           ),
-          onFieldSubmitted: onSubmitted,
         ),
+      ),
+    );
+  }
+}
+
+/// Flat rectangles only: window background, sidebar strip, card and accent
+/// bar. No text and no decoration inside the preview.
+class _ThemePreview extends StatelessWidget {
+  final ConnectiveTheme theme;
+
+  const _ThemePreview({required this.theme});
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: theme.bg),
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: 26,
+          child: ColoredBox(color: theme.sidebar),
+        ),
+        Positioned(
+          left: 38,
+          top: 14,
+          width: 74,
+          height: 36,
+          child: ColoredBox(color: theme.surface),
+        ),
+        Positioned(
+          left: 44,
+          top: 20,
+          width: 32,
+          height: 4,
+          child: ColoredBox(color: theme.accent),
+        ),
+        Positioned(
+          left: 44,
+          top: 29,
+          width: 54,
+          height: 4,
+          child: ColoredBox(color: theme.divider),
+        ),
+        Positioned(
+          left: 44,
+          top: 38,
+          width: 38,
+          height: 4,
+          child: ColoredBox(color: theme.divider),
+        ),
+        Positioned(
+          left: 38,
+          top: 58,
+          width: 74,
+          height: 18,
+          child: ColoredBox(color: theme.surfaceHover),
+        ),
+      ],
+    );
+  }
+}
+
+/// Update channel dropdown, styled like the dashboard sort menu.
+class _UpdateChannelMenu extends StatelessWidget {
+  final AppStore store;
+  final String channel;
+
+  const _UpdateChannelMenu({required this.store, required this.channel});
+
+  static const _channels = [
+    ('stable', 'Stable'),
+    ('beta', 'Beta'),
+    ('dev', 'Dev'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final value = _channels.any((c) => c.$1 == channel) ? channel : 'stable';
+    final label = _channels
+        .firstWhere((c) => c.$1 == value, orElse: () => _channels.first)
+        .$2;
+    return CFocusRingScope(
+      radius: ConnectiveTheme.rMd,
+      child: PopupMenuButton<String>(
+        key: const Key('settings-update-channel'),
+        tooltip: 'Update channel',
+        onSelected: (v) =>
+            store.updateSettings(store.settings.copyWith(updateChannel: v)),
+        color: t.surface,
+        elevation: 4,
+        shadowColor: Theme.of(context).popupMenuTheme.shadowColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+          side: BorderSide(color: t.border),
+        ),
+        itemBuilder: (context) => [
+          for (final (value, label) in _channels)
+            PopupMenuItem<String>(
+              value: value,
+              height: 36,
+              child: Text(label, style: t.body),
+            ),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: ConnectiveTheme.s8,
+            vertical: ConnectiveTheme.s4,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: t.body.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: t.textPrimary,
+                ),
+              ),
+              const SizedBox(width: ConnectiveTheme.s4),
+              Icon(
+                Icons.unfold_more_rounded,
+                size: 14,
+                color: t.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Secondary-style "Check for updates — ✓ Up to date" action. Kept
+/// clickable so a manual re-check is still possible.
+class _UpToDateAction extends StatefulWidget {
+  final VoidCallback onPressed;
+
+  const _UpToDateAction({super.key, required this.onPressed});
+
+  @override
+  State<_UpToDateAction> createState() => _UpToDateActionState();
+}
+
+class _UpToDateActionState extends State<_UpToDateAction> {
+  bool _hover = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return CFocusRing(
+      radius: ConnectiveTheme.rMd,
+      onActivate: widget.onPressed,
+      child: Semantics(
+        button: true,
+        label: 'Check for updates — Up to date',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onPressed,
+            onTapDown: (_) => setState(() => _pressed = true),
+            onTapUp: (_) => setState(() => _pressed = false),
+            onTapCancel: () => setState(() => _pressed = false),
+            child: AnimatedContainer(
+              duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
+              curve: ConnectiveMotion.standard,
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: _pressed
+                    ? t.surfacePressed
+                    : (_hover ? t.surfaceHover : t.surface),
+                borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+                border: Border.all(color: t.border, width: 1),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Check for updates — ',
+                    style: t.buttonText.copyWith(color: t.textPrimary),
+                  ),
+                  _DrawCheck(
+                    size: SettingsPage._updateCheckIcon,
+                    color: t.success,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Up to date',
+                    style: t.buttonText.copyWith(color: t.success),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Up to date" tick that draws itself once over 180ms.
+class _DrawCheck extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const _DrawCheck({required this.size, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.checkDraw),
+      curve: ConnectiveMotion.standard,
+      builder: (context, v, _) => CustomPaint(
+        size: Size.square(size),
+        painter: _CheckPainter(progress: v, color: color),
+      ),
+    );
+  }
+}
+
+class _CheckPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+
+  const _CheckPainter({required this.progress, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width * 0.22, size.height * 0.53)
+      ..lineTo(size.width * 0.42, size.height * 0.72)
+      ..lineTo(size.width * 0.78, size.height * 0.30);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = color;
+    for (final metric in path.computeMetrics()) {
+      canvas.drawPath(
+        metric.extractPath(0, metric.length * progress.clamp(0.0, 1.0)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CheckPainter old) =>
+      old.progress != progress || old.color != color;
+}
+
+/// Compact field matching [CField]'s 36px/radius/type treatment while
+/// keeping the historical "commit on Enter" behaviour and mono path text.
+class _SettingsField extends StatelessWidget {
+  final String initialValue;
+  final String? suffixText;
+  final TextAlign textAlign;
+  final TextInputType? keyboardType;
+  final ValueChanged<String>? onSubmitted;
+  final bool mono;
+  final bool readOnly;
+  final VoidCallback? onTap;
+  final Key? fieldKey;
+
+  const _SettingsField({
+    required this.initialValue,
+    this.suffixText,
+    this.textAlign = TextAlign.start,
+    this.keyboardType,
+    this.onSubmitted,
+    this.mono = false,
+    this.readOnly = false,
+    this.onTap,
+    this.fieldKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return CFocusRingScope(
+      radius: ConnectiveTheme.rMd,
+      child: TextFormField(
+        key: fieldKey ?? ValueKey(initialValue),
+        initialValue: initialValue,
+        keyboardType: keyboardType,
+        textAlign: textAlign,
+        readOnly: readOnly,
+        onTap: onTap,
+        cursorColor: t.accent,
+        style: mono
+            ? t.logText.copyWith(fontSize: 12)
+            : t.body.copyWith(color: t.textPrimary),
+        decoration: InputDecoration(
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: SettingsPage._fieldPadH,
+            vertical: 9,
+          ),
+          constraints: const BoxConstraints(
+            minHeight: SettingsPage._fieldHeight,
+          ),
+          suffixText: suffixText,
+          suffixStyle: t.caption.copyWith(color: t.textTertiary),
+        ),
+        onFieldSubmitted: onSubmitted,
       ),
     );
   }

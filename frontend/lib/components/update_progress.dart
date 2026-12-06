@@ -16,6 +16,7 @@ class UpdateProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final known = progress.bytesTotal > 0;
     final target = (progress.percent / 100).clamp(0.0, 1.0);
     return Column(
@@ -26,42 +27,45 @@ class UpdateProgressBar extends StatelessWidget {
           children: [
             Expanded(
               child: Text(UpdateStates.label(state),
-                  style: const TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  style: t.body.copyWith(fontWeight: FontWeight.w600)),
             ),
             if (known)
               Text('${progress.percent.toStringAsFixed(0)}%',
-                  style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: ConnectiveTheme.accent,
-                      fontFeatures: [FontFeature.tabularFigures()])),
+                  style: t.caption.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: t.accent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  )),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: ConnectiveTheme.s8),
         if (known)
           TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: target),
-            duration: const Duration(milliseconds: 340),
-            curve: Curves.easeOutCubic,
+            duration:
+                ConnectiveMotion.dur(context, ConnectiveMotion.progressFill),
+            curve: ConnectiveMotion.progressCurve,
             builder: (context, v, _) => HoneyMeter(value: v, height: 8),
           )
         else
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: const LinearProgressIndicator(minHeight: 8),
+            child: LinearProgressIndicator(
+              minHeight: 8,
+              color: t.accent,
+              backgroundColor: t.neutralChip,
+            ),
           ),
-        const SizedBox(height: 7),
+        const SizedBox(height: ConnectiveTheme.s8 - 1),
         Row(
           children: [
-            const Icon(Icons.downloading_rounded,
-                size: 12, color: ConnectiveTheme.textMuted),
-            const SizedBox(width: 5),
+            Icon(Icons.downloading_rounded,
+                size: 12, color: t.textTertiary),
+            const SizedBox(width: ConnectiveTheme.s4 + 1),
             Expanded(
               child: Text(
                 _detail(),
-                style: const TextStyle(
-                    color: ConnectiveTheme.textMuted, fontSize: 11.5),
+                style: t.caption.copyWith(color: t.textTertiary),
               ),
             ),
           ],

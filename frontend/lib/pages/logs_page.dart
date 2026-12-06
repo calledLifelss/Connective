@@ -4,10 +4,11 @@ import 'package:flutter/services.dart';
 import '../models/stats.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
-import '../widgets/honey.dart';
+import '../widgets/common.dart';
 
-/// In-app log viewer (§12): timestamp, level, message, filtering,
-/// copy, clear, export. Secrets stay redacted by the backend.
+/// In-app log viewer: timestamp, level, message, filtering, copy and clear.
+/// Secrets stay redacted by the backend; this screen only displays the
+/// already-derived log stream.
 class LogsPage extends StatefulWidget {
   final AppStore store;
 
@@ -18,161 +19,184 @@ class LogsPage extends StatefulWidget {
 }
 
 class _LogsPageState extends State<LogsPage> {
+  static const double _pageMaxWidth = ConnectiveTheme.contentMaxWidth;
+  static const double _pagePadH = ConnectiveTheme.pagePadH;
+  static const double _pagePadTop = ConnectiveTheme.s20;
+  static const double _pagePadBottom = ConnectiveTheme.s24;
+
+  static const double _titleCaptionGap = ConnectiveTheme.s4;
+  static const double _filterGapTop = ConnectiveTheme.s16;
+  static const double _filterGapBottom = ConnectiveTheme.s12;
+
+  static const double _headerHeight = 40;
+  static const double _headerPadH = ConnectiveTheme.s16;
+  static const double _liveDot = 6;
+  static const double _headerGap = ConnectiveTheme.s8;
+
+  final TextEditingController _filterController = TextEditingController();
+  final ScrollController _scroll = ScrollController();
   String _filter = '';
+
+  /// Row count + filter from the previous build, used to decide whether a
+  /// new row may fade in (pinned to the top, fewer than five at once).
+  int _lastCount = 0;
+  String _lastFilter = '';
+
+  @override
+  void dispose() {
+    _filterController.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
-        final entries = store.visibleLogs
-            .where((e) => _filter.isEmpty ||
+        final base = store.visibleLogs;
+        final entries = base
+            .where((e) =>
+                _filter.isEmpty ||
                 e.message.toLowerCase().contains(_filter.toLowerCase()))
             .toList()
             .reversed
             .toList();
+        final noMatches =
+            base.isNotEmpty && _filter.isNotEmpty && entries.isEmpty;
+
+        // New rows fade only when the list is pinned to the top and a small
+        // batch arrived; anything else appears instantly (no motion on live
+        // updates or scrolling).
+        final atTop = !_scroll.hasClients || _scroll.offset <= 0;
+        final sameFilter = _filter == _lastFilter;
+        final added = entries.length - _lastCount;
+        final animateNew = sameFilter && atTop && added > 0 && added < 5;
+        _lastCount = entries.length;
+        _lastFilter = _filter;
+
         return Padding(
           padding: const EdgeInsets.fromLTRB(
-              ConnectiveTheme.pad, 24, ConnectiveTheme.pad, 22),
-          child: Column(
-            children: [
-              const PageHeader(
-                eyebrow: 'Diagnostics',
-                title: 'Logs',
-                subtitle:
-                    'A live, searchable paper trail. Secrets are redacted before they reach this view.',
-              ),
-              SurfaceCard(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: SearchBar(
-                        hintText: 'Filter logs…',
-                        leading: const Icon(Icons.search_rounded, size: 18),
-                        onChanged: (q) => setState(() => _filter = q),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      height: 44,
-                      padding: const EdgeInsets.only(left: 12, right: 6),
-                      decoration: BoxDecoration(
-                        color: ConnectiveTheme.surfaceElevated,
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(color: ConnectiveTheme.border),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<int>(
-                          value: store.logMinLevel,
-                          borderRadius: BorderRadius.circular(12),
-                          icon: const Icon(Icons.expand_more_rounded, size: 18),
-                          items: const [
-                            DropdownMenuItem(value: 0, child: Text('All')),
-                            DropdownMenuItem(value: 1, child: Text('Info+')),
-                            DropdownMenuItem(value: 2, child: Text('Warn+')),
-                            DropdownMenuItem(
-                                value: 3, child: Text('Errors')),
-                          ],
-                          onChanged: (v) => store.setLogLevel(v ?? 0),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      icon: const Icon(Icons.copy_rounded, size: 18),
-                      tooltip: 'Copy visible',
-                      onPressed: () => _copy(entries),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                      tooltip: 'Clear',
-                      onPressed: () => store.clearLogs(),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: SurfaceCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 14, 9),
-                        decoration: const BoxDecoration(
-                          border: Border(
-                              bottom:
-                                  BorderSide(color: ConnectiveTheme.borderSubtle)),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 5,
-                              height: 5,
-                              decoration: const BoxDecoration(
-                                  color: ConnectiveTheme.success,
-                                  shape: BoxShape.circle),
-                            ),
-                            const SizedBox(width: 7),
-                            const Text('LIVE',
-                                style: TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.3,
-                                    color: ConnectiveTheme.textMuted)),
-                            const Spacer(),
-                            Text('${entries.length} entries',
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    color: ConnectiveTheme.textMuted,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures()
-                                    ])),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: entries.isEmpty
-                            ? const EmptyState(
-                                icon: Icons.receipt_long_outlined,
-                                title: 'No log entries.',
-                                body:
-                                    'Connect or update a subscription to see daemon activity here.',
-                              )
-                            : ListView.builder(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 5),
-                                itemCount: entries.length,
-                                itemBuilder: (c, i) => _row(entries[i], i),
-                              ),
-                      ),
-                    ],
+            _pagePadH,
+            _pagePadTop,
+            _pagePadH,
+            _pagePadBottom,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: _pageMaxWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Logs', style: t.pageTitle),
+                  const SizedBox(height: _titleCaptionGap),
+                  Text(
+                    'Secrets are redacted before they reach this view.',
+                    style: t.caption.copyWith(color: t.textSecondary),
                   ),
-                ),
+                  const SizedBox(height: _filterGapTop),
+                  CField(
+                    controller: _filterController,
+                    hint: 'Filter logs…',
+                    leadingIcon: Icons.search_rounded,
+                    onChanged: (q) => setState(() => _filter = q),
+                  ),
+                  const SizedBox(height: _filterGapBottom),
+                  Expanded(
+                    child: CGroup(
+                      children: [
+                        _header(t, store, entries),
+                        Expanded(
+                          child: entries.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    noMatches
+                                        ? 'No entries match "$_filter"'
+                                        : 'No log entries yet',
+                                    textAlign: TextAlign.center,
+                                    style: t.body.copyWith(
+                                      color: t.textTertiary,
+                                    ),
+                                  ),
+                                )
+                              : ListView.builder(
+                                  key: const Key('logs-list'),
+                                  controller: _scroll,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: ConnectiveTheme.s4,
+                                  ),
+                                  itemCount: entries.length,
+                                  itemBuilder: (context, index) {
+                                    final e = entries[index];
+                                    return _LogRow(
+                                      key: ValueKey(
+                                          '${e.at.microsecondsSinceEpoch}-${e.message}'),
+                                      entry: e,
+                                      filter: _filter,
+                                      animateIn: animateNew && index < added,
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _row(LogEntry e, int index) {
-    final color = switch (e.level) {
-      3 => ConnectiveTheme.danger,
-      2 => ConnectiveTheme.warning,
-      0 => ConnectiveTheme.textMuted,
-      _ => ConnectiveTheme.textSecondary,
-    };
-    return _LogRow(entry: e, color: color, index: index);
+  Widget _header(ConnectiveTheme t, AppStore store, List<LogEntry> entries) {
+    return SizedBox(
+      height: _headerHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: _headerPadH),
+        child: Row(
+          children: [
+            _LogLiveDot(active: store.backendAlive, size: _liveDot),
+            const SizedBox(width: _liveDot),
+            Text(
+              'Live',
+              style: t.caption.copyWith(
+                fontWeight: FontWeight.w600,
+                color: t.textSecondary,
+              ),
+            ),
+            const SizedBox(width: ConnectiveTheme.s12),
+            Text(
+              '${entries.length} '
+              '${entries.length == 1 ? 'entry' : 'entries'}',
+              style: t.caption.copyWith(color: t.textTertiary),
+            ),
+            const Spacer(),
+            _LevelFilter(store: store),
+            const SizedBox(width: _headerGap),
+            CIconButton(
+              icon: Icons.copy_rounded,
+              tooltip: 'Copy visible',
+              onPressed: () => _copy(entries),
+            ),
+            const SizedBox(width: ConnectiveTheme.s4),
+            CIconButton(
+              icon: Icons.delete_outline_rounded,
+              tooltip: 'Clear',
+              onPressed: () => store.clearLogs(),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _copy(List<LogEntry> entries) async {
     final text = entries
-        .map((e) =>
-            '${e.at.toIso8601String()} [${e.levelName}] ${e.message}')
+        .map((e) => '${e.at.toIso8601String()} [${e.levelName}] ${e.message}')
         .join('\n');
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
@@ -183,69 +207,288 @@ class _LogsPageState extends State<LogsPage> {
   }
 }
 
+/// Live dot: pulses 1.0↔0.4 every 2s only while the backend is streaming.
+class _LogLiveDot extends StatefulWidget {
+  final bool active;
+  final double size;
+
+  const _LogLiveDot({required this.active, required this.size});
+
+  @override
+  State<_LogLiveDot> createState() => _LogLiveDotState();
+}
+
+class _LogLiveDotState extends State<_LogLiveDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: ConnectiveMotion.logPulse);
+    if (widget.active) _c.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _LogLiveDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      _c.repeat(reverse: true);
+    } else if (!widget.active && oldWidget.active) {
+      _c.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final dot = Container(
+      width: widget.size,
+      height: widget.size,
+      decoration: BoxDecoration(color: t.success, shape: BoxShape.circle),
+    );
+    if (!widget.active || ConnectiveMotion.reduced(context)) return dot;
+    return FadeTransition(
+      opacity: Tween(begin: 1.0, end: 0.4).animate(
+        CurvedAnimation(parent: _c, curve: ConnectiveMotion.logPulseCurve),
+      ),
+      child: dot,
+    );
+  }
+}
+
+/// Compact minimum-level control. Values map to the store's existing
+/// `logMinLevel` filter exactly as before.
+class _LevelFilter extends StatelessWidget {
+  final AppStore store;
+
+  const _LevelFilter({required this.store});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    const labels = <String>['All', 'Info+', 'Warn+', 'Errors'];
+    final level = store.logMinLevel.clamp(0, labels.length - 1);
+    return CFocusRingScope(
+      radius: ConnectiveTheme.rMd,
+      child: PopupMenuButton<int>(
+        tooltip: 'Minimum level',
+        initialValue: level,
+        onSelected: store.setLogLevel,
+        color: t.surface,
+        elevation: 0,
+        itemBuilder: (context) => [
+          for (var i = 0; i < labels.length; i++)
+            PopupMenuItem<int>(
+              value: i,
+              height: 36,
+              child: Text(
+                labels[i],
+                style: t.body.copyWith(
+                  color: i == level ? t.accent : t.textPrimary,
+                ),
+              ),
+            ),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                labels[level],
+                style: t.caption.copyWith(color: t.textSecondary),
+              ),
+              const SizedBox(width: ConnectiveTheme.s4),
+              Icon(
+                Icons.expand_more_rounded,
+                size: 16,
+                color: t.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _LogRow extends StatefulWidget {
   final LogEntry entry;
-  final Color color;
-  final int index;
+  final String filter;
+  final bool animateIn;
 
-  const _LogRow(
-      {required this.entry, required this.color, required this.index});
+  const _LogRow({
+    super.key,
+    required this.entry,
+    required this.filter,
+    this.animateIn = false,
+  });
 
   @override
   State<_LogRow> createState() => _LogRowState();
 }
 
 class _LogRowState extends State<_LogRow> {
+  static const double _timeWidth = 64;
+  static const double _badgeWidth = 52;
+  static const double _badgeHeight = 18;
+  static const double _badgeTextSize = 10.5;
+  static const double _rowPadV = ConnectiveTheme.s4;
+  static const double _rowPadH = ConnectiveTheme.s16;
+  static const double _rowMinHeight = 28;
+  static const double _rowGap = ConnectiveTheme.s12;
+
+  static final RegExp _ansiPattern = RegExp(
+    r'(?:\x1B\[[0-9;?]*[ -/]*[@-~])|(?:\[[0-9;]*m)',
+  );
+
   bool _hover = false;
+
+  String get _levelLabel => switch (widget.entry.level) {
+        0 => 'DEBUG',
+        1 => 'INFO',
+        2 => 'WARN',
+        3 => 'ERROR',
+        _ => 'DEBUG',
+      };
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final e = widget.entry;
-    return MouseRegion(
+    final displayed = _stripAnsi(e.message);
+    final (fill, foreground) = _levelColors(t, e.level);
+
+    final row = MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        color: _hover
-            ? ConnectiveTheme.surfaceElevated.withValues(alpha: 0.55)
-            : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+        duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
+        curve: ConnectiveMotion.standard,
+        constraints: const BoxConstraints(minHeight: _rowMinHeight),
+        padding: const EdgeInsets.symmetric(
+          horizontal: _rowPadH,
+          vertical: _rowPadV,
+        ),
+        color: _hover ? t.surfaceHover : Colors.transparent,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 66,
+              width: _timeWidth,
               child: Text(
-                  '${e.at.hour.toString().padLeft(2, '0')}:${e.at.minute.toString().padLeft(2, '0')}:${e.at.second.toString().padLeft(2, '0')}',
-                  style: const TextStyle(
-                      fontSize: 10.5,
-                      color: ConnectiveTheme.textMuted,
-                      fontFeatures: [FontFeature.tabularFigures()])),
-            ),
-            Container(
-              width: 54,
-              margin: const EdgeInsets.only(top: 1),
-              padding: const EdgeInsets.symmetric(vertical: 1),
-              decoration: BoxDecoration(
-                color: widget.color.withValues(alpha: 0.09),
-                borderRadius: BorderRadius.circular(4),
+                _clock(e.at),
+                style: t.logText.copyWith(
+                  color: t.textTertiary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
-              child: Text(e.levelName,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 8.5,
-                      letterSpacing: 0.4,
-                      color: widget.color,
-                      fontWeight: FontWeight.w800)),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: _rowGap),
+            Container(
+              width: _badgeWidth,
+              height: _badgeHeight,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(ConnectiveTheme.rXs),
+              ),
+              child: Text(
+                _levelLabel,
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: t.caption.copyWith(
+                  fontSize: _badgeTextSize,
+                  fontWeight: FontWeight.w600,
+                  height: 1,
+                  color: foreground,
+                ),
+              ),
+            ),
+            const SizedBox(width: _rowGap),
             Expanded(
-              child: SelectableText(e.message,
-                  style: const TextStyle(fontSize: 12, height: 1.45)),
+              child: SelectableText.rich(
+                TextSpan(
+                  style: t.logText,
+                  children: _messageSpans(t, displayed),
+                ),
+                cursorColor: t.accent,
+              ),
             ),
           ],
         ),
       ),
     );
+    if (!widget.animateIn) return row;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.logRow),
+      curve: ConnectiveMotion.standard,
+      builder: (context, v, child) =>
+          Opacity(opacity: v.clamp(0.0, 1.0), child: child),
+      child: row,
+    );
+  }
+
+  static (Color, Color) _levelColors(ConnectiveTheme t, int level) {
+    return switch (level) {
+      1 => (t.accentTint, t.accent),
+      2 => (t.warningTint, t.warning),
+      3 => (t.dangerTint, t.danger),
+      _ => (t.neutralChip, t.textSecondary),
+    };
+  }
+
+  static String _clock(DateTime at) {
+    final h = at.hour.toString().padLeft(2, '0');
+    final m = at.minute.toString().padLeft(2, '0');
+    final s = at.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
+  }
+
+  static String _stripAnsi(String raw) => raw.replaceAll(_ansiPattern, '');
+
+  List<TextSpan> _messageSpans(ConnectiveTheme t, String message) {
+    final filter = widget.filter;
+    if (filter.isEmpty) {
+      return <TextSpan>[TextSpan(text: message, style: t.logText)];
+    }
+    final highlight = t.logText.copyWith(backgroundColor: t.accentTint);
+    final matches = RegExp(
+      RegExp.escape(filter),
+      caseSensitive: false,
+    ).allMatches(message);
+    final spans = <TextSpan>[];
+    var start = 0;
+    for (final match in matches) {
+      if (match.start > start) {
+        spans.add(
+          TextSpan(
+              text: message.substring(start, match.start), style: t.logText),
+        );
+      }
+      if (match.end > match.start) {
+        spans.add(
+          TextSpan(
+              text: message.substring(match.start, match.end),
+              style: highlight),
+        );
+      }
+      start = match.end;
+    }
+    if (start < message.length) {
+      spans.add(TextSpan(text: message.substring(start), style: t.logText));
+    }
+    if (spans.isEmpty) {
+      spans.add(TextSpan(text: message, style: t.logText));
+    }
+    return spans;
   }
 }

@@ -115,10 +115,11 @@ class CountryFlag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final path = flagAssetOf(code);
     if (path == null) {
-      return const Icon(Icons.public,
-          size: 20, color: ConnectiveTheme.textSecondary);
+      return Icon(Icons.public,
+          size: 20, color: t.textSecondary);
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(3),
@@ -129,8 +130,8 @@ class CountryFlag extends StatelessWidget {
         fit: BoxFit.cover,
         // A missing asset must never break a server row: fall back to
         // the neutral icon instead of the framework error box.
-        errorBuilder: (_, __, ___) => const Icon(Icons.public,
-            size: 20, color: ConnectiveTheme.textSecondary),
+        errorBuilder: (_, __, ___) => Icon(Icons.public,
+            size: 20, color: t.textSecondary),
       ),
     );
   }

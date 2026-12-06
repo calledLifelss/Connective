@@ -64,13 +64,14 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
     return ListenableBuilder(
       listenable: widget.debug,
       builder: (context, _) {
+        final t = ConnectiveTheme.of(context);
         final shown = widget.debug.entries
             .where((e) => e.level >= _minLevel)
             .toList();
         _maybeFollow();
         return Column(
           children: [
-            _infoHeader(),
+            _infoHeader(t),
             Padding(
               padding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -112,25 +113,21 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12),
                 child: Text(_exportMsg!,
-                    style: const TextStyle(
-                        fontSize: 12,
-                        color: ConnectiveTheme.textSecondary)),
+                    style: t.caption.copyWith(color: t.textSecondary)),
               ),
             Expanded(
               child: Container(
                 margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                 decoration: BoxDecoration(
-                  color: Colors.black,
+                  color: t.bg,
                   borderRadius: BorderRadius.circular(8),
-                  border:
-                      Border.all(color: ConnectiveTheme.border),
+                  border: Border.all(color: t.border),
                 ),
                 child: shown.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text('No lines yet.',
-                            style: TextStyle(
-                                color: ConnectiveTheme
-                                    .textSecondary)),
+                            style: t.caption
+                                .copyWith(color: t.textSecondary)),
                       )
                     : ListView.builder(
                         controller: _scroll,
@@ -144,7 +141,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
                               fontFamily: 'monospace',
                               fontSize: 11,
                               height: 1.35,
-                              color: _color(e.level),
+                              color: _color(t, e.level),
                             ),
                           );
                         },
@@ -157,7 +154,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
     );
   }
 
-  Widget _infoHeader() {
+  Widget _infoHeader(ConnectiveTheme t) {
     final m = _info;
     final eng = m?['engine'];
     final line = m == null
@@ -173,8 +170,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
         eng is Map
             ? '$line\nengine go=${eng['goVersion']} singbox=${eng['singBox']}'
             : line,
-        style: const TextStyle(
-            fontSize: 11, color: ConnectiveTheme.textSecondary),
+        style: t.caption.copyWith(fontSize: 11, color: t.textSecondary),
       ),
     );
   }
@@ -198,16 +194,16 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
       '${t.second.toString().padLeft(2, '0')}.'
       '${t.millisecond.toString().padLeft(3, '0')}';
 
-  Color _color(int level) {
+  Color _color(ConnectiveTheme t, int level) {
     switch (level) {
       case 0:
-        return const Color(0xFF9AA0A6);
+        return t.textTertiary;
       case 1:
-        return const Color(0xFFE8EAED);
+        return t.textPrimary;
       case 2:
-        return const Color(0xFFF6C453);
+        return t.warning;
       default:
-        return const Color(0xFFFF6B6B);
+        return t.danger;
     }
   }
 }

@@ -1,21 +1,23 @@
 import 'package:flutter/material.dart';
 
+import '../models/server.dart';
 import '../models/subscription.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
-import '../widgets/honey.dart';
+import '../widgets/common.dart';
+import '../widgets/honey.dart' show HoneyDialog;
 import 'server_row.dart';
 
-/// Header row shared by the management cards and the Dashboard sliver
-/// sections: name + traffic/expiry always visible, per-subscription
-/// update + menu, error indicator, expand chevron.
+/// Header row shared by the management cards and the Dashboard group
+/// card: avatar + name + server count + quota + expiry, with refresh,
+/// manage and expand actions.
 class SubscriptionHeader extends StatefulWidget {
   final AppStore store;
   final Subscription sub;
 
-  /// When true the parent supplies the card shell (used by
-  /// [SubscriptionCard]); otherwise the header paints its own account
-  /// card (used directly by the dashboard sliver).
+  /// When true the parent supplies the card shell (the dashboard's
+  /// shared subscription [CGroup]). Otherwise the header paints its own
+  /// single group card.
   final bool embedded;
 
   const SubscriptionHeader(
@@ -39,184 +41,202 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
+        final t = ConnectiveTheme.of(context);
         final expanded = store.isExpandedSub(sub.id);
         final updating = store.updatingSubs[sub.id] ?? false;
         final count = store.serversOf(sub.id).length;
         final initial = sub.name.trim().isEmpty
             ? '?'
             : sub.name.trim().characters.first.toUpperCase();
+        final traffic = sub.traffic;
+        final expiry = traffic.expiryLong();
+        final expiryPast = traffic.hasExp &&
+            traffic.expire != null &&
+            traffic.expire!.isBefore(DateTime.now());
+        final hasProblem = sub.lastError.isNotEmpty;
+        final updateProblem = hasProblem;
+        final empty = count == 0;
+        final infoColor = updateProblem
+            ? t.danger
+            : empty
+                ? t.warning
+                : t.textTertiary;
+        final infoTip = updateProblem
+            ? 'Update error — see Logs'
+            : empty
+                ? 'This subscription has no servers'
+                : 'Subscription details';
 
-        final content = Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: () => store.toggleSubscription(sub.id),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 13, 8, 13),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  // Account affordance, never another server row.
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          ConnectiveTheme.accent.withValues(alpha: 0.20),
-                          ConnectiveTheme.accent.withValues(alpha: 0.045),
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(
-                          color:
-                              ConnectiveTheme.accent.withValues(alpha: 0.26)),
-                    ),
-                    child: Center(
-                      child: Text(
-                        initial,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: ConnectiveTheme.accent,
-                        ),
-                      ),
-                    ),
+        final content = AnimatedContainer(
+          duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
+          curve: ConnectiveMotion.standard,
+          color: _hover ? t.surfaceHover : Colors.transparent,
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.symmetric(
+            horizontal: ConnectiveTheme.s16,
+            vertical: ConnectiveTheme.s12 - 2,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: t.neutralChip,
+                  borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+                ),
+                child: Text(
+                  initial,
+                  style: t.body.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: t.textSecondary,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                ),
+              ),
+              const SizedBox(width: ConnectiveTheme.s12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Flexible(
-                              child: Text(sub.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
-                                      height: 1.25,
-                                      letterSpacing: -0.1,
-                                      color: ConnectiveTheme.textPrimary)),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '$count servers',
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  color: ConnectiveTheme.textMuted),
-                            ),
-                            if (sub.lastError.isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              const Tooltip(
-                                message: 'Update error — see Logs',
-                                child: Icon(Icons.error_outline_rounded,
-                                    color: ConnectiveTheme.warning, size: 14),
+                        Flexible(
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              sub.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.rowTitle.copyWith(
+                                fontWeight: FontWeight.w600,
                               ),
-                            ],
-                          ],
+                            ),
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        TrafficBar(traffic: sub.traffic),
+                        const SizedBox(width: ConnectiveTheme.s8),
+                        Text(
+                          '$count servers',
+                          style: t.caption.copyWith(color: t.textTertiary),
+                        ),
+                        const SizedBox(width: ConnectiveTheme.s4 + 2),
+                        Tooltip(
+                          message: infoTip,
+                          child: Icon(
+                            updateProblem
+                                ? Icons.error_outline_rounded
+                                : Icons.info_outline_rounded,
+                            size: 16,
+                            color: infoColor,
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  if (updating)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 10),
-                      child: SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2)),
-                    )
-                  else ...[
-                    IconButton(
-                      icon: const Icon(Icons.refresh_rounded, size: 17),
-                      tooltip: 'Refresh subscription',
-                      onPressed: () => store.updateSubscriptions(sub.id),
-                    ),
-                    PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_horiz_rounded, size: 18),
-                      tooltip: 'Manage subscription',
-                      onSelected: (v) =>
-                          subscriptionMenu(context, store, sub, v),
-                      itemBuilder: (context) => const [
-                        PopupMenuItem(
-                            value: 'test', child: Text('Test all servers')),
-                        PopupMenuItem(
-                            value: 'edit', child: Text('Edit subscription')),
-                        PopupMenuItem(
-                            value: 'delete',
-                            child: Text('Delete subscription')),
-                      ],
-                    ),
-                  ],
-                  AnimatedRotation(
-                    turns: expanded ? 0.25 : 0,
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    child: const Icon(Icons.chevron_right_rounded,
-                        size: 18, color: ConnectiveTheme.textMuted),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-
-        if (widget.embedded) return content;
-
-        return MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 230),
-            curve: Curves.easeOutCubic,
-            decoration: BoxDecoration(
-              gradient: expanded
-                  ? LinearGradient(colors: [
-                      ConnectiveTheme.accent.withValues(alpha: 0.075),
-                      ConnectiveTheme.surface.withValues(alpha: 0.60),
-                    ])
-                  : ConnectiveTheme.panelGradient,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: expanded
-                    ? ConnectiveTheme.accent.withValues(alpha: 0.30)
-                    : _hover
-                        ? ConnectiveTheme.border
-                        : ConnectiveTheme.borderSubtle,
-              ),
-              boxShadow: expanded
-                  ? [
-                      BoxShadow(
-                        color: ConnectiveTheme.accent.withValues(alpha: 0.05),
-                        blurRadius: 28,
-                        offset: const Offset(0, 10),
+                    if (traffic.usageShort().isNotEmpty ||
+                        (traffic.hasLimit && traffic.total > 0)) ...[
+                      const SizedBox(height: ConnectiveTheme.s4),
+                      TrafficBar(traffic: traffic),
+                    ],
+                    if (expiry.isNotEmpty) ...[
+                      const SizedBox(height: ConnectiveTheme.s4 - 2),
+                      Text(
+                        expiry,
+                        style: t.caption.copyWith(
+                          color: expiryPast ? t.danger : t.textTertiary,
+                        ),
                       ),
-                    ]
-                  : null,
-            ),
-            child: content,
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: ConnectiveTheme.s8),
+              _RefreshButton(
+                updating: updating,
+                onPressed: () => store.updateSubscriptions(sub.id),
+              ),
+              CFocusRingScope(
+                radius: ConnectiveTheme.rSm,
+                child: PopupMenuButton<String>(
+                  tooltip: 'Manage subscription',
+                  onSelected: (v) => subscriptionMenu(context, store, sub, v),
+                  color: t.surface,
+                  elevation: 4,
+                  shadowColor: t.popupShadow,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+                    side: BorderSide(color: t.border),
+                  ),
+                  position: PopupMenuPosition.under,
+                  itemBuilder: (context) => [
+                    _menuItem(t, 'test', 'Test all servers'),
+                    _menuItem(t, 'edit', 'Edit subscription'),
+                    _menuItem(t, 'delete', 'Delete subscription'),
+                  ],
+                  child: SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: Icon(
+                      Icons.more_horiz_rounded,
+                      size: 18,
+                      color: t.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+              AnimatedRotation(
+                turns: expanded ? 0.25 : 0,
+                duration:
+                    ConnectiveMotion.dur(context, ConnectiveMotion.chevron),
+                curve: ConnectiveMotion.standard,
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: t.textTertiary,
+                ),
+              ),
+            ],
           ),
         );
+
+        final interactive = Opacity(
+          opacity: sub.enabled && !empty ? 1 : 0.55,
+          child: CFocusRing(
+            radius: ConnectiveTheme.rSm,
+            enabled: sub.enabled,
+            onActivate: () => store.toggleSubscription(sub.id),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hover = true),
+              onExit: (_) => setState(() => _hover = false),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => store.toggleSubscription(sub.id),
+                child: content,
+              ),
+            ),
+          ),
+        );
+
+        if (widget.embedded) return interactive;
+        return CGroup(children: [interactive]);
       },
+    );
+  }
+
+  PopupMenuItem<String> _menuItem(
+      ConnectiveTheme t, String value, String label) {
+    return PopupMenuItem<String>(
+      value: value,
+      height: 36,
+      child: Text(label, style: t.body),
     );
   }
 }
 
-/// Traffic quota: plain usage label above a thin animated meter.
-/// Fill is honey while healthy, warning past 80%, danger past 95%.
-/// Falls back to the plain text summary when the subscription
-/// reports no quota, and renders nothing when there is no traffic
-/// data at all.
+/// Quota summary: usage line above a 4px progress bar. The fill is
+/// accent normally, warning above 90%, danger over quota.
 class TrafficBar extends StatelessWidget {
   final TrafficInfo traffic;
 
@@ -224,62 +244,67 @@ class TrafficBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (traffic.hasLimit && traffic.total > 0) {
-      final fraction = traffic.usedFraction.clamp(0.0, 1.0);
-      final fill = fraction >= 0.95
-          ? ConnectiveTheme.danger
-          : fraction >= 0.8
-              ? ConnectiveTheme.warning
-              : ConnectiveTheme.accent;
-      final expiry = traffic.expiryLong();
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  traffic.usageShort(),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: ConnectiveTheme.textSecondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (expiry.isNotEmpty)
-                Text(
-                  expiry,
-                  style: const TextStyle(
-                      fontSize: 10.5, color: ConnectiveTheme.textMuted),
-                ),
-            ],
+    final t = ConnectiveTheme.of(context);
+    final usage = traffic.usageShort();
+    final hasBar = traffic.hasLimit && traffic.total > 0;
+    if (usage.isEmpty && !hasBar) return const SizedBox.shrink();
+
+    final fraction = traffic.usedFraction.clamp(0.0, 1.0);
+    final over = hasBar && traffic.usedBytes >= traffic.total;
+    final near = fraction > 0.9;
+    final fill = over
+        ? t.danger
+        : near
+            ? t.warning
+            : t.accent;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (usage.isNotEmpty)
+          Text(
+            usage,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.caption.copyWith(
+              color: over ? t.danger : t.textSecondary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-          const SizedBox(height: 6),
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: fraction),
-            duration: const Duration(milliseconds: 560),
-            curve: Curves.easeOutCubic,
-            builder: (context, value, _) =>
-                HoneyMeter(value: value, color: fill, height: 5),
+        if (hasBar) ...[
+          const SizedBox(height: ConnectiveTheme.s4),
+          SizedBox(
+            height: 4,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(color: t.neutralChip),
+                  TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: fraction),
+                    duration: ConnectiveMotion.dur(
+                        context, ConnectiveMotion.quota),
+                    curve: ConnectiveMotion.standard,
+                    builder: (context, v, _) => FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: v.clamp(0.0, 1.0),
+                      child: ColoredBox(color: fill),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
-      );
-    }
-    final summary = traffic.summary();
-    if (summary.isEmpty) return const SizedBox.shrink();
-    return Text(
-      summary,
-      style:
-          const TextStyle(fontSize: 11.5, color: ConnectiveTheme.textSecondary),
+      ],
     );
   }
 }
 
-/// Independently collapsible subscription card: header with
-/// name + traffic/expiry always visible; servers hide on collapse;
-/// per-subscription update + menu.
+/// Collapsible subscription card. Kept for the management surfaces;
+/// the dashboard renders the same header inside its shared group card.
 class SubscriptionCard extends StatelessWidget {
   final AppStore store;
   final Subscription sub;
@@ -293,36 +318,175 @@ class SubscriptionCard extends StatelessWidget {
       builder: (context, _) {
         final expanded = store.isExpandedSub(sub.id);
         final children = store.serversOf(sub.id);
-        return Card(
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
+        return CGroup(children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SubscriptionHeader(store: store, sub: sub, embedded: true),
               AnimatedSize(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
+                duration:
+                    ConnectiveMotion.dur(context, ConnectiveMotion.expand),
+                curve: ConnectiveMotion.standard,
                 alignment: Alignment.topCenter,
+                clipBehavior: Clip.hardEdge,
                 child: expanded
-                    ? Column(
-                        children: [
-                          const Divider(height: 1),
-                          const SizedBox(height: 6),
-                          for (final s in children)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                  left: 10, right: 10, bottom: 2),
-                              child: ServerRow(
-                                  key: ValueKey(s.id), store: store, server: s),
-                            ),
-                          const SizedBox(height: 6),
-                        ],
-                      )
-                    : const SizedBox.shrink(),
+                    ? _CardServerList(store: store, servers: children)
+                    : const SizedBox(width: double.infinity),
               ),
             ],
           ),
-        );
+        ]);
       },
+    );
+  }
+}
+
+/// Expanded card body: rows fade in 160ms after a 40ms delay while the
+/// parent [AnimatedSize] reveals them over 200ms.
+class _CardServerList extends StatelessWidget {
+  final AppStore store;
+  final List<Server> servers;
+
+  const _CardServerList({required this.store, required this.servers});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final divider = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s16),
+      child: Container(height: 1, color: t.divider),
+    );
+    final rows = <Widget>[];
+    for (var i = 0; i < servers.length; i++) {
+      if (i == 0) rows.add(divider);
+      rows.add(Padding(
+        padding: const EdgeInsets.only(left: ConnectiveTheme.s16),
+        child: ServerRow(
+          key: ValueKey(servers[i].id),
+          store: store,
+          server: servers[i],
+        ),
+      ));
+      if (i < servers.length - 1) rows.add(divider);
+    }
+    final total =
+        ConnectiveMotion.expandChildren + ConnectiveMotion.expandDelay;
+    final delay = ConnectiveMotion.expandDelay.inMilliseconds /
+        total.inMilliseconds;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: ConnectiveMotion.dur(context, total),
+      curve: Interval(
+        delay.clamp(0.0, 1.0),
+        1,
+        curve: ConnectiveMotion.standard,
+      ),
+      builder: (context, v, child) =>
+          Opacity(opacity: v.clamp(0.0, 1.0), child: child),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
+  }
+}
+
+/// Refresh action that spins (800ms/turn, linear) only while an update is
+/// running and finishes the current turn before returning to the flat icon.
+class _RefreshButton extends StatefulWidget {
+  final bool updating;
+  final VoidCallback onPressed;
+
+  const _RefreshButton({required this.updating, required this.onPressed});
+
+  @override
+  State<_RefreshButton> createState() => _RefreshButtonState();
+}
+
+class _RefreshButtonState extends State<_RefreshButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  bool _rotating = false;
+  bool _finishing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: ConnectiveMotion.refresh,
+    );
+    _rotating = widget.updating;
+    if (_rotating) _c.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RefreshButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.updating && !oldWidget.updating) {
+      _finishing = false;
+      _rotating = true;
+      _c.repeat();
+    } else if (!widget.updating && oldWidget.updating) {
+      _finishTurn();
+    }
+  }
+
+  /// Completes the turn that is already in flight, then stops.
+  Future<void> _finishTurn() async {
+    _finishing = true;
+    final remaining = 1.0 - _c.value;
+    if (remaining <= 0.001) {
+      _stopNow();
+      return;
+    }
+    await _c.animateTo(
+      1,
+      duration: ConnectiveMotion.refresh * remaining,
+      curve: ConnectiveMotion.linear,
+    );
+    if (!mounted || !_finishing) return;
+    _stopNow();
+  }
+
+  void _stopNow() {
+    _finishing = false;
+    _rotating = false;
+    _c.value = 0;
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final spinning = widget.updating || _rotating;
+    if (!spinning) {
+      return CIconButton(
+        icon: Icons.refresh_rounded,
+        tooltip: 'Refresh subscription',
+        onPressed: widget.onPressed,
+      );
+    }
+    return SizedBox(
+      width: 32,
+      height: 32,
+      child: Center(
+        child: RotationTransition(
+          turns: _c,
+          child: Icon(
+            Icons.refresh_rounded,
+            size: 18,
+            color: t.textTertiary,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -340,7 +504,7 @@ Future<void> subscriptionMenu(
       }
       break;
     case 'delete':
-      final ok = await showDialog<bool>(
+      final ok = await showConnectiveDialog<bool>(
             context: context,
             builder: (c) => HoneyDialog(
               title: 'Delete subscription?',
@@ -354,16 +518,15 @@ Future<void> subscriptionMenu(
                 FilledButton(
                     onPressed: () => Navigator.pop(c, true),
                     style: FilledButton.styleFrom(
-                      backgroundColor: ConnectiveTheme.danger,
-                      foregroundColor: ConnectiveTheme.background,
+                      backgroundColor: ConnectiveTheme.of(c).danger,
+                      foregroundColor: ConnectiveTheme.of(c).onAccent,
                     ),
                     child: const Text('Delete')),
               ],
               child: Text('"${sub.name}" and its servers will be removed.',
-                  style: const TextStyle(
-                      fontSize: 13,
-                      height: 1.5,
-                      color: ConnectiveTheme.textSecondary)),
+                  style: ConnectiveTheme.of(c)
+                      .body
+                      .copyWith(height: 1.5, color: ConnectiveTheme.of(c).textSecondary)),
             ),
           ) ??
           false;
@@ -379,72 +542,311 @@ Future<void> showSubscriptionDialog(
   final name = TextEditingController(text: existing?.name ?? '');
   final url = TextEditingController(text: existing?.url ?? '');
   var enabled = existing?.enabled ?? true;
-
-  await showDialog(
+  var saving = false;
+  String? errorText;
+  String? urlError;
+  await showConnectiveDialog<void>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, setState) => HoneyDialog(
-        title: isNew ? 'Add subscription' : 'Edit subscription',
-        subtitle: isNew
-            ? 'Bring a whole server list into Connective'
-            : 'Update the source or pause refreshing',
-        icon: Icons.cloud_download_outlined,
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(c);
-              if (isNew) {
-                store.addSubscription(name.text.trim(), url.text.trim());
-              } else {
-                store.editSubscription(existing.id,
-                    name: name.text.trim(),
-                    url: url.text.trim(),
-                    enabled: enabled);
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-                controller: name,
-                autofocus: isNew,
-                decoration: const InputDecoration(
-                    labelText: 'Name', hintText: 'e.g. Germany Servers')),
-            const SizedBox(height: 10),
-            TextField(
-                controller: url,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                    labelText: 'Subscription URL (https://…)',
-                    hintText: 'https://provider.example/sub')),
-            const SizedBox(height: 10),
-            Container(
+      builder: (c, setState) {
+        final t = ConnectiveTheme.of(c);
+        final fieldsFilled =
+            name.text.trim().isNotEmpty && url.text.trim().isNotEmpty;
+
+        bool validUrl(String value) {
+          // Accept http(s) with a real host: https is the normal case, and
+          // http is still valid for local/self-hosted sources.
+          final parsed = Uri.tryParse(value);
+          if (parsed == null || parsed.host.isEmpty) return false;
+          return parsed.scheme == 'https' || parsed.scheme == 'http';
+        }
+
+        Future<void> save() async {
+          if (saving) return;
+          // Read the controllers at call time rather than trusting the
+          // captured build state: a click can arrive in the same frame as the
+          // final keystroke, before the button has rebuilt as enabled.
+          final newName = name.text.trim();
+          final newUrl = url.text.trim();
+          if (newName.isEmpty || newUrl.isEmpty) return;
+          if (!validUrl(newUrl)) {
+            setState(() {
+              urlError = 'Enter a valid URL starting with https://';
+            });
+            return;
+          }
+          setState(() {
+            saving = true;
+            errorText = null;
+            urlError = null;
+          });
+          final failure = isNew
+              ? await store.tryAddSubscription(newName, newUrl)
+              : await store.tryEditSubscription(existing.id,
+                  name: newName, url: newUrl, enabled: enabled);
+          if (!c.mounted) return;
+          if (failure == null) {
+            Navigator.pop(c);
+          } else {
+            setState(() {
+              saving = false;
+              errorText = failure;
+            });
+          }
+        }
+
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.all(ConnectiveTheme.s24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: DecoratedBox(
               decoration: BoxDecoration(
-                color: ConnectiveTheme.surface.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: ConnectiveTheme.borderSubtle),
+                color: t.surface,
+                borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
+                border: Border.all(color: t.border, width: 1),
+                boxShadow: [
+                  BoxShadow(
+                    color: t.dialogShadow,
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
               ),
-              child: Material(
-                color: Colors.transparent,
-                child: SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                  title: const Text('Enabled', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text(
-                      'Disabled subscriptions are skipped on update',
-                      style: TextStyle(fontSize: 11.5)),
-                  value: enabled,
-                  onChanged: (v) => setState(() => enabled = v),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        ConnectiveTheme.s20,
+                        ConnectiveTheme.s20,
+                        ConnectiveTheme.s20,
+                        ConnectiveTheme.s12,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 32,
+                            height: 32,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: t.accentTint,
+                              borderRadius:
+                                  BorderRadius.circular(ConnectiveTheme.rMd),
+                            ),
+                            child: Icon(
+                              Icons.cloud_download_outlined,
+                              size: 18,
+                              color: t.accent,
+                            ),
+                          ),
+                          const SizedBox(width: ConnectiveTheme.s12),
+                          Expanded(
+                            child: Text(
+                              isNew ? 'Add subscription' : 'Edit subscription',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.body.copyWith(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: t.textPrimary,
+                              ),
+                            ),
+                          ),
+                          CIconButton(
+                            icon: Icons.close_rounded,
+                            tooltip: 'Close',
+                            size: 28,
+                            onPressed: () => Navigator.pop(c),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ConnectiveTheme.s20,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          CField(
+                            label: 'Name',
+                            inputLabel: 'Name',
+                            controller: name,
+                            hint: 'e.g. Germany Servers',
+                            onChanged: (_) => setState(() {}),
+                          ),
+                          const SizedBox(height: ConnectiveTheme.s16),
+                          CField(
+                            label: 'Subscription URL',
+                            inputLabel: 'Subscription URL (https://…)',
+                            controller: url,
+                            hint: 'https://…',
+                            keyboardType: TextInputType.url,
+                            errorText: urlError,
+                            onChanged: (_) => setState(() => urlError = null),
+                          ),
+                          const SizedBox(height: ConnectiveTheme.s16),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text('Enabled', style: t.rowTitle),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Disabled subscriptions are skipped on update',
+                                      style: t.caption.copyWith(
+                                        color: t.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: ConnectiveTheme.s12),
+                              CSwitch(
+                                value: enabled,
+                                onChanged: (v) => setState(() => enabled = v),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (errorText != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          ConnectiveTheme.s20,
+                          ConnectiveTheme.s12,
+                          ConnectiveTheme.s20,
+                          0,
+                        ),
+                        child: Text(
+                          errorText!,
+                          key: const Key('subscription-dialog-error'),
+                          style: t.caption.copyWith(color: t.danger),
+                        ),
+                      ),
+                    Container(
+                      margin: const EdgeInsets.only(top: ConnectiveTheme.s16),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ConnectiveTheme.s20,
+                        vertical: ConnectiveTheme.s16,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(color: t.divider, width: 1),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          CButton(
+                            label: 'Cancel',
+                            variant: CButtonVariant.text,
+                            onPressed: () => Navigator.pop(c),
+                          ),
+                          const SizedBox(width: ConnectiveTheme.s8),
+                          _DialogSaveButton(
+                            visuallyEnabled: fieldsFilled,
+                            saving: saving,
+                            onSave: save,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     ),
   );
+}
+
+/// Primary Save control for the subscription dialog.
+///
+/// Rendered as a real [FilledButton] so it keeps the platform dialog
+/// semantics (and the `FilledButton`/Save automation contract), but styled
+/// entirely from theme tokens to match the flat [CButton] primary variant:
+/// no elevation, no ink splash, 45% opacity while disabled, and an inline
+/// spinner while saving.
+class _DialogSaveButton extends StatefulWidget {
+  final bool visuallyEnabled;
+  final bool saving;
+  final VoidCallback onSave;
+
+  const _DialogSaveButton({
+    required this.visuallyEnabled,
+    required this.saving,
+    required this.onSave,
+  });
+
+  @override
+  State<_DialogSaveButton> createState() => _DialogSaveButtonState();
+}
+
+class _DialogSaveButtonState extends State<_DialogSaveButton> {
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Opacity(
+      opacity: widget.visuallyEnabled ? 1 : 0.45,
+      child: FilledButton(
+        // Kept tappable while the form is incomplete so a click that lands in
+        // the same frame as the last keystroke still reaches the controller
+        // re-check in the dialog's save handler.
+        onPressed: widget.saving ? null : widget.onSave,
+        style: ButtonStyle(
+          animationDuration:
+              ConnectiveMotion.dur(context, ConnectiveMotion.fast),
+          splashFactory: NoSplash.splashFactory,
+          enableFeedback: false,
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.pressed)) return t.accentPressed;
+            if (states.contains(WidgetState.hovered)) return t.accentHover;
+            return t.accent;
+          }),
+          foregroundColor: WidgetStateProperty.all(t.onAccent),
+          overlayColor: WidgetStateProperty.all(Colors.transparent),
+          elevation: WidgetStateProperty.all(0),
+          shadowColor: WidgetStateProperty.all(Colors.transparent),
+          padding: WidgetStateProperty.all(
+            const EdgeInsets.symmetric(horizontal: 14),
+          ),
+          minimumSize: WidgetStateProperty.all(const Size(0, 36)),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: WidgetStateProperty.all(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+              side: const BorderSide(color: Colors.transparent, width: 1),
+            ),
+          ),
+          textStyle: WidgetStateProperty.all(t.buttonText),
+        ),
+        child: AnimatedSwitcher(
+          duration: ConnectiveMotion.dur(context, ConnectiveMotion.fast),
+          child: widget.saving
+              ? SizedBox(
+                  key: const ValueKey('save-loading'),
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: t.onAccent,
+                  ),
+                )
+              : const Text('Save', key: ValueKey('save-label')),
+        ),
+      ),
+    );
+  }
 }

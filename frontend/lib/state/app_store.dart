@@ -623,6 +623,49 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// [_guarded] with an outcome for interactive callers. Performs the
+  /// same backend-health bookkeeping, but returns a user-facing error
+  /// message instead of only reporting it through [lastError]; null
+  /// means success.
+  ///
+  /// If the transport is detached, one [reconnect] is attempted first so
+  /// a dialog can recover from a transient drop rather than closing as
+  /// though it had saved.
+  Future<String?> _guardedResult(Future<void> Function() fn) async {
+    if (!client.isConnected) {
+      await reconnect();
+      if (!client.isConnected) {
+        const msg = 'Lost connection to the backend. Restart the app.';
+        lastError = msg;
+        notifyListeners();
+        return msg;
+      }
+    }
+    try {
+      await fn();
+      if (!_backendAlive) {
+        _backendAlive = true;
+        notifyListeners();
+      }
+      return null;
+    } catch (e) {
+      // Same policy as [_guarded]: only transport failures mean the
+      // backend is gone; application errors prove it answered.
+      if (_isTransportError(e)) {
+        _backendAlive = false;
+      }
+      if (e.toString().contains('elevation password required')) {
+        authRequired = true;
+        notifyListeners();
+        return friendlyError(e);
+      }
+      final msg = friendlyError(e);
+      lastError = msg;
+      notifyListeners();
+      return msg;
+    }
+  }
+
   /// Validates and caches the session sudo password in the daemon.
   /// Returns true on success; false when the password was rejected
   /// (the dialog asks again). Other failures (no sudo, not a sudoer)
@@ -916,8 +959,15 @@ class AppStore extends ChangeNotifier {
 
   // --- subscriptions ---
 
-  Future<void> addSubscription(String name, String url) =>
-      _guarded(() async {
+  Future<void> addSubscription(String name, String url) async {
+    await tryAddSubscription(name, url);
+  }
+
+  /// Like [addSubscription], but reports the outcome to the caller so an
+  /// interactive dialog can stay open and show the failure in place.
+  /// Returns null on success, otherwise a user-facing error message.
+  Future<String?> tryAddSubscription(String name, String url) =>
+      _guardedResult(() async {
         await client.call(
             'subscriptions.add', {'name': name, 'url': url});
         await refreshSubs();
@@ -927,8 +977,23 @@ class AppStore extends ChangeNotifier {
       {String? name,
       String? url,
       bool? enabled,
-      int? updateIntervalMin}) =>
-      _guarded(() async {
+      int? updateIntervalMin}) async {
+    await tryEditSubscription(id,
+        name: name,
+        url: url,
+        enabled: enabled,
+        updateIntervalMin: updateIntervalMin);
+  }
+
+  /// Edit counterpart of [tryAddSubscription]: same IPC, but returns an
+  /// error message (null on success) instead of only surfacing it via
+  /// [lastError].
+  Future<String?> tryEditSubscription(String id,
+          {String? name,
+          String? url,
+          bool? enabled,
+          int? updateIntervalMin}) =>
+      _guardedResult(() async {
         final payload = <String, dynamic>{'id': id};
         if (name != null) payload['name'] = name;
         if (url != null) payload['url'] = url;

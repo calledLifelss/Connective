@@ -57,6 +57,7 @@ class _AndroidSettingsPageState
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
+        final t = ConnectiveTheme.of(context);
         final store = widget.store;
         final s = store.settings;
         return ListView(
@@ -128,19 +129,16 @@ class _AndroidSettingsPageState
                     onChanged: (v) => store.updateSettings(
                         s.copyWith(killSwitch: v)),
                   ),
-                  const Padding(
+                  Padding(
                     padding:
-                        EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     child: Text(
                       'No app can bypass the VPN while connected. '
                       'Full device lockdown ("Block connections without '
                       'VPN") is controlled by Android itself under '
                       'Settings → VPN → Always-on VPN — Connective '
                       'cannot enable it for you and will not pretend to.',
-                      style: TextStyle(
-                          fontSize: 12,
-                          color:
-                              ConnectiveTheme.textSecondary),
+                      style: t.caption.copyWith(color: t.textSecondary),
                     ),
                   ),
                   if (_lockdown != null)
@@ -152,10 +150,8 @@ class _AndroidSettingsPageState
                         child: Text(
                           'Bypass allowed: ${_lockdown!['bypassAllowed']} • '
                           'System lockdown: ${_lockdown!['systemLockdown']}',
-                          style: const TextStyle(
-                              fontSize: 12,
-                              color: ConnectiveTheme
-                                  .textMuted),
+                          style: t.caption
+                              .copyWith(color: t.textTertiary),
                         ),
                       ),
                     ),
@@ -368,15 +364,13 @@ class _AndroidSettingsPageState
               ),
             ),
             const SectionHeader(title: 'ABOUT THIS PROTOTYPE'),
-            const Card(
+            Card(
               child: Padding(
-                padding: EdgeInsets.all(16),
+                padding: const EdgeInsets.all(16),
                 child: Text(
                   'No boot auto-connect. No self-update. '
                   'Settings apply on the next connect while connected.',
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: ConnectiveTheme.textSecondary),
+                  style: t.caption.copyWith(color: t.textSecondary),
                 ),
               ),
             ),

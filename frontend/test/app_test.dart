@@ -3,6 +3,7 @@ library;
 
 import 'package:connective/main.dart';
 import 'package:connective/state/app_store.dart';
+import 'package:connective/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -82,8 +83,8 @@ void main() {
     expect(find.byKey(const Key('dash-add-server')), findsOneWidget);
     expect(find.byKey(const Key('dash-import-server')), findsOneWidget);
     // Empty state sits below the fold in the test viewport: scroll first.
-    await see(tester, find.textContaining('No servers yet'));
-    expect(find.textContaining('No servers yet'), findsOneWidget);
+    await see(tester, find.textContaining('No servers'));
+    expect(find.textContaining('No servers'), findsOneWidget);
 
     // Seed a subscription (real backend, real async zone).
     await tester.runAsync(() =>
@@ -154,7 +155,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('Settings'));
     await settle(tester);
-    expect(find.text('AUTO SERVER'), findsOneWidget);
+    expect(find.text('Auto server'), findsOneWidget);
     // ADVANCED section needs scrolling on small test viewport.
     await tester.drag(
         find.byKey(const Key('settings-scroll')), const Offset(0, -2500));
@@ -176,13 +177,13 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('Routing'));
     await settle(tester);
-    expect(find.text('ROUTING MODE'), findsOneWidget);
+    expect(find.text('Routing mode'), findsOneWidget);
     // Flip to rules mode through the real radio.
     await tester.tap(find.text('Rules'));
     await waitFor(() => store.settings.routingMode == 'rules');
     expect(store.settings.routingMode, 'rules');
     // Toggle TUN off through the real switch.
-    final tunSwitch = find.widgetWithText(SwitchListTile, 'Enable TUN');
+    final tunSwitch = find.widgetWithText(CRow, 'Enable TUN');
     expect(tunSwitch, findsOneWidget);
     await tester.tap(tunSwitch);
     await waitFor(() => !store.settings.tunEnabled);
@@ -210,11 +211,11 @@ void main() {
     print('LARGE render+settle: ${sw.elapsedMilliseconds}ms');
     // Search narrows instantly over 500 rows.
     await tester.enterText(
-        find.widgetWithText(SearchBar, 'Search servers…'), 'Perf-49');
+        find.widgetWithText(TextField, 'Search servers…'), 'Perf-49');
     await settle(tester);
     expect(find.textContaining('Perf-49'), findsWidgets);
     await tester.enterText(
-        find.widgetWithText(SearchBar, 'Search servers…'), '');
+        find.widgetWithText(TextField, 'Search servers…'), '');
     await settle(tester);
     // Expand the big subscription inline, then scroll deep
     // into the list without jank failures.

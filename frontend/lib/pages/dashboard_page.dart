@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
@@ -11,16 +13,14 @@ import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
 import '../utils/country.dart';
 import '../widgets/common.dart';
-import '../widgets/honey.dart';
 
 /// Home: the everyday connection experience.
 ///
-/// One vertical scroll: status hero (state → server → protection →
-/// action → live stats) → VPN mode → server selection → servers.
-/// A persistent compact connection bar fades in once the hero scrolls
-/// away, so the Connect action is never lost. Pressing Connect uses
-/// the manual selection (or AUTO) through the real backend, then
-/// smoothly returns attention to the status hero.
+/// One vertical scroll: status card (state → server → protection →
+/// action → live traffic → chart), then the servers section
+/// (management, selection mode, subscriptions and local servers).
+/// A compact connection bar is pinned above the scroll once the
+/// connection card scrolls away, so the Connect action is never lost.
 class DashboardPage extends StatefulWidget {
   final AppStore store;
 
@@ -30,30 +30,63 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _DashboardPageState extends State<DashboardPage>
+    with SingleTickerProviderStateMixin {
   final ScrollController _scroll = ScrollController();
+  final TextEditingController _search = TextEditingController();
   final List<double> _downHist = [];
   final List<double> _upHist = [];
 
   /// Sample times aligned with the rate histories: the graph's axis
   /// and hover readout label real moments, never a derived offset.
   final List<DateTime> _times = [];
+  late final AnimationController _entrance;
+  bool _entranceStarted = false;
   bool _showCompact = false;
   String _query = '';
 
   static const double _compactThreshold = 260;
+  static const double _contentMaxWidth = ConnectiveTheme.contentMaxWidth;
+  static const double _pagePadH = ConnectiveTheme.pagePadH;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _entrance = AnimationController(
+      vsync: this,
+      duration: ConnectiveMotion.listEntrance,
+      value: 0,
+    );
   }
 
   @override
   void dispose() {
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
+    _search.dispose();
+    _entrance.dispose();
     super.dispose();
+  }
+
+  void _startEntranceIfNeeded(AppStore store) {
+    if (_entranceStarted) return;
+    if (store.servers.isEmpty && store.localServers.isEmpty) return;
+    _entranceStarted = true;
+    if (ConnectiveMotion.reduced(context)) {
+      _entrance.value = 1;
+    } else {
+      _entrance.forward(from: 0);
+    }
+  }
+
+  Widget _stagger(int index, Widget child) {
+    if (index >= 10) return child;
+    return CStaggeredItem(
+      animation: _entrance,
+      index: index,
+      child: child,
+    );
   }
 
   void _onScroll() {
@@ -64,14 +97,14 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   /// Connect/disconnect through the real backend, then smoothly return
-  /// attention to the status hero.
+  /// attention to the connection card.
   Future<void> _connect() async {
     await widget.store.toggleConnection();
     if (!mounted || !_scroll.hasClients) return;
     await _scroll.animateTo(
       0,
-      duration: const Duration(milliseconds: 350),
-      curve: Curves.easeOutCubic,
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.scroll),
+      curve: ConnectiveMotion.scrollCurve,
     );
   }
 
@@ -79,16 +112,24 @@ class _DashboardPageState extends State<DashboardPage> {
     if (!mounted || !_scroll.hasClients) return;
     await _scroll.animateTo(
       0,
-      duration: const Duration(milliseconds: 350),
-      curve: Curves.easeOutCubic,
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.scroll),
+      curve: ConnectiveMotion.scrollCurve,
     );
   }
 
-  /// Content column: page padding only. The card stack stretches edge
-  /// to edge so the dashboard fills the whole area right of the
-  /// sidebar — same full-width scroll padding as the other pages.
-  static const EdgeInsets _hPad =
-      EdgeInsets.symmetric(horizontal: ConnectiveTheme.pad);
+  SliverToBoxAdapter _section(Widget child, {double top = 24}) {
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(_pagePadH, top, _pagePadH, 0),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _contentMaxWidth),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -96,75 +137,89 @@ class _DashboardPageState extends State<DashboardPage> {
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
-        const hPad = _hPad;
         _pushHistory(store);
+        _startEntranceIfNeeded(store);
+        final conflict = store.settings.tunEnabled &&
+            store.foreignTun.isNotEmpty &&
+            !ConnectionStates.isConnected(store.connectionState);
         return Column(
           children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutCubic,
-              height: _showCompact ? 64 : 0,
-              child: _showCompact
-                  ? Padding(
-                      padding: hPad.copyWith(top: 8, bottom: 2),
+            // Fades/slides once when the scroll threshold is crossed; it is
+            // never driven by the live scroll offset. The Align collapse
+            // keeps the bar out of the layout while it is hidden.
+            AnimatedSize(
+              duration:
+                  ConnectiveMotion.dur(context, ConnectiveMotion.stickyBar),
+              curve: ConnectiveMotion.standard,
+              alignment: Alignment.topCenter,
+              clipBehavior: Clip.hardEdge,
+              child: ClipRect(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  heightFactor: _showCompact ? 1 : 0,
+                  child: AnimatedOpacity(
+                    opacity: _showCompact ? 1 : 0,
+                    duration: ConnectiveMotion.dur(
+                        context, ConnectiveMotion.stickyBar),
+                    curve: ConnectiveMotion.standard,
+                    child: AnimatedSlide(
+                      offset: _showCompact
+                          ? Offset.zero
+                          : const Offset(0, -6 / 44),
+                      duration: ConnectiveMotion.dur(
+                          context, ConnectiveMotion.stickyBar),
+                      curve: ConnectiveMotion.standard,
                       child: _CompactBar(
                         key: const Key('dash-compact-bar'),
                         store: store,
                         onConnect: _connect,
                         onTop: _backToTop,
                       ),
-                    )
-                  : const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
             ),
             Expanded(
               child: CustomScrollView(
                 key: const Key('dash-scroll'),
                 controller: _scroll,
-                // Generous cache so the toolbar controls stay mounted
-                // alongside the hero on desktop viewports (avoids
-                // lazy-build pop-in while scrolling; still lazy for
-                // very long server lists).
+                // Generous cache so toolbar controls stay mounted
+                // alongside the connection card on desktop viewports
+                // (avoids lazy-build pop-in while scrolling; still lazy
+                // for very long server lists).
                 scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
                 slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: hPad.copyWith(top: 24),
-                      child: PageHeader(
-                        eyebrow: 'Connection',
-                        title: 'Your private network',
-                        subtitle:
-                            'A single, quiet layer between you and the open internet.',
-                        trailing: _DashboardActions(
-                          store: store,
-                          onQuery: (q) => setState(() => _query = q),
-                        ),
-                      ),
+                  _section(
+                    Text(
+                      'Connection',
+                      style: ConnectiveTheme.of(context).pageTitle,
                     ),
+                    top: 20,
                   ),
-                  ..._banners(store, hPad),
-                  // Update notice sits above the hero so a pending
-                  // release is one of the first things the page says.
-                  SliverToBoxAdapter(
-                    child: UpdateBanner(store: store),
-                  ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: hPad,
-                      child: _ConnectionHero(
-                          store: store,
-                          onConnect: _connect,
-                          downHist: _downHist,
-                          upHist: _upHist,
-                          times: _times),
+                  ..._notices(store, conflict: conflict),
+                  if (store.updateAvailable)
+                    _section(UpdateBanner(store: store), top: 12),
+                  _section(
+                    _ConnectionCard(
+                      key: const Key('dash-connection-expanded'),
+                      store: store,
+                      onConnect: _connect,
+                      downHist: _downHist,
+                      upHist: _upHist,
+                      times: _times,
                     ),
+                    top: conflict ? 16 : 24,
                   ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: hPad.copyWith(top: 18),
-                      child: _ServerToolbar(store: store),
+                  _section(
+                    _ServersToolbar(
+                      store: store,
+                      controller: _search,
+                      onQuery: (q) => setState(() => _query = q),
                     ),
+                    top: 24,
                   ),
-                  ..._body(store, hPad),
+                  ..._body(store),
                   const SliverToBoxAdapter(child: SizedBox(height: 24)),
                 ],
               ),
@@ -175,63 +230,73 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  List<Widget> _banners(AppStore store, EdgeInsets hPad) {
+  List<Widget> _notices(AppStore store, {required bool conflict}) {
     final out = <Widget>[];
-    SliverToBoxAdapter wrap(Widget c) => SliverToBoxAdapter(
-          child: Padding(
-            padding: hPad.copyWith(bottom: 12),
-            child: c,
+    if (conflict) {
+      out.add(_section(
+        CExpandIn(
+          child: _Notice(
+            icon: Icons.warning_amber_rounded,
+            tone: _NoticeTone.warning,
+            message:
+                'Another VPN tunnel (${store.foreignTun.join(', ')}) is active. Connecting may conflict — the backend will fail safely rather than corrupt routes.',
           ),
-        );
-    // A foreign tunnel only conflicts with Connective's own TUN route
-    // setup. In proxy-only mode (TUN disabled) there are no routes to
-    // clash over, so don't scare the user with an irrelevant banner.
-    if (store.settings.tunEnabled &&
-        store.foreignTun.isNotEmpty &&
-        !ConnectionStates.isConnected(store.connectionState)) {
-      out.add(wrap(ToneBanner(
-        icon: Icons.warning_amber_rounded,
-        tone: ConnectiveTheme.warning,
-        message:
-            'Another VPN tunnel (${store.foreignTun.join(', ')}) is active. Connecting may conflict — the backend will fail safely rather than corrupt routes.',
-      )));
+        ),
+      ));
     }
     if (!store.backendAlive) {
-      out.add(wrap(ToneBanner(
-        icon: Icons.cloud_off_outlined,
-        tone: ConnectiveTheme.warning,
-        message: 'Backend unavailable — showing last known state.',
-        action: TextButton(
-          onPressed: () => store.reconnect(),
-          child: const Text('Retry'),
+      out.add(_section(
+        _Notice(
+          icon: Icons.cloud_off_outlined,
+          tone: _NoticeTone.warning,
+          message: 'Backend unavailable — showing last known state.',
+          action: CButton(
+            label: 'Retry',
+            variant: CButtonVariant.secondary,
+            onPressed: store.reconnect,
+          ),
         ),
-      )));
+        top: 12,
+      ));
     }
     if (store.routingPendingReconnect) {
-      out.add(wrap(ToneBanner(
-        icon: Icons.settings_backup_restore,
-        tone: ConnectiveTheme.info,
-        message:
-            'Routing changes are saved but not active yet — reconnect to apply them.',
-        action: TextButton(
-          key: const Key('routing-reconnect-button'),
-          onPressed: store.reconnectToApply,
-          child: const Text('Reconnect'),
+      out.add(_section(
+        _Notice(
+          icon: Icons.settings_backup_restore,
+          tone: _NoticeTone.info,
+          message:
+              'Routing changes are saved but not active yet — reconnect to apply them.',
+          action: CButton(
+            key: const Key('routing-reconnect-button'),
+            label: 'Reconnect',
+            variant: CButtonVariant.text,
+            onPressed: store.reconnectToApply,
+          ),
         ),
-      )));
+        top: 12,
+      ));
     }
     if (store.lastError != null) {
-      out.add(wrap(ErrorBanner(
-        message: store.lastError!,
-        onDismiss: store.dismissError,
-      )));
+      out.add(_section(
+        _Notice(
+          icon: Icons.error_outline_rounded,
+          tone: _NoticeTone.danger,
+          message: store.lastError!,
+          action: CIconButton(
+            icon: Icons.close,
+            tooltip: 'Dismiss',
+            onPressed: store.dismissError,
+          ),
+        ),
+        top: 12,
+      ));
     }
     return out;
   }
 
-  /// Subscriptions + servers (or a flat filtered view), lazily built.
-  List<Widget> _body(AppStore store, EdgeInsets hPad) {
-    final pad = hPad;
+  /// Subscriptions + servers (or a flat filtered view).
+  List<Widget> _body(AppStore store) {
+    final t = ConnectiveTheme.of(context);
     final q = _query.trim();
     final filtered = store.serverFilter != 'all' || q.isNotEmpty;
     if (filtered) {
@@ -239,116 +304,111 @@ class _DashboardPageState extends State<DashboardPage> {
       final filterLabel =
           store.serverFilter == 'all' ? '' : ' · ${store.serverFilter}';
       return [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: pad.copyWith(top: 4),
-            child: Text(
-                '${results.length} result${results.length == 1 ? '' : 's'}${q.isNotEmpty ? ' for "$q"' : ''}$filterLabel',
-                style: const TextStyle(
-                    color: ConnectiveTheme.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500)),
+        _section(
+          Text(
+            '${results.length} result${results.length == 1 ? '' : 's'}${q.isNotEmpty ? ' for "$q"' : ''}$filterLabel',
+            style: t.caption.copyWith(color: t.textTertiary),
           ),
+          top: 12,
         ),
         if (results.isEmpty)
-          SliverToBoxAdapter(
-            child: EmptyState(
-              icon: store.serverFilter == 'favorites'
-                  ? Icons.star_border_rounded
-                  : Icons.search_off_rounded,
-              title: store.serverFilter == 'favorites'
-                  ? 'No favorites yet. Star a server to pin it here.'
-                  : 'No servers match.',
-            ),
+          _section(
+            CGroup(children: [
+              _DashboardEmpty(
+                title: q.isNotEmpty
+                    ? 'No results for "$q"'
+                    : 'No servers match your filters',
+              ),
+            ]),
+            top: 12,
           )
         else
-          SliverPadding(
-            padding: pad.copyWith(top: 8),
-            sliver: SliverList.builder(
-              itemCount: results.length,
-              addAutomaticKeepAlives: false,
-              itemBuilder: (context, i) => StaggeredReveal(
-                index: i,
-                rise: 10,
-                child: ServerRow(
-                  key: ValueKey('dash-${results[i].id}'),
-                  store: store,
-                  server: results[i],
-                  subscriptionName:
-                      store.subscriptionName(results[i].subscriptionId),
-                ),
+          _section(
+            // The whole list cross-fades when the filter/query changes;
+            // live server updates keep the same key and never replay it.
+            AnimatedSwitcher(
+              duration:
+                  ConnectiveMotion.dur(context, ConnectiveMotion.filterSwitch),
+              switchInCurve: ConnectiveMotion.standard,
+              switchOutCurve: ConnectiveMotion.standard,
+              child: KeyedSubtree(
+                key: ValueKey('filter-${store.serverFilter}|$_query'),
+                child: CGroup(children: [
+                  for (var i = 0; i < results.length; i++)
+                    _stagger(
+                      i,
+                      ServerRow(
+                        key: ValueKey('dash-${results[i].id}'),
+                        store: store,
+                        server: results[i],
+                        subscriptionName: store
+                            .subscriptionName(results[i].subscriptionId),
+                      ),
+                    ),
+                ]),
               ),
             ),
+            top: 8,
           ),
       ];
     }
 
-    final slivers = <Widget>[];
-    for (var si = 0; si < store.subscriptions.length; si++) {
-      final sub = store.subscriptions[si];
-      final children = store.applyServerView(store.serversOf(sub.id));
-      final expanded = store.isExpandedSub(sub.id);
-      slivers.add(SliverToBoxAdapter(
-        child: Padding(
-          padding: pad.copyWith(top: 12),
-          child: StaggeredReveal(
-            index: si,
-            child: _SubscriptionSection(store: store, subId: sub.id),
-          ),
-        ),
-      ));
-      slivers.add(SliverPadding(
-        padding: pad,
-        sliver: SliverList.builder(
-          itemCount: expanded ? children.length : 0,
-          addAutomaticKeepAlives: false,
-          itemBuilder: (context, i) => StaggeredReveal(
-            index: i,
-            rise: 10,
-            child: ServerRow(
-              key: ValueKey('dash-${children[i].id}'),
-              store: store,
-              server: children[i],
-            ),
-          ),
-        ),
-      ));
-    }
     final locals = store.applyServerView(store.localServers);
-    if (locals.isNotEmpty) {
-      slivers.add(SliverToBoxAdapter(
-        child: Padding(
-          padding: pad.copyWith(top: 12),
-          child: const SectionHeader(title: 'Local servers'),
+    return [
+      _section(
+        _ServerSelectionCard(store: store),
+        top: 24,
+      ),
+      if (store.subscriptions.isNotEmpty)
+        _section(
+          _SubscriptionGroups(store: store, entrance: _entrance),
+          top: 24,
         ),
-      ));
-      slivers.add(SliverPadding(
-        padding: pad,
-        sliver: SliverList.builder(
-          itemCount: locals.length,
-          addAutomaticKeepAlives: false,
-          itemBuilder: (context, i) => StaggeredReveal(
-            index: i,
-            rise: 10,
-            child: ServerRow(
-              key: ValueKey('dash-${locals[i].id}'),
-              store: store,
-              server: locals[i],
-            ),
+      if (locals.isNotEmpty)
+        _section(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionLabel('Local servers'),
+              const SizedBox(height: ConnectiveTheme.s8),
+              CGroup(children: [
+                for (var i = 0; i < locals.length; i++)
+                  _stagger(
+                    i,
+                    ServerRow(
+                      key: ValueKey('dash-${locals[i].id}'),
+                      store: store,
+                      server: locals[i],
+                    ),
+                  ),
+              ]),
+            ],
           ),
+          top: 24,
         ),
-      ));
-    }
-    if (store.subscriptions.isEmpty && locals.isEmpty) {
-      slivers.add(const SliverToBoxAdapter(
-        child: EmptyState(
-          icon: Icons.public_off_outlined,
-          title: 'No servers yet. Add a subscription to load servers.',
-          body: 'Subscriptions keep your server list fresh automatically.',
+      if (store.servers.isEmpty && locals.isEmpty)
+        _section(
+          CGroup(children: [
+            _DashboardEmpty(
+              // A fresh install (nothing configured) still shows the same
+              // empty label as a configured list that came back empty; the
+              // add action below is what distinguishes them.
+              title: 'No servers',
+              action: store.subscriptions.isEmpty
+                  ? CButton(
+                      // The trailing ellipsis opens a dialog; it also keeps the
+                      // dashboard label distinct from the modal's title.
+                      label: 'Add subscription…',
+                      variant: CButtonVariant.text,
+                      onPressed: () =>
+                          showSubscriptionDialog(context, store, null),
+                    )
+                  : null,
+            ),
+          ]),
+          top: 24,
         ),
-      ));
-    }
-    return slivers;
+    ];
   }
 
   void _pushHistory(AppStore store) {
@@ -366,7 +426,7 @@ class _DashboardPageState extends State<DashboardPage> {
 }
 
 /// Compact persistent connection bar: pinned above the dashboard
-/// scroll, visible once the status hero scrolls away. Same backend
+/// scroll, visible once the connection card scrolls away. Same backend
 /// action, same state — never a second competing control.
 class _CompactBar extends StatelessWidget {
   final AppStore store;
@@ -381,6 +441,7 @@ class _CompactBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
@@ -394,67 +455,74 @@ class _CompactBar extends StatelessWidget {
             : countryCodeOf(
                 country: flagServer.country,
                 displayName: flagServer.displayName);
-        return SurfaceCard(
-          radius: 14,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              _StateDot(state: state, size: 8),
-              const SizedBox(width: 10),
-              if (flagCode != null || flagServer != null)
-                CountryFlag(code: flagCode, width: 20, height: 15),
-              if (flagCode != null || flagServer != null)
-                const SizedBox(width: 8),
-              Expanded(
+        return Container(
+          height: 44,
+          decoration: BoxDecoration(
+            color: t.surface,
+            border: Border(bottom: BorderSide(color: t.border)),
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 840),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: _DashboardPageState._pagePadH),
                 child: Row(
                   children: [
-                    Text(ConnectionStates.label(state),
+                    _StateDot(state: state, size: 8),
+                    const SizedBox(width: ConnectiveTheme.s8),
+                    CStatusSwap(
+                      child: Text(
+                        ConnectionStates.label(state),
+                        key: ValueKey('compact-${ConnectionStates.label(state)}'),
                         maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                            height: 1.15)),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text('· ${_targetLine(store)}',
-                          maxLines: 1,
-                          style: const TextStyle(
-                              color: ConnectiveTheme.textSecondary,
-                              fontSize: 12,
-                              height: 1.15),
-                          overflow: TextOverflow.ellipsis),
+                        style: t.body.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
+                    if (connected) ...[
+                      const SizedBox(width: ConnectiveTheme.s4),
+                      Flexible(
+                        child: Text(
+                          '· ${_targetLine(store)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.body.copyWith(color: t.textSecondary),
+                        ),
+                      ),
+                    ],
+                    if (flagServer != null) ...[
+                      const SizedBox(width: ConnectiveTheme.s8),
+                      CFlag(countryCode: flagCode),
+                    ],
+                    const Spacer(),
+                    CIconButton(
+                      icon: Icons.arrow_upward_rounded,
+                      tooltip: 'Back to status',
+                      onPressed: onTop,
+                    ),
+                    const SizedBox(width: ConnectiveTheme.s8),
+                    connected
+                        ? CButton(
+                            key: const Key('dash-compact-connect'),
+                            label: 'Disconnect',
+                            icon: Icons.link_off,
+                            onPressed: busy ? null : onConnect,
+                          )
+                        : CButton(
+                            key: const Key('dash-compact-connect'),
+                            label: 'Connect',
+                            icon: Icons.bolt_rounded,
+                            variant: CButtonVariant.primary,
+                            loading: busy,
+                            onPressed: busy ? null : onConnect,
+                          ),
                   ],
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.arrow_upward, size: 16),
-                tooltip: 'Back to status',
-                onPressed: onTop,
-              ),
-              const SizedBox(width: 4),
-              SizedBox(
-                height: 34,
-                child: connected
-                    ? OutlinedButton(
-                        key: const Key('dash-compact-connect'),
-                        onPressed: busy ? null : onConnect,
-                        child: const Text('Disconnect'),
-                      )
-                    : FilledButton(
-                        key: const Key('dash-compact-connect'),
-                        onPressed: busy ? null : onConnect,
-                        child: busy
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2))
-                            : const Text('Connect'),
-                      ),
-              ),
-            ],
+            ),
           ),
         );
       },
@@ -462,21 +530,18 @@ class _CompactBar extends StatelessWidget {
   }
 }
 
-/// Status hero: the single most prominent block on the page.
-///
-/// Hierarchy: state → server + latency → protection → action, with
-/// technical details (protocol, selection mode) secondary. Live
-/// traffic follows below a divider inside the same card so the page
-/// stays flat instead of stacking nested panels.
-class _ConnectionHero extends StatelessWidget {
+/// The single connection card: status, live traffic and the graph,
+/// separated by the group's 1px dividers. No nested boxes.
+class _ConnectionCard extends StatelessWidget {
   final AppStore store;
   final Future<void> Function() onConnect;
   final List<double> downHist;
   final List<double> upHist;
   final List<DateTime> times;
 
-  const _ConnectionHero(
-      {required this.store,
+  const _ConnectionCard(
+      {super.key,
+      required this.store,
       required this.onConnect,
       required this.downHist,
       required this.upHist,
@@ -484,246 +549,218 @@ class _ConnectionHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return CGroup(children: [
+      _StatusSection(store: store, onConnect: onConnect),
+      _LiveTrafficSection(store: store),
+      TrafficGraph(
+        down: downHist,
+        up: upHist,
+        times: times,
+        downLabel: ConnectiveTheme.rate(store.stats.downRate),
+        upLabel: ConnectiveTheme.rate(store.stats.upRate),
+      ),
+    ]);
+  }
+}
+
+class _StatusSection extends StatelessWidget {
+  final AppStore store;
+  final Future<void> Function() onConnect;
+
+  const _StatusSection({required this.store, required this.onConnect});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final state = store.connectionState;
     final connected = ConnectionStates.isConnected(state);
     final secured = connected && state != ConnectionStates.degraded;
     final busy = ConnectionStates.isBusy(state);
+    final failed = state == ConnectionStates.error;
+    final daemonDown = !store.backendAlive;
     final selected = store.selectedServer;
     final shown = connected ? store.activeServer : store.connectTarget;
-    final lat = shown != null && shown.latencyMs >= 0
-        ? '  ·  ${shown.latencyLabel}'
-        : '';
-    final stamp = secured
-        ? 'PROTECTED'
-        : connected
-            ? 'LIMITED'
-            : 'NOT PROTECTED';
-    final stampColor = secured
-        ? ConnectiveTheme.success
-        : connected
-            ? ConnectiveTheme.warning
-            : ConnectiveTheme.textMuted;
+    final lat =
+        shown != null && shown.latencyMs >= 0 ? ' · ${shown.latencyLabel}' : '';
 
-    return SurfaceCard(
-      key: const Key('dash-connection-expanded'),
-      padding: EdgeInsets.zero,
-      glow: connected,
-      rim: secured,
-      gradient: const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFF211B14), Color(0xFF15120E)],
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            right: -90,
-            top: -110,
-            width: 340,
-            height: 340,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      (connected
-                              ? ConnectiveTheme.accent
-                              : ConnectiveTheme.info)
-                          .withValues(alpha: connected ? 0.14 : 0.05),
-                      Colors.transparent,
-                    ],
+    final (String chipLabel, CStatusTone chipTone) = daemonDown
+        ? ('Daemon offline', CStatusTone.danger)
+        : connected
+            ? secured
+                ? ('Protected', CStatusTone.success)
+                : ('Not protected', CStatusTone.warning)
+            : busy
+                ? (
+                    state == ConnectionStates.disconnecting
+                        ? 'Disconnecting'
+                        : 'Connecting',
+                    CStatusTone.neutral,
+                  )
+                : failed
+                    ? (_failureChipText(store), CStatusTone.danger)
+                    : ('Not protected', CStatusTone.warning);
+
+    final statusTitle = daemonDown
+        ? 'Daemon not running'
+        : failed
+            ? 'Connection failed'
+            : ConnectionStates.label(state);
+
+    final identity = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ConnectionOrb(
+          state: state,
+          busy: busy,
+          enabled: !daemonDown,
+          onTap: busy ? null : onConnect,
+        ),
+        const SizedBox(width: ConnectiveTheme.s16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: ConnectiveTheme.s8,
+                runSpacing: ConnectiveTheme.s4,
+                children: [
+                  CStatusSwap(
+                    child: Text(
+                      statusTitle,
+                      key: ValueKey('status-$statusTitle'),
+                      style: t.statusTitle,
+                    ),
                   ),
-                ),
+                  CStatusSwap(
+                    child: CStatusChip(
+                      key: ValueKey('chip-$chipLabel'),
+                      label: chipLabel,
+                      tone: chipTone,
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                LayoutBuilder(builder: (context, box) {
-                  final stacked = box.maxWidth < 620;
-                  final identity = Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      _ConnectionOrb(
-                        state: state,
-                        busy: busy,
-                        onTap: busy ? null : onConnect,
+              const SizedBox(height: ConnectiveTheme.s4),
+              if (shown != null)
+                _HeroServerLine(server: shown, latencySuffix: lat)
+              else if (store.autoMode)
+                Row(
+                  children: [
+                    Icon(Icons.autorenew, size: 14, color: t.textSecondary),
+                    const SizedBox(width: ConnectiveTheme.s4 + 2),
+                    Expanded(
+                      child: Text(
+                        'AUTO — best server is picked automatically',
+                        style: t.caption.copyWith(color: t.textSecondary),
                       ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    ConnectionStates.label(state),
-                                    style: const TextStyle(
-                                      fontSize: 27,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.08,
-                                      letterSpacing: -0.7,
-                                      color: ConnectiveTheme.textPrimary,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                StatusBadge(label: stamp, color: stampColor),
-                              ],
-                            ),
-                            const SizedBox(height: 7),
-                            if (shown != null)
-                              _HeroServerLine(server: shown, latencySuffix: lat)
-                            else if (store.autoMode)
-                              const Row(
-                                children: [
-                                  Icon(Icons.autorenew,
-                                      size: 14,
-                                      color: ConnectiveTheme.textSecondary),
-                                  SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                        'AUTO — best server is picked automatically',
-                                        style: TextStyle(
-                                            color:
-                                                ConnectiveTheme.textSecondary,
-                                            fontSize: 12.5)),
-                                  ),
-                                ],
-                              )
-                            else
-                              const Text('Manual — selection unavailable',
-                                  style: TextStyle(
-                                      color: ConnectiveTheme.textSecondary,
-                                      fontSize: 12.5)),
-                            if (shown != null) ...[
-                              const SizedBox(height: 3),
-                              Text(
-                                shown.compactInfo,
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    letterSpacing: 0.3,
-                                    color: ConnectiveTheme.textMuted),
-                              ),
-                            ],
-                            const SizedBox(height: 9),
-                            Row(
-                              children: [
-                                Icon(Icons.shield_outlined,
-                                    size: 13,
-                                    color: connected
-                                        ? stampColor
-                                        : ConnectiveTheme.textMuted),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    connected
-                                        ? 'Traffic is protected through tunnel'
-                                        : 'Traffic is not protected',
-                                    style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: connected
-                                            ? stampColor
-                                            : ConnectiveTheme.textSecondary),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(child: _ModeCaption(store: store)),
-                                const SizedBox(width: 10),
-                                _TunSection(store: store),
-                              ],
-                            ),
-                          ],
+                    ),
+                  ],
+                )
+              else
+                Text(
+                  'Manual — selection unavailable',
+                  style: t.caption.copyWith(color: t.textSecondary),
+                ),
+              if (shown != null) ...[
+                const SizedBox(height: ConnectiveTheme.s4),
+                Text(
+                  shown.compactInfo,
+                  style: t.caption.copyWith(color: t.textTertiary),
+                ),
+              ],
+              const SizedBox(height: ConnectiveTheme.s8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.shield_outlined,
+                    size: 14,
+                    color: connected ? t.success : t.textSecondary,
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s4 + 2),
+                  Expanded(
+                    child: CStatusSwap(
+                      child: Text(
+                        connected
+                            ? 'Traffic is protected through tunnel'
+                            : 'Traffic is not protected',
+                        key: ValueKey('protected-$connected'),
+                        style: t.caption.copyWith(
+                          color: connected ? t.success : t.textSecondary,
                         ),
                       ),
-                    ],
-                  );
-                  final action = _ConnectAction(
-                    state: state,
-                    connected: connected,
-                    busy: busy,
-                    onConnect: onConnect,
-                  );
-                  if (stacked) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        identity,
-                        const SizedBox(height: 18),
-                        action,
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(child: identity),
-                      const SizedBox(width: 22),
-                      action,
-                    ],
-                  );
-                }),
-                if (connected &&
-                    selected != null &&
-                    selected.id != store.activeServerId) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'Selected: ${selected.displayName} — press Connect to switch.',
-                    style: const TextStyle(
-                        color: ConnectiveTheme.accent, fontSize: 12),
+                    ),
                   ),
                 ],
-                if (!connected && busy) ...[
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Working — please wait…',
-                    style: TextStyle(
-                        color: ConnectiveTheme.textSecondary, fontSize: 12),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Container(
-                  height: 1,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(colors: [
-                      ConnectiveTheme.border.withValues(alpha: 0),
-                      ConnectiveTheme.border,
-                      ConnectiveTheme.border.withValues(alpha: 0),
-                    ]),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _LiveStats(
-                    store: store,
-                    downHist: downHist,
-                    upHist: upHist,
-                    times: times),
-              ],
-            ),
+              ),
+              const SizedBox(height: ConnectiveTheme.s4),
+              _ModeCaption(store: store),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
+    );
+
+    final action = _ConnectionActionColumn(
+      store: store,
+      state: state,
+      connected: connected,
+      busy: busy,
+      onConnect: onConnect,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.all(ConnectiveTheme.s20),
+      child: LayoutBuilder(builder: (context, box) {
+        final stacked = box.maxWidth < 540;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (stacked) ...[
+              identity,
+              const SizedBox(height: ConnectiveTheme.s16),
+              Align(alignment: Alignment.centerLeft, child: action),
+            ] else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: identity),
+                  const SizedBox(width: ConnectiveTheme.s16),
+                  action,
+                ],
+              ),
+            if (connected &&
+                selected != null &&
+                selected.id != store.activeServerId) ...[
+              const SizedBox(height: ConnectiveTheme.s12),
+              Text(
+                'Selected: ${selected.displayName} — press Connect to switch.',
+                style: t.caption.copyWith(color: t.accent),
+              ),
+            ],
+            if (!connected && busy) ...[
+              const SizedBox(height: ConnectiveTheme.s8),
+              Text(
+                'Working — please wait…',
+                style: t.caption.copyWith(color: t.textSecondary),
+              ),
+            ],
+          ],
+        );
+      }),
     );
   }
 }
 
-class _ConnectAction extends StatelessWidget {
+class _ConnectionActionColumn extends StatelessWidget {
+  final AppStore store;
   final String state;
   final bool connected;
   final bool busy;
   final Future<void> Function() onConnect;
 
-  const _ConnectAction({
+  const _ConnectionActionColumn({
+    required this.store,
     required this.state,
     required this.connected,
     required this.busy,
@@ -732,63 +769,49 @@ class _ConnectAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final button = SizedBox(
-      width: 178,
-      height: 44,
-      child: connected
-          ? OutlinedButton(
-              key: const Key('connect-button'),
-              onPressed: busy ? null : onConnect,
-              child: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.link_off, size: 15),
-                    SizedBox(width: 7),
-                    Text('Disconnect'),
-                  ],
-                ),
-              ),
-            )
-          : FilledButton(
-              key: const Key('connect-button'),
-              onPressed: busy ? null : onConnect,
-              child: busy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                            ConnectiveTheme.onAccent),
-                      ),
-                    )
-                  : FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.bolt_rounded, size: 17),
-                          const SizedBox(width: 6),
-                          Text(state == ConnectionStates.error
-                              ? 'Retry'
-                              : 'Connect'),
-                        ],
-                      ),
-                    ),
-            ),
-    );
+    final t = ConnectiveTheme.of(context);
+    final daemonDown = !store.backendAlive;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        button,
-        const SizedBox(height: 6),
+        if (daemonDown)
+          // No daemon means no tunnel: the action is inert here, and the
+          // retry lives in the "Backend unavailable" notice as a secondary
+          // button so it is not duplicated.
+          const CButton(
+            key: Key('connect-button'),
+            label: 'Connect',
+            icon: Icons.bolt_rounded,
+            onPressed: null,
+          )
+        else if (connected)
+          CButton(
+            key: const Key('connect-button'),
+            label: 'Disconnect',
+            icon: Icons.link_off,
+            onPressed: busy ? null : onConnect,
+          )
+        else
+          CButton(
+            key: const Key('connect-button'),
+            label: state == ConnectionStates.error ? 'Retry' : 'Connect',
+            icon: Icons.bolt_rounded,
+            variant: CButtonVariant.primary,
+            loading: busy,
+            onPressed: busy ? null : onConnect,
+          ),
+        const SizedBox(height: ConnectiveTheme.s4),
         Text(
-          connected ? 'Close the tunnel' : 'Open a secure tunnel',
-          style:
-              const TextStyle(fontSize: 10, color: ConnectiveTheme.textMuted),
+          daemonDown
+              ? 'Start the daemon, then retry'
+              : connected
+                  ? 'Close the tunnel'
+                  : 'Open a secure tunnel',
+          style: t.caption.copyWith(color: t.textTertiary),
         ),
+        const SizedBox(height: ConnectiveTheme.s12),
+        _TunSection(store: store),
       ],
     );
   }
@@ -797,155 +820,225 @@ class _ConnectAction extends StatelessWidget {
 class _ConnectionOrb extends StatefulWidget {
   final String state;
   final bool busy;
+  final bool enabled;
   final Future<void> Function()? onTap;
 
-  const _ConnectionOrb({required this.state, required this.busy, this.onTap});
+  const _ConnectionOrb({
+    required this.state,
+    required this.busy,
+    this.enabled = true,
+    this.onTap,
+  });
 
   @override
   State<_ConnectionOrb> createState() => _ConnectionOrbState();
 }
 
 class _ConnectionOrbState extends State<_ConnectionOrb>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c;
+    with TickerProviderStateMixin {
+  late final AnimationController _ring;
+  late final AnimationController _ripple;
   bool _hover = false;
+  bool _pressed = false;
+
+  static const double _ringSize = 64;
+  static const double _orbSize = 56;
 
   @override
   void initState() {
     super.initState();
-    _c = AnimationController(
+    _ring = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 7),
-    )..repeat();
+      duration: ConnectiveMotion.connectingRing,
+    );
+    _ripple = AnimationController(
+      vsync: this,
+      duration: ConnectiveMotion.ripple,
+    );
+    if (widget.busy) _ring.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ConnectionOrb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The connecting arc runs only while a transition is in flight.
+    if (widget.busy && !oldWidget.busy) {
+      _ring.repeat();
+    } else if (!widget.busy && oldWidget.busy) {
+      _ring.stop();
+    }
+    // Exactly one arrival ripple per connection.
+    final wasConnected = ConnectionStates.isConnected(oldWidget.state);
+    final connected = ConnectionStates.isConnected(widget.state);
+    if (connected && !wasConnected) {
+      if (ConnectiveMotion.reduced(context)) {
+        _ripple.value = 1;
+      } else {
+        _ripple.forward(from: 0);
+      }
+    }
   }
 
   @override
   void dispose() {
-    _c.dispose();
+    _ring.dispose();
+    _ripple.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final state = widget.state;
     final connected = ConnectionStates.isConnected(state);
-    final degraded = state == ConnectionStates.degraded;
     final error = state == ConnectionStates.error;
-    final ring = connected
-        ? (degraded ? ConnectiveTheme.warning : ConnectiveTheme.success)
+
+    final Color fill;
+    final Color border;
+    final Color iconColor;
+    if (connected) {
+      fill = _hover && widget.enabled ? t.accentHover : t.accent;
+      border = Colors.transparent;
+      iconColor = t.onAccent;
+    } else if (error) {
+      fill = t.dangerTint;
+      border = t.danger.withValues(alpha: 0.4);
+      iconColor = t.danger;
+    } else {
+      fill = _hover && widget.enabled ? t.surfaceHover : t.surface;
+      border = t.border;
+      iconColor = widget.busy ? t.accent : t.textSecondary;
+    }
+
+    final interactive = widget.enabled && widget.onTap != null;
+    final iconKey = connected
+        ? 'on'
         : error
-            ? ConnectiveTheme.danger
+            ? 'error'
             : widget.busy
-                ? ConnectiveTheme.accent
-                : ConnectiveTheme.border;
-    return Semantics(
-      button: true,
-      label: connected ? 'Disconnect' : 'Connect',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTap: widget.onTap == null ? null : () => widget.onTap!(),
-          child: AnimatedScale(
-            scale: _hover ? 1.035 : 1,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: SizedBox(
-              width: 94,
-              height: 94,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  AnimatedBuilder(
-                    animation: _c,
-                    builder: (context, _) => CustomPaint(
-                      size: const Size.square(94),
-                      painter: OrbitPainter(
-                        angle: _c.value * 6.28318,
-                        color: (connected || widget.busy)
-                            ? ring
-                            : ring.withValues(alpha: 0.35),
-                        stroke: connected || widget.busy ? 1.5 : 1,
-                      ),
-                    ),
-                  ),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 420),
-                    curve: Curves.easeOutCubic,
-                    width: 84,
-                    height: 84,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          (connected ? ConnectiveTheme.accent : ring)
-                              .withValues(alpha: connected ? 0.20 : 0.06),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                  ),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 380),
-                    curve: Curves.easeOutCubic,
-                    width: 66,
-                    height: 66,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: connected
-                            ? [
-                                ConnectiveTheme.accent.withValues(alpha: 0.34),
-                                ConnectiveTheme.surfaceHigh,
-                              ]
-                            : [
-                                ConnectiveTheme.surfaceHigh,
-                                ConnectiveTheme.surface,
-                              ],
-                      ),
-                      border: Border.all(
-                        color: ring.withValues(alpha: 0.75),
-                        width: 1.4,
-                      ),
-                      boxShadow: [
-                        if (connected)
-                          BoxShadow(
-                            color:
-                                ConnectiveTheme.accent.withValues(alpha: 0.20),
-                            blurRadius: 26,
-                            spreadRadius: 1,
-                          ),
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.38),
-                          blurRadius: 16,
-                          offset: const Offset(0, 7),
-                        ),
-                      ],
-                    ),
-                    child: Center(
-                      child: widget.busy
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                    ConnectiveTheme.accent),
+                ? 'busy'
+                : 'off';
+
+    return Opacity(
+      opacity: widget.enabled ? 1 : 0.45,
+      child: CFocusRing(
+        radius: ConnectiveTheme.rPill,
+        enabled: interactive,
+        onActivate: interactive ? () => widget.onTap!() : null,
+        child: Semantics(
+          button: true,
+          enabled: interactive,
+          label: connected ? 'Disconnect' : 'Connect',
+          child: MouseRegion(
+            cursor: interactive
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            onEnter:
+                widget.enabled ? (_) => setState(() => _hover = true) : null,
+            onExit:
+                widget.enabled ? (_) => setState(() => _hover = false) : null,
+            child: GestureDetector(
+              onTapDown: interactive
+                  ? (_) => setState(() => _pressed = true)
+                  : null,
+              onTapUp: interactive
+                  ? (_) => setState(() => _pressed = false)
+                  : null,
+              onTapCancel: interactive
+                  ? () => setState(() => _pressed = false)
+                  : null,
+              onTap: interactive ? () => widget.onTap!() : null,
+              child: AnimatedScale(
+                scale: _pressed && interactive
+                    ? ConnectiveMotion.powerPressScale
+                    : 1,
+                duration: ConnectiveMotion.dur(
+                  context,
+                  _pressed
+                      ? ConnectiveMotion.press
+                      : ConnectiveMotion.pressRelease,
+                ),
+                curve: ConnectiveMotion.standard,
+                child: SizedBox(
+                  width: _ringSize,
+                  height: _ringSize,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      // ONE arriving ripple per successful connection.
+                      AnimatedBuilder(
+                        animation: _ripple,
+                        builder: (context, _) {
+                          final raw = _ripple.value;
+                          if (raw <= 0 || raw >= 1) {
+                            return const SizedBox.shrink();
+                          }
+                          final p = ConnectiveMotion.enter
+                              .transform(raw.clamp(0.0, 1.0));
+                          return Transform.scale(
+                            scale:
+                                1 + (ConnectiveMotion.rippleScale - 1) * p,
+                            child: Opacity(
+                              opacity: (1 - p).clamp(0.0, 1.0),
+                              child: CustomPaint(
+                                size: const Size.square(_ringSize),
+                                painter: _RippleRingPainter(color: t.accent),
                               ),
-                            )
-                          : Icon(
-                              Icons.power_settings_new_rounded,
-                              size: 27,
-                              color: connected
-                                  ? ConnectiveTheme.accent
-                                  : ConnectiveTheme.textSecondary,
                             ),
-                    ),
+                          );
+                        },
+                      ),
+                      // Connecting arc: fades in/out and rotates linearly.
+                      AnimatedOpacity(
+                        opacity: widget.busy ? 1 : 0,
+                        duration: ConnectiveMotion.dur(
+                            context, ConnectiveMotion.ringFade),
+                        curve: ConnectiveMotion.standard,
+                        child: AnimatedBuilder(
+                          animation: _ring,
+                          builder: (context, _) => CustomPaint(
+                            size: const Size.square(_ringSize),
+                            painter: _ArcRingPainter(
+                              angle: _ring.value * 2 * math.pi,
+                              color: t.accent,
+                            ),
+                          ),
+                        ),
+                      ),
+                      AnimatedContainer(
+                        duration: ConnectiveMotion.dur(
+                            context,
+                            error
+                                ? ConnectiveMotion.failureCrossFade
+                                : ConnectiveMotion.powerColor),
+                        curve: ConnectiveMotion.standard,
+                        width: _orbSize,
+                        height: _orbSize,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: fill,
+                          border: Border.all(color: border, width: 1),
+                        ),
+                        child: Center(
+                          child: AnimatedSwitcher(
+                            duration: ConnectiveMotion.dur(
+                                context, ConnectiveMotion.iconSwap),
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                                    opacity: animation, child: child),
+                            child: Icon(
+                              Icons.power_settings_new_rounded,
+                              key: ValueKey('power-$iconKey'),
+                              size: 22,
+                              color: iconColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -953,6 +1046,59 @@ class _ConnectionOrbState extends State<_ConnectionOrb>
       ),
     );
   }
+}
+
+/// Rotating arc used only while connecting: 2.5px accent stroke, 100° sweep,
+/// round caps. No gradient and no glow.
+class _ArcRingPainter extends CustomPainter {
+  final double angle;
+  final Color color;
+
+  static const double _strokeWidth = 2.5;
+  static const double _sweep = math.pi * 100 / 180;
+
+  const _ArcRingPainter({required this.angle, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = math.min(size.width, size.height) / 2 - _strokeWidth / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    canvas.drawArc(rect, angle, _sweep, false, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ArcRingPainter old) =>
+      old.angle != angle || old.color != color;
+}
+
+/// Single arrival ripple: 1.5px accent ring at 25% alpha.
+class _RippleRingPainter extends CustomPainter {
+  final Color color;
+
+  static const double _strokeWidth = 1.5;
+
+  const _RippleRingPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = math.min(size.width, size.height) / 2 - _strokeWidth / 2;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _strokeWidth
+      ..color = color.withValues(alpha: 0.25);
+    canvas.drawCircle(center, radius, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RippleRingPainter old) =>
+      old.color != color;
 }
 
 class _HeroServerLine extends StatelessWidget {
@@ -963,31 +1109,36 @@ class _HeroServerLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final code =
         countryCodeOf(country: server.country, displayName: server.displayName);
     return Row(
       children: [
-        CountryFlag(code: code, width: 24, height: 17),
-        const SizedBox(width: 8),
+        CFlag(countryCode: code),
+        const SizedBox(width: ConnectiveTheme.s8),
         Expanded(
-          child: RichText(
-            overflow: TextOverflow.ellipsis,
-            text: TextSpan(
-              style: const TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w700,
-                  color: ConnectiveTheme.textPrimary),
-              children: [
-                TextSpan(text: server.displayName),
-                TextSpan(
-                  text: latencySuffix,
-                  style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: ConnectiveTheme.textSecondary,
-                      fontFeatures: [FontFeature.tabularFigures()]),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: RichText(
+              overflow: TextOverflow.ellipsis,
+              text: TextSpan(
+                style: t.body.copyWith(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: t.textPrimary,
                 ),
-              ],
+                children: [
+                  TextSpan(text: server.displayName),
+                  TextSpan(
+                    text: latencySuffix,
+                    style: t.body.copyWith(
+                      fontSize: 13,
+                      color: t.textSecondary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1005,233 +1156,208 @@ class _ModeCaption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     if (store.autoMode) {
-      return const Row(
+      return Row(
         children: [
-          Icon(Icons.autorenew, size: 13, color: ConnectiveTheme.textMuted),
-          SizedBox(width: 6),
+          Icon(Icons.autorenew, size: 13, color: t.textTertiary),
+          const SizedBox(width: ConnectiveTheme.s4 + 2),
           Expanded(
-            child: Text('via AUTO selection',
-                style:
-                    TextStyle(color: ConnectiveTheme.textMuted, fontSize: 12)),
+            child: Text(
+              'via AUTO selection',
+              style: t.caption.copyWith(color: t.textTertiary),
+            ),
           ),
         ],
       );
     }
-    return const Row(
+    return Row(
       children: [
-        SizedBox(
+        Container(
           width: 6,
           height: 6,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-                color: ConnectiveTheme.success, shape: BoxShape.circle),
+          decoration: BoxDecoration(
+            color: t.success,
+            shape: BoxShape.circle,
           ),
         ),
-        SizedBox(width: 6),
-        Text('SELECTED',
-            style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.5,
-                color: ConnectiveTheme.success)),
-        SizedBox(width: 6),
+        const SizedBox(width: ConnectiveTheme.s4 + 2),
+        Text(
+          'SELECTED',
+          style: t.caption.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: t.textSecondary,
+          ),
+        ),
+        const SizedBox(width: ConnectiveTheme.s4 + 2),
         Expanded(
-          child: Text('Manual selection',
-              style: TextStyle(color: ConnectiveTheme.textMuted, fontSize: 12),
-              overflow: TextOverflow.ellipsis),
+          child: Text(
+            'Manual selection',
+            overflow: TextOverflow.ellipsis,
+            style: t.caption.copyWith(color: t.textTertiary),
+          ),
         ),
       ],
     );
   }
 }
 
-/// Live traffic: four quiet metric tiles and a breathing graph.
-class _LiveStats extends StatelessWidget {
+/// Live traffic: a section label, a live indicator and four stat cells
+/// divided by vertical hairlines.
+class _LiveTrafficSection extends StatelessWidget {
   final AppStore store;
-  final List<double> downHist;
-  final List<double> upHist;
-  final List<DateTime> times;
 
-  const _LiveStats(
-      {required this.store,
-      required this.downHist,
-      required this.upHist,
-      required this.times});
+  const _LiveTrafficSection({required this.store});
+
+  static const double _iconSize = 14;
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final s = store.stats;
-    final session = ConnectiveTheme.total(s.downTotal + s.upTotal);
-    final tiles = <Widget>[
-      _StatTile(
+    final connected = ConnectionStates.isConnected(store.connectionState);
+    final cells = <Widget>[
+      _TrafficCell(
         label: 'Down',
         icon: Icons.arrow_downward_rounded,
-        value: ConnectiveTheme.rate(s.downRate),
-        tone: ConnectiveTheme.accent,
+        value: connected ? ConnectiveTheme.rate(s.downRate) : '—',
         semantic: 'download rate',
+        tweenValue: connected ? s.downRate.toDouble() : null,
+        tweenFormat: (v) => ConnectiveTheme.rate(v.round()),
       ),
-      _StatTile(
+      _TrafficCell(
         label: 'Up',
         icon: Icons.arrow_upward_rounded,
-        value: ConnectiveTheme.rate(s.upRate),
-        tone: ConnectiveTheme.info,
+        value: connected ? ConnectiveTheme.rate(s.upRate) : '—',
         semantic: 'upload rate',
+        tweenValue: connected ? s.upRate.toDouble() : null,
+        tweenFormat: (v) => ConnectiveTheme.rate(v.round()),
       ),
-      _StatTile(
+      _TrafficCell(
         label: 'Session',
-        icon: Icons.storage_outlined,
-        value: session,
-        tone: ConnectiveTheme.success,
+        icon: Icons.list_alt_rounded,
+        value: ConnectiveTheme.total(s.downTotal + s.upTotal),
         semantic: 'session total',
       ),
-      _StatTile(
+      _TrafficCell(
         label: 'Time',
         icon: Icons.schedule_rounded,
         value: ConnectiveTheme.duration(s.durationMs),
-        tone: ConnectiveTheme.warning,
         semantic: 'connection duration',
       ),
     ];
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Icon(Icons.show_chart_rounded,
-                size: 13, color: ConnectiveTheme.accent),
-            const SizedBox(width: 6),
-            const Text('LIVE TRAFFIC',
-                style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.35,
-                    color: ConnectiveTheme.textSecondary)),
-            const SizedBox(width: 12),
-            Container(
-              height: 1,
-              width: 22,
-              color: ConnectiveTheme.border,
-            ),
-            const Spacer(),
-            const _LiveDot(),
-          ],
-        ),
-        const SizedBox(height: 11),
-        LayoutBuilder(builder: (context, box) {
-          if (box.maxWidth < 480) {
-            final w = (box.maxWidth - 8) / 2;
-            return Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final tile in tiles) SizedBox(width: w, child: tile),
-              ],
-            );
-          }
-          return Row(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            ConnectiveTheme.s16,
+            ConnectiveTheme.s16,
+            ConnectiveTheme.s16,
+            0,
+          ),
+          child: Row(
             children: [
-              for (var i = 0; i < tiles.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                Expanded(child: tiles[i]),
+              Text(
+                'Live traffic',
+                style: t.sectionLabel,
+              ),
+              const Spacer(),
+              if (connected) const _LiveDot(),
+            ],
+          ),
+        ),
+        const SizedBox(height: ConnectiveTheme.s4),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < cells.length; i++) ...[
+                if (i > 0) Container(width: 1, color: t.divider),
+                Expanded(child: cells[i]),
               ],
             ],
-          );
-        }),
-        const SizedBox(height: 14),
-        TrafficGraph(
-          down: downHist,
-          up: upHist,
-          times: times,
-          downLabel: ConnectiveTheme.rate(s.downRate),
-          upLabel: ConnectiveTheme.rate(s.upRate),
+          ),
         ),
       ],
     );
   }
 }
 
-class _StatTile extends StatelessWidget {
+class _TrafficCell extends StatelessWidget {
   final String label;
   final IconData icon;
   final String value;
-  final Color tone;
   final String semantic;
 
-  const _StatTile({
+  /// When set, the value eases from its previous number to this one over
+  /// [ConnectiveMotion.statTween]. Session/time pass null and tick instantly.
+  final double? tweenValue;
+  final String Function(double)? tweenFormat;
+
+  const _TrafficCell({
     required this.label,
     required this.icon,
     required this.value,
-    required this.tone,
     required this.semantic,
+    this.tweenValue,
+    this.tweenFormat,
   });
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final style = t.statValue.copyWith(
+      color: value == '—' ? t.textTertiary : t.textPrimary,
+    );
+    final Widget valueWidget = tweenValue != null && tweenFormat != null
+        ? TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: tweenValue, end: tweenValue),
+            duration: ConnectiveMotion.dur(
+                context, ConnectiveMotion.statTween),
+            curve: ConnectiveMotion.statCurve,
+            builder: (context, v, _) => Text(
+              tweenFormat!(v),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          )
+        : Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
     return Semantics(
       label: '$label $semantic',
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
-        decoration: BoxDecoration(
-          color: ConnectiveTheme.background.withValues(alpha: 0.30),
-          borderRadius: BorderRadius.circular(11),
-          border:
-              Border.all(color: ConnectiveTheme.border.withValues(alpha: 0.65)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: ConnectiveTheme.s16,
+          vertical: ConnectiveTheme.s12,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               children: [
-                Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    color: tone.withValues(alpha: 0.09),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Icon(icon, size: 11, color: tone),
-                ),
-                const SizedBox(width: 6),
+                Icon(icon,
+                    size: _LiveTrafficSection._iconSize, color: t.textTertiary),
+                const SizedBox(width: ConnectiveTheme.s4 + 2),
                 Expanded(
                   child: Text(
-                    label.toUpperCase(),
-                    style: const TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.8,
-                        color: ConnectiveTheme.textMuted),
+                    label,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    style: t.caption.copyWith(color: t.textSecondary),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 7),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.15),
-                    end: Offset.zero,
-                  ).animate(animation),
-                  child: child,
-                ),
-              ),
-              child: Text(
-                value,
-                key: ValueKey(value),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    height: 1.1,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    color: ConnectiveTheme.textPrimary),
-              ),
-            ),
+            const SizedBox(height: ConnectiveTheme.s4),
+            valueWidget,
           ],
         ),
       ),
@@ -1239,58 +1365,40 @@ class _StatTile extends StatelessWidget {
   }
 }
 
-class _LiveDot extends StatefulWidget {
+/// Static “Live” indicator for the dashboard traffic card. §9.3 forbids
+/// pulsing on cards; only the Logs panel's live dot pulses.
+class _LiveDot extends StatelessWidget {
   const _LiveDot();
-  @override
-  State<_LiveDot> createState() => _LiveDotState();
-}
-
-class _LiveDotState extends State<_LiveDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c;
-
-  @override
-  void initState() {
-    super.initState();
-    _c = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1600))
-      ..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: Tween(begin: 1.0, end: 0.35).animate(_c),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-              width: 7,
-              height: 7,
-              decoration: const BoxDecoration(
-                  color: ConnectiveTheme.success, shape: BoxShape.circle)),
-          const SizedBox(width: 6),
-          const Text('LIVE',
-              style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.7,
-                  color: ConnectiveTheme.success)),
-        ],
-      ),
+    final t = ConnectiveTheme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            color: t.success,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: ConnectiveTheme.s4 + 2),
+        Text(
+          'Live',
+          style: t.caption.copyWith(
+            fontWeight: FontWeight.w500,
+            color: t.textSecondary,
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// VPN mode as a compact, animated inline control beside the
-/// connection mode caption. The full explanation lives in the
-/// tooltip so the hero stays focused on status and action.
+/// Compact TUN control: a 28px flat pill with a shield, label and the
+/// shared switch. The switch drives the real backend setting.
 class _TunSection extends StatelessWidget {
   final AppStore store;
 
@@ -1298,60 +1406,45 @@ class _TunSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final tun = store.settings.tunEnabled;
     return Tooltip(
       message:
           'TUN mode captures all device traffic into the VPN tunnel (full-tunnel). When off, only proxied app traffic uses the VPN. Applies on the next connect.',
       preferBelow: false,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.fromLTRB(10, 3, 3, 3),
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.only(left: ConnectiveTheme.s12, right: 2),
         decoration: BoxDecoration(
-          color: tun
-              ? ConnectiveTheme.success.withValues(alpha: 0.10)
-              : ConnectiveTheme.surfaceElevated.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-              color: tun
-                  ? ConnectiveTheme.success.withValues(alpha: 0.34)
-                  : ConnectiveTheme.border),
+          color: t.surface,
+          borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
+          border: Border.all(color: t.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              tun ? Icons.shield_rounded : Icons.swap_horiz_rounded,
+              Icons.shield_outlined,
               size: 13,
-              color: tun ? ConnectiveTheme.success : ConnectiveTheme.textMuted,
+              color: tun ? t.success : t.textTertiary,
             ),
-            const SizedBox(width: 5),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              child: Text(
-                tun ? 'TUN' : 'PROXY',
-                key: ValueKey(tun),
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.7,
-                  color:
-                      tun ? ConnectiveTheme.success : ConnectiveTheme.textMuted,
-                ),
+            const SizedBox(width: ConnectiveTheme.s4 + 2),
+            Text(
+              'TUN',
+              style: t.chipText.copyWith(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: t.textSecondary,
               ),
             ),
-            const SizedBox(width: 2),
-            SizedBox(
-              height: 28,
-              child: Transform.scale(
-                scale: 0.74,
-                child: Switch(
-                  key: const Key('dash-tun-toggle'),
-                  value: tun,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onChanged: (v) => store
-                      .updateSettings(store.settings.copyWith(tunEnabled: v)),
-                ),
+            const SizedBox(width: ConnectiveTheme.s4),
+            Transform.scale(
+              scale: 0.74,
+              child: CSwitch(
+                key: const Key('dash-tun-toggle'),
+                value: tun,
+                onChanged: (v) => store
+                    .updateSettings(store.settings.copyWith(tunEnabled: v)),
               ),
             ),
           ],
@@ -1361,112 +1454,18 @@ class _TunSection extends StatelessWidget {
   }
 }
 
-/// Server management toolbar: selection mode, section label +
-/// Update all, compact search, filter chips + sort, and the entry
-/// points (subscription / manual server / share-link import).
-/// Page-level command cluster: search plus the four management
-/// actions that used to live below the hero. Keeping them in the
-/// header means they stay reachable in short windows and give the
-/// page a clear, premium action area.
-class _DashboardActions extends StatelessWidget {
+/// Server management header: label + count, search, add/import/refresh,
+/// then filters and sort.
+class _ServersToolbar extends StatelessWidget {
   final AppStore store;
+  final TextEditingController controller;
   final ValueChanged<String> onQuery;
 
-  const _DashboardActions({required this.store, required this.onQuery});
-
-  @override
-  Widget build(BuildContext context) {
-    final updating = store.updatingSubs.values.any((v) => v);
-    final baseStyle = IconButton.styleFrom(
-      minimumSize: const Size(40, 40),
-      backgroundColor: ConnectiveTheme.surfaceHigh.withValues(alpha: 0.75),
-      foregroundColor: ConnectiveTheme.textSecondary,
-      side: BorderSide(color: ConnectiveTheme.border.withValues(alpha: 0.85)),
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(ConnectiveTheme.radiusSmall)),
-    );
-    Widget action({
-      required Key key,
-      required String tooltip,
-      required IconData icon,
-      required VoidCallback? onPressed,
-      bool primary = false,
-    }) {
-      return Tooltip(
-        message: tooltip,
-        child: IconButton(
-          key: key,
-          tooltip: tooltip,
-          onPressed: onPressed,
-          style: primary
-              ? IconButton.styleFrom(
-                  minimumSize: const Size(40, 40),
-                  backgroundColor: ConnectiveTheme.accent,
-                  foregroundColor: ConnectiveTheme.onAccent,
-                  shape: RoundedRectangleBorder(
-                      borderRadius:
-                          BorderRadius.circular(ConnectiveTheme.radiusSmall)),
-                )
-              : baseStyle,
-          icon: Icon(icon, size: 19),
-        ),
-      );
-    }
-
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        SizedBox(
-          width: 218,
-          height: 40,
-          child: SearchBar(
-            key: const Key('dash-search'),
-            hintText: 'Search servers…',
-            leading: const Icon(Icons.search_rounded, size: 18),
-            onChanged: onQuery,
-            padding: const WidgetStatePropertyAll(
-                EdgeInsets.symmetric(horizontal: 12)),
-            elevation: const WidgetStatePropertyAll(0),
-          ),
-        ),
-        action(
-          key: const Key('dash-add-subscription'),
-          tooltip: 'Add subscription',
-          icon: Icons.add_rounded,
-          primary: true,
-          onPressed: () => showSubscriptionDialog(context, store, null),
-        ),
-        action(
-          key: const Key('dash-add-server'),
-          tooltip: 'Add server',
-          icon: Icons.dns_outlined,
-          onPressed: () => showServerEditor(context, store, null),
-        ),
-        action(
-          key: const Key('dash-import-server'),
-          tooltip: 'Import from link',
-          icon: Icons.link_rounded,
-          onPressed: () => showImportDialog(context, store),
-        ),
-        action(
-          key: const Key('dash-update-all'),
-          tooltip: 'Update all subscriptions',
-          icon: updating ? Icons.sync_rounded : Icons.sync_rounded,
-          onPressed: store.subscriptions.isEmpty || updating
-              ? null
-              : () => store.updateSubscriptions(),
-        ),
-      ],
-    );
-  }
-}
-
-class _ServerToolbar extends StatelessWidget {
-  final AppStore store;
-
-  const _ServerToolbar({required this.store});
+  const _ServersToolbar({
+    required this.store,
+    required this.controller,
+    required this.onQuery,
+  });
 
   static const _filters = [
     ('all', 'All'),
@@ -1478,181 +1477,104 @@ class _ServerToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final updating = store.updatingSubs.values.any((v) => v);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionHeader(
-          title: 'Servers',
-          count: '${store.servers.length} total',
-        ),
-        SurfaceCard(
-          padding: const EdgeInsets.all(12),
-          child: LayoutBuilder(builder: (context, constraints) {
-            final sort = _SortMenu(store: store);
-            final filters = Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final (value, label) in _filters)
-                  _FilterChip(
-                    label: label,
-                    selected: store.serverFilter == value,
-                    onTap: () => store.setServerFilter(value),
-                  ),
-              ],
-            );
-            if (constraints.maxWidth < 520) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        Row(
+          children: [
+            const _SectionLabel('Servers'),
+            const SizedBox(width: ConnectiveTheme.s8),
+            Text(
+              '${store.servers.length} total',
+              style: t.caption.copyWith(color: t.textTertiary),
+            ),
+            Expanded(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  filters,
-                  const SizedBox(height: 10),
-                  Align(alignment: Alignment.centerRight, child: sort),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 220),
+                      child: _ServerSearchField(
+                        key: const Key('dash-search'),
+                        controller: controller,
+                        onChanged: onQuery,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  CIconButton(
+                    key: const Key('dash-add-subscription'),
+                    icon: Icons.add_rounded,
+                    tooltip: 'Add subscription',
+                    tinted: true,
+                    onPressed: () =>
+                        showSubscriptionDialog(context, store, null),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  CIconButton(
+                    key: const Key('dash-add-server'),
+                    icon: Icons.dns_outlined,
+                    tooltip: 'Add server',
+                    onPressed: () => showServerEditor(context, store, null),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  CIconButton(
+                    key: const Key('dash-import-server'),
+                    icon: Icons.link_rounded,
+                    tooltip: 'Import from link',
+                    onPressed: () => showImportDialog(context, store),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  CIconButton(
+                    key: const Key('dash-update-all'),
+                    icon: Icons.sync_rounded,
+                    tooltip: 'Update all subscriptions',
+                    onPressed: store.subscriptions.isEmpty || updating
+                        ? null
+                        : () => store.updateSubscriptions(),
+                  ),
                 ],
-              );
-            }
-            return Row(
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: ConnectiveTheme.s12),
+        LayoutBuilder(builder: (context, box) {
+          final filters = Wrap(
+            spacing: ConnectiveTheme.s4 + 2,
+            runSpacing: ConnectiveTheme.s4 + 2,
+            children: [
+              for (final (value, label) in _filters)
+                CChip(
+                  label: label,
+                  selected: store.serverFilter == value,
+                  onTap: () => store.setServerFilter(value),
+                ),
+            ],
+          );
+          final sort = _SortMenu(store: store);
+          if (box.maxWidth < 560) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: filters),
-                const SizedBox(width: 8),
-                sort,
+                filters,
+                const SizedBox(height: ConnectiveTheme.s8),
+                Align(alignment: Alignment.centerRight, child: sort),
               ],
             );
-          }),
-        ),
-        const SizedBox(height: 12),
-        const SectionHeader(title: 'Server selection'),
-        Tooltip(
-          message: 'Choose how Connective picks a server',
-          child: HoneySegment<bool>(
-            items: const [
-              HoneySegmentItem(false, 'Manual', Icons.touch_app_outlined),
-              HoneySegmentItem(true, 'Auto', Icons.autorenew_rounded),
-            ],
-            selected: store.autoMode,
-            onChanged: (auto) {
-              if (auto) {
-                store.selectServer('auto');
-              } else {
-                final s = store.selectedServer ?? store.activeServer;
-                if (s != null) store.selectServer(s.id);
-              }
-            },
-          ),
-        ),
-        const SizedBox(height: 7),
-        if (store.autoMode)
-          const Text(
-            'AUTO — Connective will choose an appropriate server.',
-            style:
-                TextStyle(fontSize: 11.5, color: ConnectiveTheme.textSecondary),
-          )
-        else
-          Row(
+          }
+          return Row(
             children: [
-              Expanded(
-                child: Text(
-                  store.selectedServer != null
-                      ? 'Manual — ${store.selectedServer!.displayName} will be used.'
-                      : 'Manual — select a server below.',
-                  style: const TextStyle(
-                      fontSize: 11.5, color: ConnectiveTheme.textSecondary),
-                ),
-              ),
-              TextButton(
-                onPressed: () => store.selectServer('auto'),
-                style: TextButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text('Use Auto'),
-              ),
+              Expanded(child: filters),
+              const SizedBox(width: ConnectiveTheme.s8),
+              sort,
             ],
-          ),
+          );
+        }),
       ],
-    );
-  }
-}
-
-class _FilterChip extends StatefulWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _FilterChip(
-      {required this.label, required this.selected, required this.onTap});
-
-  @override
-  State<_FilterChip> createState() => _FilterChipState();
-}
-
-class _FilterChipState extends State<_FilterChip> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final selected = widget.selected;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(999),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-            decoration: BoxDecoration(
-              gradient: selected
-                  ? LinearGradient(colors: [
-                      ConnectiveTheme.accent.withValues(alpha: 0.18),
-                      ConnectiveTheme.accent.withValues(alpha: 0.06),
-                    ])
-                  : null,
-              color: selected
-                  ? null
-                  : _hover
-                      ? ConnectiveTheme.surfaceHigh
-                      : ConnectiveTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                  color: selected
-                      ? ConnectiveTheme.accent.withValues(alpha: 0.42)
-                      : _hover
-                          ? ConnectiveTheme.border
-                          : ConnectiveTheme.borderSubtle),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (selected) ...[
-                  Container(
-                    width: 4,
-                    height: 4,
-                    decoration: const BoxDecoration(
-                        color: ConnectiveTheme.accent, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: 5),
-                ],
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected
-                          ? ConnectiveTheme.accent
-                          : ConnectiveTheme.textSecondary),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1663,43 +1585,158 @@ class _SortMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final current = switch (store.serverSort) {
       'name' => 'Name',
       'load' => 'Load',
       _ => 'Latency',
     };
-    return PopupMenuButton<String>(
-      key: const Key('dash-sort'),
-      tooltip: 'Sort servers',
-      onSelected: (v) => store.setServerSort(v),
-      itemBuilder: (context) => const [
-        PopupMenuItem(value: 'latency', child: Text('Latency')),
-        PopupMenuItem(value: 'name', child: Text('Name')),
-        PopupMenuItem(value: 'load', child: Text('Load / status')),
-      ],
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+    return CFocusRingScope(
+      radius: ConnectiveTheme.rMd,
+      child: PopupMenuButton<String>(
+        key: const Key('dash-sort'),
+        tooltip: 'Sort servers',
+        onSelected: (v) => store.setServerSort(v),
+        color: t.surface,
+        elevation: 4,
+        shadowColor: t.popupShadow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+          side: BorderSide(color: t.border),
+        ),
+        itemBuilder: (context) => [
+          _sortItem(t, 'latency', 'Latency'),
+          _sortItem(t, 'name', 'Name'),
+          _sortItem(t, 'load', 'Load / status'),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: ConnectiveTheme.s8,
+            vertical: ConnectiveTheme.s4,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Sort',
+                style: t.caption.copyWith(color: t.textTertiary),
+              ),
+              const SizedBox(width: ConnectiveTheme.s4 + 2),
+              Text(
+                current,
+                style: t.body.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: t.textPrimary,
+                ),
+              ),
+              const SizedBox(width: ConnectiveTheme.s4),
+              Icon(Icons.unfold_more_rounded, size: 14, color: t.textTertiary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  PopupMenuItem<String> _sortItem(
+      ConnectiveTheme t, String value, String label) {
+    return PopupMenuItem<String>(
+      value: value,
+      height: 36,
+      child: Text(label, style: t.body),
+    );
+  }
+}
+
+/// Compact 32px search field used by the servers header. Mirrors the
+/// shared [CField] styling (no label, 16px leading icon, rMd, surface,
+/// 1px border with an accent focus ring) but at the denser height the
+/// dashboard toolbar calls for.
+class _ServerSearchField extends StatefulWidget {
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+
+  const _ServerSearchField({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+  });
+
+  @override
+  State<_ServerSearchField> createState() => _ServerSearchFieldState();
+}
+
+class _ServerSearchFieldState extends State<_ServerSearchField> {
+  late final FocusNode _focusNode;
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode()..addListener(_onFocusChanged);
+  }
+
+  void _onFocusChanged() {
+    if (!mounted) return;
+    if (_focused != _focusNode.hasFocus) {
+      setState(() => _focused = _focusNode.hasFocus);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode
+      ..removeListener(_onFocusChanged)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return CFocusFrame(
+      focused: _focused,
+      radius: ConnectiveTheme.rMd,
+      child: AnimatedContainer(
+        duration: ConnectiveMotion.dur(context, ConnectiveMotion.fast),
+        curve: ConnectiveMotion.standard,
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12),
         decoration: BoxDecoration(
-          color: ConnectiveTheme.surfaceElevated,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: ConnectiveTheme.border),
+          color: t.surface,
+          borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+          border: Border.all(
+            color: _focused ? t.accent : t.border,
+            width: _focused ? 1.5 : 1,
+          ),
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            const Text('Sort',
-                style:
-                    TextStyle(fontSize: 11, color: ConnectiveTheme.textMuted)),
-            const SizedBox(width: 6),
-            Text(current,
-                style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: ConnectiveTheme.textPrimary)),
-            const SizedBox(width: 4),
-            const Icon(Icons.unfold_more_rounded,
-                size: 14, color: ConnectiveTheme.textMuted),
+            Icon(Icons.search_rounded, size: 16, color: t.textTertiary),
+            const SizedBox(width: ConnectiveTheme.s8),
+            Expanded(
+              child: TextField(
+                controller: widget.controller,
+                focusNode: _focusNode,
+                onChanged: widget.onChanged,
+                cursorColor: t.accent,
+                style: t.body.copyWith(
+                  fontSize: 13,
+                  color: t.textPrimary,
+                ),
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  border: InputBorder.none,
+                  hintText: 'Search servers…',
+                  hintStyle: t.body.copyWith(
+                    fontSize: 13,
+                    color: t.textTertiary,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -1707,20 +1744,310 @@ class _SortMenu extends StatelessWidget {
   }
 }
 
-/// Subscription grouping header: account-style summary (name,
-/// server count, usage, expiry, quota bar) with refresh + manage.
-/// Tapping the name row collapses the server list underneath.
-class _SubscriptionSection extends StatelessWidget {
+class _ServerSelectionCard extends StatelessWidget {
   final AppStore store;
-  final String subId;
 
-  const _SubscriptionSection({required this.store, required this.subId});
+  const _ServerSelectionCard({required this.store});
 
   @override
   Widget build(BuildContext context) {
-    final sub = store.subscriptions.firstWhere((s) => s.id == subId);
-    return SubscriptionHeader(store: store, sub: sub);
+    final t = ConnectiveTheme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionLabel('Server selection'),
+        const SizedBox(height: ConnectiveTheme.s8),
+        CGroup(children: [
+          Padding(
+            padding: const EdgeInsets.all(ConnectiveTheme.s16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Tooltip(
+                  message: 'Choose how Connective picks a server',
+                  child: CSegmented<bool>(
+                    items: const [
+                      CSegmentedItem(
+                        value: false,
+                        label: 'Manual',
+                        icon: Icons.touch_app_outlined,
+                      ),
+                      CSegmentedItem(
+                        value: true,
+                        label: 'Auto',
+                        icon: Icons.autorenew_rounded,
+                      ),
+                    ],
+                    value: store.autoMode,
+                    onChanged: (auto) {
+                      if (auto) {
+                        store.selectServer('auto');
+                      } else {
+                        final s = store.selectedServer ?? store.activeServer;
+                        if (s != null) store.selectServer(s.id);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: ConnectiveTheme.s8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: ConnectiveMotion.dur(
+                            context, ConnectiveMotion.helperSwitch),
+                        switchInCurve: ConnectiveMotion.enter,
+                        switchOutCurve: ConnectiveMotion.exit,
+                        child: Text(
+                          store.autoMode
+                              ? 'AUTO — Connective will choose an appropriate server.'
+                              : store.selectedServer != null
+                                  ? 'Manual — ${store.selectedServer!.displayName} will be used.'
+                                  : 'Manual — select a server below.',
+                          key: ValueKey(
+                            'selection-help-${store.autoMode}-${store.selectedServer?.id}',
+                          ),
+                          style:
+                              t.caption.copyWith(color: t.textSecondary),
+                        ),
+                      ),
+                    ),
+                    if (!store.autoMode) ...[
+                      const SizedBox(width: ConnectiveTheme.s8),
+                      CButton(
+                        label: 'Use Auto',
+                        variant: CButtonVariant.text,
+                        onPressed: () => store.selectServer('auto'),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ]),
+      ],
+    );
   }
+}
+
+class _SubscriptionGroups extends StatelessWidget {
+  final AppStore store;
+  final Animation<double> entrance;
+
+  const _SubscriptionGroups({required this.store, required this.entrance});
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = <Widget>[];
+    for (var i = 0; i < store.subscriptions.length; i++) {
+      final sub = store.subscriptions[i];
+      final expanded = store.isExpandedSub(sub.id);
+      final servers = expanded
+          ? store.applyServerView(store.serversOf(sub.id))
+          : const <Server>[];
+      groups.add(CStaggeredItem(
+        animation: entrance,
+        index: i,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SubscriptionHeader(
+              key: ValueKey('sub-${sub.id}'),
+              store: store,
+              sub: sub,
+              embedded: true,
+            ),
+            AnimatedSize(
+              duration: ConnectiveMotion.dur(context, ConnectiveMotion.expand),
+              curve: ConnectiveMotion.standard,
+              alignment: Alignment.topCenter,
+              clipBehavior: Clip.hardEdge,
+              child: expanded
+                  ? _SubscriptionServerList(store: store, servers: servers)
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
+        ),
+      ));
+    }
+    return CGroup(children: groups);
+  }
+}
+
+/// Expanded subscription body: rows fade in 160ms after a 40ms delay while
+/// the parent [AnimatedSize] reveals them over 200ms.
+class _SubscriptionServerList extends StatelessWidget {
+  final AppStore store;
+  final List<Server> servers;
+
+  const _SubscriptionServerList({required this.store, required this.servers});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final divider = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s16),
+      child: Container(height: 1, color: t.divider),
+    );
+    final rows = <Widget>[];
+    for (var i = 0; i < servers.length; i++) {
+      if (i == 0) rows.add(divider);
+      rows.add(Padding(
+        padding: const EdgeInsets.only(left: ConnectiveTheme.s16),
+        child: ServerRow(
+          key: ValueKey('dash-${servers[i].id}'),
+          store: store,
+          server: servers[i],
+        ),
+      ));
+      if (i < servers.length - 1) rows.add(divider);
+    }
+    final total = ConnectiveMotion.expandChildren + ConnectiveMotion.expandDelay;
+    final delay = ConnectiveMotion.expandDelay.inMilliseconds /
+        total.inMilliseconds;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: ConnectiveMotion.dur(context, total),
+      curve: Interval(
+        delay.clamp(0.0, 1.0),
+        1,
+        curve: ConnectiveMotion.standard,
+      ),
+      builder: (context, v, child) =>
+          Opacity(opacity: v.clamp(0.0, 1.0), child: child),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  final String label;
+
+  const _SectionLabel(this.label);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(label, style: ConnectiveTheme.of(context).sectionLabel);
+  }
+}
+
+class _DashboardEmpty extends StatelessWidget {
+  final String title;
+  final Widget? action;
+
+  const _DashboardEmpty({required this.title, this.action});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: ConnectiveTheme.s32,
+        horizontal: ConnectiveTheme.s20,
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: t.body.copyWith(color: t.textSecondary),
+          ),
+          if (action != null) ...[
+            const SizedBox(height: ConnectiveTheme.s8),
+            action!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+enum _NoticeTone { warning, info, danger }
+
+/// Flat inline notice. Warning uses the spec's warning tint/border; the
+/// info and danger variants use the same construction with their tone.
+class _Notice extends StatelessWidget {
+  final IconData icon;
+  final String message;
+  final _NoticeTone tone;
+  final Widget? action;
+
+  const _Notice({
+    required this.icon,
+    required this.message,
+    required this.tone,
+    this.action,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final Color fill;
+    final Color border;
+    final Color foreground;
+    switch (tone) {
+      case _NoticeTone.warning:
+        fill = t.warningTint;
+        border = t.warningBorder;
+        foreground = t.warning;
+        break;
+      case _NoticeTone.info:
+        fill = t.accentTint;
+        border = t.border;
+        foreground = t.accent;
+        break;
+      case _NoticeTone.danger:
+        fill = t.dangerTint;
+        border = t.danger.withValues(alpha: 0.4);
+        foreground = t.danger;
+        break;
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        vertical: ConnectiveTheme.s12,
+        horizontal: ConnectiveTheme.s16 - 2,
+      ),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(icon, size: 16, color: foreground),
+          const SizedBox(width: ConnectiveTheme.s12),
+          Expanded(
+            child: Text(
+              message,
+              style: t.body.copyWith(color: t.textPrimary),
+            ),
+          ),
+          if (action != null) ...[
+            const SizedBox(width: ConnectiveTheme.s8),
+            action!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Short label for the failed-state chip. The daemon reports no separate
+/// failure reason through the state event, so the last surfaced error is the
+/// closest thing to "the failure text"; fall back to a plain "Failed" and
+/// keep the chip compact.
+String _failureChipText(AppStore store) {
+  final error = store.lastError?.trim() ?? '';
+  if (error.isEmpty) return 'Failed';
+  return error.length > 48 ? '${error.substring(0, 47)}…' : error;
 }
 
 String _targetLine(AppStore store) {
@@ -1747,30 +2074,23 @@ class _StateDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final Color c;
     if (ConnectionStates.isConnected(state)) {
-      c = state == ConnectionStates.degraded
-          ? ConnectiveTheme.warning
-          : ConnectiveTheme.success;
+      c = state == ConnectionStates.degraded ? t.warning : t.success;
     } else if (ConnectionStates.isBusy(state)) {
-      c = ConnectiveTheme.info;
+      c = t.textTertiary;
     } else if (state == ConnectionStates.error) {
-      c = ConnectiveTheme.danger;
+      c = t.danger;
     } else {
-      c = ConnectiveTheme.textMuted;
+      c = t.textTertiary;
     }
     return Semantics(
       label: 'State: ${ConnectionStates.label(state)}',
       child: Container(
         width: size,
         height: size,
-        decoration: BoxDecoration(
-          color: c,
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(color: c.withValues(alpha: 0.35), blurRadius: 6),
-          ],
-        ),
+        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
       ),
     );
   }

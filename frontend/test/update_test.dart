@@ -209,12 +209,12 @@ void main() {
       matching: find.byType(ListView),
     );
     for (var i = 0;
-        i < 6 && find.text('UPDATES').evaluate().isEmpty;
+        i < 6 && find.text('Updates').evaluate().isEmpty;
         i++) {
       await tester.drag(list, const Offset(0, -500));
       await settle(tester);
     }
-    expect(find.text('UPDATES'), findsOneWidget);
+    expect(find.text('Updates'), findsOneWidget);
     expect(find.text('Current version'), findsOneWidget);
     expect(find.text('Update channel'), findsOneWidget);
     expect(find.text('Check automatically'), findsOneWidget);

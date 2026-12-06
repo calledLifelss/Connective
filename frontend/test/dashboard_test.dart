@@ -108,8 +108,8 @@ void main() {
         find.byKey(const Key('dash-add-subscription')),
         findsOneWidget);
     // Empty state guides the user (below the fold: scroll first).
-    await see(tester, find.textContaining('No servers yet'));
-    expect(find.textContaining('No servers yet'), findsOneWidget);
+    await see(tester, find.textContaining('No servers'));
+    expect(find.textContaining('No servers'), findsOneWidget);
 
     await seedLab(tester);
     await settle(tester);

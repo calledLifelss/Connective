@@ -20,7 +20,7 @@ import 'services/debug_log_store.dart';
 import 'services/notifier.dart';
 import 'state/app_store.dart';
 import 'theme/connective_theme.dart';
-import 'widgets/honey.dart';
+import 'widgets/common.dart';
 
 /// Connective entrypoint. The UI owns presentation only; all networking
 /// truth comes from connectived over IPC (docs/IPC_CONTRACT.md) on
@@ -177,7 +177,7 @@ class _ConnectiveAppState extends State<ConnectiveApp>
 
   Future<void> _showAuthDialog() async {
     final store = widget.store;
-    final ok = await showDialog<bool>(
+    final ok = await showConnectiveDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => _AuthDialog(store: store),
@@ -214,52 +214,177 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     await _quit();
   }
 
+  /// Maps the persisted `settings.theme` string to a [ThemeMode]. The
+  /// desktop app ships both palettes; anything unrecognised stays dark,
+  /// matching the historical default.
+  ThemeMode _themeMode(String theme) {
+    switch (theme) {
+      case 'light':
+        return ThemeMode.light;
+      case 'system':
+        return ThemeMode.system;
+      default:
+        return ThemeMode.dark;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      DashboardPage(store: widget.store),
-      RoutingPage(store: widget.store),
-      SettingsPage(store: widget.store),
-      LogsPage(store: widget.store),
-    ];
-    return MaterialApp(
-      title: 'Connective',
-      theme: ConnectiveTheme.dark(),
-      debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        body: AmbientBackground(
-          child: Row(
-            children: [
-              _Sidebar(
-                store: widget.store,
-                index: _index,
-                onSelect: (i) => setState(() => _index = i),
-              ),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 280),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) {
-                    final slide = Tween<Offset>(
-                      begin: const Offset(0.018, 0),
-                      end: Offset.zero,
-                    ).animate(animation);
-                    return FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(position: slide, child: child),
-                    );
-                  },
-                  child: KeyedSubtree(
-                    key: ValueKey(_index),
-                    child: pages[_index],
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final pages = [
+          DashboardPage(store: widget.store),
+          RoutingPage(store: widget.store),
+          SettingsPage(store: widget.store),
+          LogsPage(store: widget.store),
+        ];
+        return MaterialApp(
+          title: 'Connective',
+          theme: ConnectiveTheme.buildLightTheme(),
+          darkTheme: ConnectiveTheme.buildDarkTheme(),
+          themeMode: _themeMode(widget.store.settings.theme),
+          themeAnimationDuration: ConnectiveMotion.themeSwitch,
+          themeAnimationCurve: ConnectiveMotion.standard,
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: Row(
+              children: [
+                _Sidebar(
+                  store: widget.store,
+                  index: _index,
+                  onSelect: (i) => setState(() => _index = i),
+                ),
+                Expanded(
+                  child: _ScreenSwitcher(index: _index, pages: pages),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Keeps every visited page mounted (so scroll position, filter text and
+/// focus survive) while switching with a short exit fade followed by a
+/// fade-and-rise entrance. Pages never overlap.
+class _ScreenSwitcher extends StatefulWidget {
+  final int index;
+  final List<Widget> pages;
+
+  const _ScreenSwitcher({required this.index, required this.pages});
+
+  @override
+  State<_ScreenSwitcher> createState() => _ScreenSwitcherState();
+}
+
+class _ScreenSwitcherState extends State<_ScreenSwitcher>
+    with TickerProviderStateMixin {
+  late final AnimationController _in;
+  late final AnimationController _out;
+  late int _current;
+  int? _outgoing;
+  final Set<int> _mounted = <int>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _current = widget.index;
+    _mounted.add(_current);
+    _in = AnimationController(
+      vsync: this,
+      duration: ConnectiveMotion.pageEnter,
+      value: 1,
+    );
+    _out = AnimationController(
+      vsync: this,
+      duration: ConnectiveMotion.pageExit,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _ScreenSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.index == _current) return;
+    final reduce = ConnectiveMotion.reduced(context);
+    setState(() {
+      _outgoing = _current;
+      _current = widget.index;
+      _mounted.add(_current);
+    });
+    if (reduce) {
+      _out.value = 0;
+      _in.value = 1;
+      setState(() => _outgoing = null);
+      return;
+    }
+    _in.value = 0;
+    _out.forward(from: 0).then((_) {
+      if (!mounted) return;
+      setState(() => _outgoing = null);
+      _in.forward(from: 0);
+    });
+  }
+
+  @override
+  void dispose() {
+    _in.dispose();
+    _out.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inCurve = CurvedAnimation(parent: _in, curve: ConnectiveMotion.enter);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < widget.pages.length; i++)
+          if (i == _outgoing)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _out,
+                  child: widget.pages[i],
+                  builder: (context, child) => Opacity(
+                    opacity: (1 -
+                            ConnectiveMotion.exit.transform(
+                                _out.value.clamp(0.0, 1.0)))
+                        .clamp(0.0, 1.0),
+                    child: child,
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
+            )
+          else if (i == _current)
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: inCurve,
+                child: widget.pages[i],
+                builder: (context, child) {
+                  final visible = _outgoing == null;
+                  return Opacity(
+                    opacity: visible ? inCurve.value.clamp(0.0, 1.0) : 0,
+                    child: Transform.translate(
+                      offset: Offset(
+                        0,
+                        visible
+                            ? ConnectiveMotion.pageSlide * (1 - inCurve.value)
+                            : ConnectiveMotion.pageSlide,
+                      ),
+                      child: child,
+                    ),
+                  );
+                },
+              ),
+            )
+          else if (_mounted.contains(i))
+            Positioned.fill(
+              child: Offstage(offstage: true, child: widget.pages[i]),
+            ),
+      ],
     );
   }
 }
@@ -319,77 +444,97 @@ class _AuthDialogState extends State<_AuthDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return HoneyDialog(
-      title: 'Administrator permission',
-      subtitle: 'A one-time unlock for this session',
-      icon: Icons.lock_open_rounded,
-      width: 440,
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _busy ? null : _submit,
-          child: _busy
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('Unlock'),
-        ),
-      ],
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: ConnectiveTheme.accent.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(11),
-              border: Border.all(
-                  color: ConnectiveTheme.accent.withValues(alpha: 0.16)),
-            ),
-            child: const Text(
-              'Connective needs administrator rights to manage the VPN '
-              '(TUN device, firewall). Enter your user password — it is '
-              'kept in memory for this session only and never stored.',
-              style: TextStyle(
-                  fontSize: 12,
-                  height: 1.5,
-                  color: ConnectiveTheme.textSecondary),
-            ),
+    final t = ConnectiveTheme.of(context);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: ConnectiveTheme.s24,
+        vertical: ConnectiveTheme.s24,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Container(
+          padding: const EdgeInsets.all(ConnectiveTheme.s20),
+          decoration: BoxDecoration(
+            color: t.surface,
+            borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
+            border: Border.all(color: t.border, width: 1),
           ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _controller,
-            obscureText: _obscure,
-            autofocus: true,
-            enabled: !_busy,
-            onSubmitted: (_) => _submit(),
-            decoration: InputDecoration(
-              labelText: 'Password',
-              errorText: _error,
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscure
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                  size: 18,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Administrator permission',
+                style: t.body.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: t.textPrimary,
                 ),
-                onPressed: () => setState(() => _obscure = !_obscure),
               ),
-            ),
+              const SizedBox(height: ConnectiveTheme.s4),
+              Text(
+                'A one-time unlock for this session',
+                style: t.caption,
+              ),
+              const SizedBox(height: ConnectiveTheme.s16),
+              Text(
+                'Connective needs administrator rights to manage the VPN '
+                '(TUN device, firewall). Enter your user password — it is '
+                'kept in memory for this session only and never stored.',
+                style: t.caption,
+              ),
+              const SizedBox(height: ConnectiveTheme.s16),
+              TextField(
+                controller: _controller,
+                obscureText: _obscure,
+                autofocus: true,
+                enabled: !_busy,
+                onSubmitted: (_) => _submit(),
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  errorText: _error,
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      _obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      size: 18,
+                    ),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                  ),
+                ),
+              ),
+              const SizedBox(height: ConnectiveTheme.s20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  CButton(
+                    label: 'Cancel',
+                    variant: CButtonVariant.text,
+                    onPressed:
+                        _busy ? null : () => Navigator.of(context).pop(false),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  CButton(
+                    label: 'Unlock',
+                    variant: CButtonVariant.primary,
+                    loading: _busy,
+                    onPressed: _busy ? null : _submit,
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// Native-feeling left navigation: warm glass rail, a sliding honey
-/// selection, and a quiet live status at the foot.
+/// Flat, compact left navigation: a brand block, four 36px rows and a
+/// pinned session status. No gradients, glows or section labels.
 class _Sidebar extends StatelessWidget {
   final AppStore store;
   final int index;
@@ -421,185 +566,96 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     return Container(
-      width: 236,
-      decoration: const BoxDecoration(
-        gradient: ConnectiveTheme.sidebarGradient,
+      width: ConnectiveTheme.sidebarWidth,
+      decoration: BoxDecoration(
+        color: t.sidebar,
         border: Border(
-          right: BorderSide(color: ConnectiveTheme.borderSubtle),
+          right: BorderSide(color: t.border, width: 1),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 22, 18, 22),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              ConnectiveTheme.s16,
+              ConnectiveTheme.s16,
+              ConnectiveTheme.s16,
+              ConnectiveTheme.s12,
+            ),
             child: Row(
               children: [
-                _BrandMark(),
-                SizedBox(width: 11),
+                const _BrandMark(),
+                const SizedBox(width: ConnectiveTheme.s12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Connective',
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                          color: ConnectiveTheme.textPrimary,
-                        ),
-                      ),
-                      SizedBox(height: 3),
-                      Text(
-                        'PRIVATE NETWORK',
-                        style: TextStyle(
-                          fontSize: 8.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.5,
-                          color: ConnectiveTheme.textMuted,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    'Connective',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.body.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: t.textPrimary,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(22, 4, 22, 8),
-            child: Text(
-              'WORKSPACE',
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.7,
-                color: ConnectiveTheme.textMuted,
-              ),
-            ),
-          ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: LayoutBuilder(builder: (context, box) {
-              const itemH = 46.0;
-              const gap = 5.0;
-              const top = 4.0;
-              return SizedBox(
-                height: _labels.length * (itemH + gap) + top,
-                child: Stack(
-                  children: [
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 320),
-                      curve: Curves.easeOutCubic,
-                      left: 0,
-                      right: 0,
-                      top: top + index * (itemH + gap),
-                      height: itemH,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            colors: [
-                              ConnectiveTheme.accent.withValues(alpha: 0.18),
-                              ConnectiveTheme.accent.withValues(alpha: 0.055),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(13),
-                          border: Border.all(
-                            color: ConnectiveTheme.accent
-                                .withValues(alpha: 0.26),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: ConnectiveTheme.accent
-                                  .withValues(alpha: 0.06),
-                              blurRadius: 22,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
+            padding:
+                const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s8),
+            child: SizedBox(
+              height: _labels.length * _SidebarItem.pitch -
+                  (_SidebarItem.pitch - _SidebarItem.height),
+              child: Stack(
+                children: [
+                  AnimatedPositioned(
+                    duration: ConnectiveMotion.dur(
+                      context,
+                      ConnectiveMotion.sidebarPill,
+                    ),
+                    curve: ConnectiveMotion.standard,
+                    left: 0,
+                    right: 0,
+                    top: index * _SidebarItem.pitch,
+                    height: _SidebarItem.height,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: t.accentTint,
+                        borderRadius:
+                            BorderRadius.circular(ConnectiveTheme.rMd),
                       ),
                     ),
-                    Column(
-                      children: [
-                        for (var i = 0; i < _labels.length; i++)
-                          Padding(
-                            padding: EdgeInsets.only(
-                                top: i == 0 ? top : gap),
-                            child: _SidebarItem(
-                              label: _labels[i],
-                              icon: _icons[i],
-                              activeIcon: _iconsActive[i],
-                              selected: i == index,
-                              badge: i == 2 && store.updateAvailable,
-                              onTap: () => onSelect(i),
-                            ),
+                  ),
+                  Column(
+                    children: [
+                      for (var i = 0; i < _labels.length; i++)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            bottom: i == _labels.length - 1 ? 0 : 2,
                           ),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            }),
-          ),
-          const SizedBox(height: 18),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(22, 0, 22, 8),
-            child: Text(
-              'SESSION',
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.7,
-                color: ConnectiveTheme.textMuted,
+                          child: _SidebarItem(
+                            label: _labels[i],
+                            icon: _icons[i],
+                            activeIcon: _iconsActive[i],
+                            selected: i == index,
+                            showUpdateDot: i == 2 && store.updateAvailable,
+                            onTap: () => onSelect(i),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: ListenableBuilder(
-              listenable: store,
-              builder: (context, _) => _SidebarStatus(store: store),
             ),
           ),
           const Spacer(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(22, 14, 22, 18),
-            child: Row(
-              children: [
-                Container(
-                  width: 5,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: store.backendAlive
-                        ? ConnectiveTheme.success
-                        : ConnectiveTheme.danger,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    store.backendAlive ? 'connectived' : 'daemon offline',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      letterSpacing: 0.2,
-                      color: ConnectiveTheme.textMuted,
-                    ),
-                  ),
-                ),
-                const Text(
-                  'v6',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: ConnectiveTheme.textMuted,
-                  ),
-                ),
-              ],
-            ),
+          _SidebarStatus(
+            store: store,
+            onTap: () => onSelect(0),
           ),
         ],
       ),
@@ -612,35 +668,32 @@ class _BrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     return Container(
-      width: 38,
-      height: 38,
+      width: 28,
+      height: 28,
       decoration: BoxDecoration(
-        gradient: ConnectiveTheme.honeyGradient,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: ConnectiveTheme.accent.withValues(alpha: 0.22),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        color: t.accent,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
       ),
-      child: const Icon(
-        Icons.all_inclusive_rounded,
-        size: 22,
-        color: ConnectiveTheme.onAccent,
+      child: Icon(
+        Icons.all_inclusive,
+        size: 18,
+        color: t.onAccent,
       ),
     );
   }
 }
 
 class _SidebarItem extends StatefulWidget {
+  static const double height = 36;
+  static const double pitch = 38;
+
   final String label;
   final IconData icon;
   final IconData activeIcon;
   final bool selected;
-  final bool badge;
+  final bool showUpdateDot;
   final VoidCallback onTap;
 
   const _SidebarItem({
@@ -648,7 +701,7 @@ class _SidebarItem extends StatefulWidget {
     required this.icon,
     required this.activeIcon,
     required this.selected,
-    required this.badge,
+    required this.showUpdateDot,
     required this.onTap,
   });
 
@@ -661,71 +714,80 @@ class _SidebarItemState extends State<_SidebarItem> {
 
   @override
   Widget build(BuildContext context) {
-    final active = widget.selected;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(13),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(13),
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
-            height: 46,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              color: !active && _hover
-                  ? ConnectiveTheme.surfaceElevated.withValues(alpha: 0.55)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: Row(
-              children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  child: Icon(
-                    active ? widget.activeIcon : widget.icon,
-                    key: ValueKey(active),
-                    size: 18,
-                    color: active
-                        ? ConnectiveTheme.accent
-                        : _hover
-                            ? ConnectiveTheme.textPrimary
-                            : ConnectiveTheme.textMuted,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 200),
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 1.2,
-                      fontWeight:
-                          active ? FontWeight.w600 : FontWeight.w500,
-                      color: active
-                          ? ConnectiveTheme.textPrimary
-                          : _hover
-                              ? ConnectiveTheme.textPrimary
-                              : ConnectiveTheme.textSecondary,
-                    ),
-                    child: Text(widget.label),
-                  ),
-                ),
-                if (widget.badge)
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: const BoxDecoration(
-                      color: ConnectiveTheme.accent,
-                      shape: BoxShape.circle,
+    final t = ConnectiveTheme.of(context);
+    final selected = widget.selected;
+    final foreground = selected ? t.accent : t.textSecondary;
+    final background =
+        !selected && _hover ? t.surfaceHover : Colors.transparent;
+
+    return CFocusRing(
+      radius: ConnectiveTheme.rMd,
+      onActivate: widget.onTap,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration:
+                  ConnectiveMotion.dur(context, ConnectiveMotion.hover),
+              curve: ConnectiveMotion.standard,
+              height: _SidebarItem.height,
+              padding: const EdgeInsets.symmetric(
+                horizontal: ConnectiveTheme.s12,
+              ),
+              decoration: BoxDecoration(
+                color: background,
+                borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+              ),
+              child: Row(
+                children: [
+                  TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(end: foreground),
+                    duration:
+                        ConnectiveMotion.dur(context, ConnectiveMotion.fast),
+                    curve: ConnectiveMotion.standard,
+                    builder: (context, color, _) => Icon(
+                      selected ? widget.activeIcon : widget.icon,
+                      size: 18,
+                      color: color ?? foreground,
                     ),
                   ),
-              ],
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  Expanded(
+                    child: AnimatedDefaultTextStyle(
+                      duration:
+                          ConnectiveMotion.dur(context, ConnectiveMotion.fast),
+                      curve: ConnectiveMotion.standard,
+                      style: t.rowTitle.copyWith(
+                        fontSize: 13.5,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
+                        color: foreground,
+                      ),
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  if (widget.showUpdateDot)
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: t.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -736,114 +798,127 @@ class _SidebarItemState extends State<_SidebarItem> {
 
 class _SidebarStatus extends StatefulWidget {
   final AppStore store;
-  const _SidebarStatus({required this.store});
+  final VoidCallback onTap;
+
+  const _SidebarStatus({required this.store, required this.onTap});
 
   @override
   State<_SidebarStatus> createState() => _SidebarStatusState();
 }
 
-class _SidebarStatusState extends State<_SidebarStatus>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
+class _SidebarStatusState extends State<_SidebarStatus> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final state = widget.store.connectionState;
     final connected = ConnectionStates.isConnected(state);
-    final busy = ConnectionStates.isBusy(state);
+    final alive = widget.store.backendAlive;
+
     final Color dot;
-    if (connected) {
-      dot = state == ConnectionStates.degraded
-          ? ConnectiveTheme.warning
-          : ConnectiveTheme.success;
-    } else if (busy) {
-      dot = ConnectiveTheme.accent;
-    } else if (state == ConnectionStates.error) {
-      dot = ConnectiveTheme.danger;
+    if (!alive) {
+      dot = t.danger;
+    } else if (connected) {
+      dot = state == ConnectionStates.degraded ? t.warning : t.success;
     } else {
-      dot = ConnectiveTheme.textMuted;
+      dot = t.textTertiary;
     }
-    return Container(
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            ConnectiveTheme.surfaceElevated.withValues(alpha: 0.85),
-            ConnectiveTheme.surface.withValues(alpha: 0.65),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: ConnectiveTheme.borderSubtle),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 10,
-            height: 10,
-            child: AnimatedBuilder(
-              animation: _pulse,
-              builder: (context, child) => DecoratedBox(
-                decoration: BoxDecoration(
-                  color: dot.withValues(
-                      alpha: connected ? 0.55 + _pulse.value * 0.45 : 1),
-                  shape: BoxShape.circle,
-                  boxShadow: connected
-                      ? [
-                          BoxShadow(
-                            color: dot.withValues(alpha: 0.28),
-                            blurRadius: 8 + _pulse.value * 5,
-                        ),
-                        ]
-                      : null,
+
+    final server = widget.store.activeServer;
+    final title = connected
+        ? (server?.displayName ?? ConnectionStates.label(state))
+        : ConnectionStates.label(state);
+    final caption = !alive
+        ? 'daemon offline'
+        : connected
+            ? 'Protected'
+            : 'Not protected';
+    final captionColor =
+        alive && connected ? t.success : t.textSecondary;
+
+    return CFocusRing(
+      radius: ConnectiveTheme.rSm,
+      onActivate: widget.onTap,
+      child: Semantics(
+        button: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration:
+                  ConnectiveMotion.dur(context, ConnectiveMotion.hover),
+              curve: ConnectiveMotion.standard,
+              padding: const EdgeInsets.symmetric(
+                horizontal: ConnectiveTheme.s12,
+                vertical: ConnectiveTheme.s12,
+              ),
+              decoration: BoxDecoration(
+                color: _hover ? t.surfaceHover : Colors.transparent,
+                border: Border(
+                  top: BorderSide(color: t.divider, width: 1),
                 ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: dot,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CStatusSwap(
+                          child: Text(
+                            title,
+                            key: ValueKey('sidebar-title-$title'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.body.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: t.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        CStatusSwap(
+                          child: Text(
+                            caption,
+                            key: ValueKey('sidebar-caption-$caption'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.caption.copyWith(color: captionColor),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  Text(
+                    'v6',
+                    style: t.caption.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: t.textTertiary,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  ConnectionStates.label(state),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: ConnectiveTheme.textPrimary,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  connected ? 'Protected' : 'Not protected',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: connected
-                        ? ConnectiveTheme.success
-                        : ConnectiveTheme.textMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -915,7 +990,7 @@ class _ConnectiveAndroidAppState
   }
 
   Future<void> _closeApp() async {
-    final ok = await showDialog<bool>(
+    final ok = await showConnectiveDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
             title: const Text('Close Connective?'),
@@ -970,7 +1045,7 @@ class _ConnectiveAndroidAppState
     ];
     return MaterialApp(
       title: 'Connective',
-      theme: ConnectiveTheme.dark(),
+      theme: ConnectiveTheme.buildDarkTheme(),
       debugShowCheckedModeBanner: false,
       home: Scaffold(
         appBar: AppBar(
@@ -987,15 +1062,14 @@ class _ConnectiveAndroidAppState
                 final s = widget.store.connectionState;
                 final connected =
                     ConnectionStates.isConnected(s);
+                final t = ConnectiveTheme.of(context);
                 return Row(
                   children: [
                     Container(
                       width: 8,
                       height: 8,
                       decoration: BoxDecoration(
-                        color: connected
-                            ? ConnectiveTheme.success
-                            : ConnectiveTheme.textMuted,
+                        color: connected ? t.success : t.textTertiary,
                         shape: BoxShape.circle,
                       ),
                     ),

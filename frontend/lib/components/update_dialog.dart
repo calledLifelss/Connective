@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/update.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
+import '../widgets/common.dart';
 import '../widgets/honey.dart';
 import 'update_progress.dart';
 
@@ -10,7 +11,7 @@ import 'update_progress.dart';
 /// release notes, size, then state-driven actions. Everything reflects
 /// backend state; the dialog never simulates progress.
 Future<void> showUpdateDialog(BuildContext context, AppStore store) {
-  return showDialog(
+  return showConnectiveDialog<void>(
     context: context,
     barrierDismissible: false,
     builder: (c) => ListenableBuilder(
@@ -38,6 +39,7 @@ class _Body extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final info = store.updateInfo;
     final state = store.updateState;
     return Column(
@@ -48,9 +50,9 @@ class _Body extends StatelessWidget {
           Container(
             padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
             decoration: BoxDecoration(
-              color: ConnectiveTheme.surface.withValues(alpha: 0.55),
+              color: t.surfaceHover,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: ConnectiveTheme.borderSubtle),
+              border: Border.all(color: t.border),
             ),
             child: Row(
               children: [
@@ -62,10 +64,10 @@ class _Body extends StatelessWidget {
                     muted: true,
                   ),
                 ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Icon(Icons.arrow_forward_rounded,
-                      size: 15, color: ConnectiveTheme.accent),
+                      size: 15, color: t.accent),
                 ),
                 Expanded(
                   child: _Version(
@@ -79,8 +81,8 @@ class _Body extends StatelessWidget {
           ),
           if (info.releaseNotes.isNotEmpty) ...[
             const SizedBox(height: 14),
-            const Text("What's new:",
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            Text("What's new:",
+                style: t.caption.copyWith(fontWeight: FontWeight.w600)),
             const SizedBox(height: 7),
             for (final n in info.releaseNotes)
               Padding(
@@ -92,17 +94,14 @@ class _Body extends StatelessWidget {
                       width: 4,
                       height: 4,
                       margin: const EdgeInsets.only(top: 6),
-                      decoration: const BoxDecoration(
-                          color: ConnectiveTheme.accent,
-                          shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                          color: t.accent, shape: BoxShape.circle),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                         child: Text(n,
-                            style: const TextStyle(
-                                fontSize: 12,
-                                height: 1.45,
-                                color: ConnectiveTheme.textSecondary))),
+                            style: t.caption
+                                .copyWith(color: t.textSecondary))),
                   ],
                 ),
               ),
@@ -110,13 +109,12 @@ class _Body extends StatelessWidget {
           const SizedBox(height: 8),
           Row(
             children: [
-              const Icon(Icons.inventory_2_outlined,
-                  size: 13, color: ConnectiveTheme.textMuted),
+              Icon(Icons.inventory_2_outlined,
+                  size: 13, color: t.textTertiary),
               const SizedBox(width: 6),
               Text(
                 'Download: ${info.sizeLabel} · ${info.artifactType}',
-                style: const TextStyle(
-                    color: ConnectiveTheme.textMuted, fontSize: 11.5),
+                style: t.caption.copyWith(color: t.textTertiary),
               ),
             ],
           ),
@@ -126,27 +124,27 @@ class _Body extends StatelessWidget {
           UpdateProgressBar(state: state, progress: store.updateProgress),
         if (state == UpdateStates.updated)
           _Notice(
-            color: ConnectiveTheme.success,
+            color: t.success,
             icon: Icons.check_circle_outline_rounded,
             text:
                 'Connective is now running ${info?.version ?? 'the new version'}.',
           ),
         if (state == UpdateStates.restarting)
-          const _Notice(
-            color: ConnectiveTheme.info,
+          _Notice(
+            color: t.accent,
             icon: Icons.restart_alt_rounded,
             text:
                 'The new version is ready. Close Connective to finish installing — your VPN disconnects — then start it again from the menu.',
           ),
         if (state == UpdateStates.failed && store.updateError != null)
           _Notice(
-            color: ConnectiveTheme.danger,
+            color: t.danger,
             icon: Icons.error_outline_rounded,
             text: store.updateError!,
           ),
         if (state == UpdateStates.rolledBack)
-          const _Notice(
-            color: ConnectiveTheme.warning,
+          _Notice(
+            color: t.warning,
             icon: Icons.restore_rounded,
             text:
                 'The new version failed its health check and the previous version was restored.',
@@ -166,25 +164,21 @@ class _Version extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label,
-            style: const TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.45,
-                color: ConnectiveTheme.textMuted)),
+            style: t.caption.copyWith(
+                fontWeight: FontWeight.w500, color: t.textTertiary)),
         const SizedBox(height: 2),
         Text(value,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
+            style: t.body.copyWith(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
                 fontFeatures: const [FontFeature.tabularFigures()],
-                color: muted
-                    ? ConnectiveTheme.textSecondary
-                    : ConnectiveTheme.textPrimary)),
+                color: muted ? t.textSecondary : t.textPrimary)),
       ],
     );
   }
@@ -199,6 +193,7 @@ class _Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -213,8 +208,8 @@ class _Notice extends StatelessWidget {
           Icon(icon, color: color, size: 17),
           const SizedBox(width: 9),
           Expanded(
-            child:
-                Text(text, style: const TextStyle(fontSize: 12, height: 1.45)),
+            child: Text(text,
+                style: t.body.copyWith(fontSize: 12, height: 1.45)),
           ),
         ],
       ),

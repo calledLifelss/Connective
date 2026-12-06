@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/server.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
+import '../widgets/common.dart';
 import '../widgets/honey.dart';
 
 /// Server add/edit dialog (§8): progressive disclosure — basic fields
@@ -23,7 +24,7 @@ Future<void> showServerEditor(
   final sni = TextEditingController(text: existing?.sni ?? '');
   final fp = TextEditingController(text: existing?.fingerprint ?? '');
 
-  await showDialog(
+  await showConnectiveDialog<void>(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, setState) => HoneyDialog(
@@ -143,9 +144,10 @@ Future<void> showServerEditor(
             Container(
               margin: const EdgeInsets.only(top: 4),
               decoration: BoxDecoration(
-                color: ConnectiveTheme.surface.withValues(alpha: 0.45),
+                color: ConnectiveTheme.of(c).surfaceHover,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: ConnectiveTheme.borderSubtle),
+                border:
+                    Border.all(color: ConnectiveTheme.of(c).border),
               ),
               child: ExpansionTile(
                 initiallyExpanded: !isNew,
@@ -153,8 +155,8 @@ Future<void> showServerEditor(
                     borderRadius: BorderRadius.all(Radius.circular(12))),
                 collapsedShape: const RoundedRectangleBorder(
                     borderRadius: BorderRadius.all(Radius.circular(12))),
-                iconColor: ConnectiveTheme.accent,
-                collapsedIconColor: ConnectiveTheme.textMuted,
+                iconColor: ConnectiveTheme.of(c).accent,
+                collapsedIconColor: ConnectiveTheme.of(c).textTertiary,
                 tilePadding: const EdgeInsets.symmetric(horizontal: 13),
                 childrenPadding: const EdgeInsets.fromLTRB(13, 0, 13, 13),
                 title: const Text('Authentication & TLS details',
@@ -193,7 +195,7 @@ Future<void> showServerEditor(
 /// Import dialog: paste a share link (§8, §13).
 Future<void> showImportDialog(BuildContext context, AppStore store) async {
   final link = TextEditingController();
-  await showDialog(
+  await showConnectiveDialog<void>(
     context: context,
     builder: (c) => HoneyDialog(
       title: 'Import server',
@@ -227,19 +229,18 @@ Future<void> showImportDialog(BuildContext context, AppStore store) async {
             ),
           ),
           const SizedBox(height: 12),
-          const Row(
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(Icons.lock_outline_rounded,
-                  size: 14, color: ConnectiveTheme.textMuted),
-              SizedBox(width: 7),
+                  size: 14, color: ConnectiveTheme.of(c).textTertiary),
+              const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   'Credentials are stored locally and never leave this device.',
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.4,
-                      color: ConnectiveTheme.textMuted),
+                  style: ConnectiveTheme.of(c)
+                      .caption
+                      .copyWith(height: 1.4, color: ConnectiveTheme.of(c).textTertiary),
                 ),
               ),
             ],

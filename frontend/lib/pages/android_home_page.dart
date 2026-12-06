@@ -132,6 +132,7 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
+        final t = ConnectiveTheme.of(context);
         final store = widget.store;
         final state = store.connectionState;
         final connected = ConnectionStates.isConnected(state);
@@ -139,14 +140,14 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
         final Color dot;
         if (connected) {
           dot = state == ConnectionStates.degraded
-              ? ConnectiveTheme.warning
-              : ConnectiveTheme.success;
+              ? t.warning
+              : t.success;
         } else if (busy) {
-          dot = ConnectiveTheme.info;
+          dot = t.accent;
         } else if (state == ConnectionStates.error) {
-          dot = ConnectiveTheme.danger;
+          dot = t.danger;
         } else {
-          dot = ConnectiveTheme.textMuted;
+          dot = t.textTertiary;
         }
         final target = store.connectTarget;
         return RefreshIndicator(
@@ -217,9 +218,7 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                               const EdgeInsets.only(top: 4),
                           child: Text(
                             store.headerLatency,
-                            style: const TextStyle(
-                                color: ConnectiveTheme
-                                    .textSecondary),
+                            style: t.caption.copyWith(color: t.textSecondary),
                           ),
                         ),
                       const SizedBox(height: 16),
@@ -233,13 +232,11 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                               ? null
                               : _onConnectPressed,
                           icon: busy
-                              ? const SizedBox(
+                              ? SizedBox(
                                   width: 18,
                                   height: 18,
-                                  child:
-                                      CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white))
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: t.onAccent))
                               : Icon(connected
                                   ? Icons.power_settings_new
                                   : Icons.power_settings_new_outlined),
@@ -252,14 +249,12 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                         ),
                       ),
                       if (!_vpnGranted && !connected)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
                           child: Text(
                             'First connect asks for Android VPN permission.',
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: ConnectiveTheme
-                                    .textSecondary),
+                            style:
+                                t.caption.copyWith(color: t.textSecondary),
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -291,9 +286,7 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                       const EdgeInsets.only(top: 8),
                   child: Text(
                     'Last error: ${store.lastError ?? 'see Logs'}',
-                    style: const TextStyle(
-                        color: ConnectiveTheme.danger,
-                        fontSize: 12),
+                    style: t.caption.copyWith(color: t.danger),
                   ),
                 ),
             ],
@@ -311,6 +304,7 @@ class _StatsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
     final s = store.stats;
     return Card(
       child: Padding(
@@ -319,27 +313,23 @@ class _StatsCard extends StatelessWidget {
           mainAxisAlignment:
               MainAxisAlignment.spaceAround,
           children: [
-            _stat('↓', _rate(s.downRate), 'Down'),
-            _stat('↑', _rate(s.upRate), 'Up'),
-            _stat('⏱', _duration(s.durationMs), 'Time'),
+            _stat(t, '↓', _rate(s.downRate), 'Down'),
+            _stat(t, '↑', _rate(s.upRate), 'Up'),
+            _stat(t, '⏱', _duration(s.durationMs), 'Time'),
           ],
         ),
       ),
     );
   }
 
-  Widget _stat(String icon, String value, String label) {
+  Widget _stat(ConnectiveTheme t, String icon, String value, String label) {
     return Column(
       children: [
         Text('$icon $value',
-            style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600)),
+            style: t.body.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 2),
         Text(label,
-            style: const TextStyle(
-                fontSize: 11,
-                color: ConnectiveTheme.textSecondary)),
+            style: t.caption.copyWith(color: t.textSecondary)),
       ],
     );
   }
