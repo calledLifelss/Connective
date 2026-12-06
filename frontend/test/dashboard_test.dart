@@ -235,6 +235,14 @@ void main() {
     await settle(tester);
     expect(
         find.byKey(const Key('dash-compact-bar')), findsOneWidget);
+    expect(
+        tester
+            .widget<Align>(find.ancestor(
+              of: find.byKey(const Key('dash-compact-bar')),
+              matching: find.byType(Align),
+            ).first)
+            .heightFactor,
+        1);
 
     // Select T2 first so Connect has a manual target.
     final t2 = store.servers.firstWhere((s) => s.name == 'T2');
@@ -254,9 +262,19 @@ void main() {
     expect(connected, isTrue);
     // The real backend connected to the SELECTED server, not AUTO.
     expect(store.activeServerId, t2.id);
-    // Attention returned to the connection section (compact bar gone).
+    // Attention returned to the connection section: the scroll is back at
+    // the top and the compact bar has collapsed (it stays mounted).
+    final scrollView = tester.widget<CustomScrollView>(
+        find.byKey(const Key('dash-scroll')));
+    expect(scrollView.controller!.offset, 0);
     expect(
-        find.byKey(const Key('dash-compact-bar')), findsNothing);
+        tester
+            .widget<Align>(find.ancestor(
+              of: find.byKey(const Key('dash-compact-bar')),
+              matching: find.byType(Align),
+            ).first)
+            .heightFactor,
+        0);
     expect(
         find.byKey(const Key('dash-connection-expanded')),
         findsOneWidget);

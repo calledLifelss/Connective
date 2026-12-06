@@ -110,12 +110,16 @@ void main() {
           .isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
 
   testWidgets('golden dashboard connected', (t) async {
+    // Hermetic like the disconnected golden: the foreign-TUN banner reflects
+    // live host state, so keep it empty for a deterministic capture.
+    store.foreignTun = [];
     await t.runAsync(() async {
       await store.toggleConnection();
       for (var i = 0; i < 20 && store.connectionState != 'connected'; i++) {
         await Future.delayed(const Duration(seconds: 1));
       }
     });
+    expect(store.connectionState, 'connected');
     await t.pumpWidget(
         SizedBox(width: 1280, height: 800, child: ConnectiveApp(store: store)));
     await settle(t);
