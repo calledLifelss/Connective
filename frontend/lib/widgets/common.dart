@@ -25,7 +25,7 @@ const double _gap6 = 6;
 const double _captionGap = 2;
 const double _disabledOpacity = 0.45;
 
-const double _rowIcon = 18;
+const double _rowIcon = ConnectiveTheme.iconSize;
 const double _rowMinHeight = 44;
 const double _rowMinHeightWithCaption = 48;
 
@@ -45,15 +45,15 @@ const double _statusChipHeight = 22;
 const double _statusChipPadH = 8;
 const double _statusDot = 6;
 
-const double _buttonHeight = 36;
+const double _buttonHeight = ConnectiveTheme.controlHeight;
 const double _buttonPadH = 14;
 const double _buttonIcon = 16;
 const double _buttonSpinner = 14;
 const double _spinnerStroke = 1.5;
 
-const double _iconButtonIcon = 18;
+const double _iconButtonIcon = ConnectiveTheme.iconSize;
 
-const double _fieldHeight = 36;
+const double _fieldHeight = ConnectiveTheme.controlHeight;
 const double _fieldPadH = 12;
 const double _fieldIcon = 16;
 const double _focusBorderWidth = 1.5;
@@ -571,7 +571,10 @@ class CGroup extends StatelessWidget {
           Padding(
             padding:
                 const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s16),
-            child: Container(height: 1, color: t.divider),
+            child: Container(
+              height: ConnectiveTheme.borderWidth,
+              color: t.divider,
+            ),
           ),
         );
       }
@@ -581,8 +584,11 @@ class CGroup extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: t.surface,
-        borderRadius: BorderRadius.circular(ConnectiveTheme.rLg),
-        border: Border.all(color: t.border, width: 1),
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusCard),
+        border: Border.all(
+          color: t.border,
+          width: ConnectiveTheme.borderWidth,
+        ),
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: rows),
     );
@@ -742,6 +748,10 @@ class CSwitch extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: value ? t.accent : t.switchOff,
                   borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
+                  border: Border.all(
+                    color: value ? t.accent : t.border,
+                    width: ConnectiveTheme.borderWidth,
+                  ),
                 ),
                 child: AnimatedAlign(
                   duration: duration,
@@ -881,8 +891,8 @@ class _CSegmentedState<T> extends State<CSegmented<T>>
                       children: [
                         Positioned(
                           left: position * segmentWidth,
-                          top: 0,
-                          bottom: 0,
+                          top: ConnectiveTheme.s0,
+                          bottom: ConnectiveTheme.s0,
                           width: segmentWidth,
                           child: DecoratedBox(
                             decoration: BoxDecoration(
@@ -890,7 +900,10 @@ class _CSegmentedState<T> extends State<CSegmented<T>>
                               borderRadius: BorderRadius.circular(
                                 ConnectiveTheme.rFocus,
                               ),
-                              border: Border.all(color: t.border, width: 1),
+                              border: Border.all(
+                                color: t.border,
+                                width: ConnectiveTheme.borderWidth,
+                              ),
                             ),
                           ),
                         ),
@@ -989,7 +1002,7 @@ class CChip extends StatelessWidget {
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
                 border: Border.all(
                   color: selected ? ConnectiveTheme.transparent : t.border,
-                  width: 1,
+                  width: ConnectiveTheme.borderWidth,
                 ),
               ),
               child: Row(
@@ -1202,7 +1215,10 @@ class _CButtonState extends State<CButton> {
                 decoration: BoxDecoration(
                   color: background,
                   borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
-                  border: Border.all(color: borderColor, width: 1),
+                  border: Border.all(
+                    color: borderColor,
+                    width: ConnectiveTheme.borderWidth,
+                  ),
                 ),
                 child: AnimatedSwitcher(
                   duration:
@@ -1431,7 +1447,7 @@ class _CFieldState extends State<CField> {
                       floatingLabelBehavior: FloatingLabelBehavior.never,
                       labelStyle: const TextStyle(
                         fontSize: ConnectiveTheme.fs0,
-                        height: 0,
+                        height: ConnectiveTheme.s0,
                         color: ConnectiveTheme.transparent,
                       ),
                     ),
@@ -1532,7 +1548,7 @@ class CFlag extends StatelessWidget {
                     border: Border.all(
                       color: ConnectiveTheme.photoBorder
                           .withValues(alpha: _flagBorderAlpha),
-                      width: 1,
+                      width: ConnectiveTheme.borderWidth,
                     ),
                   ),
                 ),
@@ -1622,7 +1638,7 @@ class SectionHeader extends StatelessWidget {
           ] else ...[
             Container(
               width: ConnectiveTheme.s12,
-              height: 1,
+              height: ConnectiveTheme.borderWidth,
               color: t.border,
             ),
             const SizedBox(width: ConnectiveTheme.s8),
@@ -1638,6 +1654,142 @@ class SectionHeader extends StatelessWidget {
           const Spacer(),
           if (action != null) action!,
         ],
+      ),
+    );
+  }
+}
+
+/// Direction-B sentence-case section label (caption 12 / w600 / secondary).
+class CSectionLabel extends StatelessWidget {
+  final String label;
+  final Widget? trailing;
+
+  const CSectionLabel({super.key, required this.label, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: ConnectiveTheme.s16,
+        bottom: ConnectiveTheme.s8,
+      ),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: t.sectionLabel)),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
+/// The one tag: caption 12 on a surfaceMuted wash, secondary text,
+/// 4/8 padding and the button radius.
+class CTag extends StatelessWidget {
+  final String label;
+  final Color? dotColor;
+  final Color? textColor;
+
+  const CTag({super.key, required this.label, this.dotColor, this.textColor});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ConnectiveTheme.s8,
+        vertical: ConnectiveTheme.s4,
+      ),
+      decoration: BoxDecoration(
+        color: t.surfaceMuted,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusButton),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (dotColor != null) ...[
+            Container(
+              width: ConnectiveTheme.dotSize,
+              height: ConnectiveTheme.dotSize,
+              decoration:
+                  BoxDecoration(color: dotColor, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: ConnectiveTheme.s4),
+          ],
+          Text(label, style: t.tagText.copyWith(color: textColor)),
+        ],
+      ),
+    );
+  }
+}
+
+/// One-border search/filter field shared by Servers and Logs.
+///
+/// This is deliberately a bare [TextField] with an [InputDecoration]
+/// rather than a container wrapping another container: the spec calls for a
+/// single 1 px hairline border that turns accent on focus, the button radius
+/// and a 40 px height, with nothing nested or overflowing.
+class CSearchField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  final IconData prefixIcon;
+  final ValueChanged<String>? onChanged;
+  final TextInputAction? textInputAction;
+
+  const CSearchField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.prefixIcon,
+    this.onChanged,
+    this.textInputAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final radius = BorderRadius.circular(ConnectiveTheme.radiusButton);
+    OutlineInputBorder outline(Color color) => OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: BorderSide(
+            color: color,
+            width: ConnectiveTheme.borderWidth,
+          ),
+        );
+
+    return SizedBox(
+      height: ConnectiveTheme.controlHeight,
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        textInputAction: textInputAction,
+        textAlignVertical: TextAlignVertical.center,
+        style: t.body,
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: t.surface,
+          hintText: hint,
+          hintStyle: t.body.copyWith(color: t.textTertiary),
+          prefixIcon: Icon(
+            prefixIcon,
+            size: ConnectiveTheme.iconSize,
+            color: t.textSecondary,
+          ),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: ConnectiveTheme.controlHeight,
+            minHeight: ConnectiveTheme.controlHeight,
+          ),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12),
+          border: outline(t.hairline),
+          enabledBorder: outline(t.hairline),
+          focusedBorder: outline(t.accent),
+          disabledBorder: outline(t.hairline),
+          errorBorder: outline(t.danger),
+          focusedErrorBorder: outline(t.danger),
+        ),
       ),
     );
   }
@@ -1669,13 +1821,20 @@ class ErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.error_outline, color: t.danger, size: 18),
+          Icon(
+            Icons.error_outline,
+            color: t.danger,
+            size: ConnectiveTheme.s18,
+          ),
           const SizedBox(width: ConnectiveTheme.s10),
           Expanded(
               child:
                   Text(message, style: t.body.copyWith(color: t.textPrimary))),
           IconButton(
-            icon: const Icon(Icons.close, size: 16),
+            icon: const Icon(
+              Icons.close,
+              size: ConnectiveTheme.s16,
+            ),
             onPressed: onDismiss,
             tooltip: 'Dismiss',
           ),
@@ -1703,7 +1862,7 @@ class LoadingRow extends StatelessWidget {
             width: ConnectiveTheme.s15,
             height: ConnectiveTheme.s15,
             child: CircularProgressIndicator(
-              strokeWidth: 2,
+              strokeWidth: ConnectiveTheme.strokeThick,
               color: t.accent,
             ),
           ),
@@ -1744,7 +1903,7 @@ class ToneBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, color: tone, size: 18),
+          Icon(icon, color: tone, size: ConnectiveTheme.s18),
           const SizedBox(width: ConnectiveTheme.s10),
           Expanded(
               child:
@@ -1801,15 +1960,17 @@ class HealthBadge extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 5,
-              height: 5,
+              width: ConnectiveTheme.s5,
+              height: ConnectiveTheme.s5,
               decoration: BoxDecoration(color: c, shape: BoxShape.circle),
             ),
             const SizedBox(width: ConnectiveTheme.s5),
             Text(
               label,
               style: TextStyle(
-                fontSize: compact ? 10.5 : 11,
+                fontSize: compact
+                    ? ConnectiveTheme.fs10_5
+                    : ConnectiveTheme.fs11,
                 fontWeight: FontWeight.w600,
                 color: c,
               ),
@@ -1858,7 +2019,6 @@ const double _chartAxisWidth = 56;
 const double _chartAxisGap = ConnectiveTheme.s8;
 const double _chartLabelSize = 11;
 const double _chartDot = 6;
-const double _chartTooltipMaxWidth = 220;
 
 class _TrafficGraphState extends State<TrafficGraph>
     with SingleTickerProviderStateMixin {
@@ -1922,6 +2082,20 @@ class _TrafficGraphState extends State<TrafficGraph>
     return '${(bps / 1048576).toStringAsFixed(1)} MB/s';
   }
 
+  static double _nicePeak(double peak) {
+    // Headroom so spikes are not flat-topped (D7).
+    final target = peak * 1.2;
+    if (target <= 1024) return 1024;
+    const steps = <double>[
+      1024, 2048, 5120, 10240, 20480, 51200, 102400, 204800, 512000,
+      1048576, 2097152, 5242880, 10485760, 20971520, 52428800, 104857600
+    ];
+    for (final s in steps) {
+      if (target <= s) return s;
+    }
+    return (target / 104857600).ceilToDouble() * 104857600;
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
@@ -1929,18 +2103,21 @@ class _TrafficGraphState extends State<TrafficGraph>
     final up = _window(widget.up);
     final times = _windowTimes(widget.times);
     final sampleCount = math.max(down.length, up.length);
-    final idle =
-        down.every((value) => value <= 0) && up.every((value) => value <= 0);
-    var peak = 1.0;
+    final hasData = down.isNotEmpty || up.isNotEmpty;
+    final idle = !hasData ||
+        (down.every((value) => value <= 0) && up.every((value) => value <= 0));
+    var rawPeak = 0.0;
     for (final value in [...down, ...up]) {
-      if (value > peak) peak = value;
+      if (value > rawPeak) rawPeak = value;
     }
+    final peak = idle ? 1.0 : _nicePeak(rawPeak <= 0 ? 1.0 : rawPeak);
     final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
     final maxLabel = idle ? '' : _axisRate(peak);
     final midLabel = idle ? '' : _axisRate(peak / 2);
-    final zeroLabel = idle ? '0 B/s' : _axisRate(0);
+    final zeroLabel = idle ? '' : _axisRate(0);
 
+    final showTimeAxis = !idle && times.length >= 2;
     return SizedBox(
       height: _chartHeight,
       child: Padding(
@@ -1954,15 +2131,17 @@ class _TrafficGraphState extends State<TrafficGraph>
                 children: [
                   SizedBox(
                     width: _chartAxisWidth,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _axisLabel(t, maxLabel),
-                        _axisLabel(t, midLabel),
-                        _axisLabel(t, zeroLabel),
-                      ],
-                    ),
+                    child: idle
+                        ? const SizedBox.shrink()
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _axisLabel(t, maxLabel),
+                              _axisLabel(t, midLabel),
+                              _axisLabel(t, zeroLabel),
+                            ],
+                          ),
                   ),
                   const SizedBox(width: _chartAxisGap),
                   Expanded(
@@ -1980,13 +2159,15 @@ class _TrafficGraphState extends State<TrafficGraph>
                 ],
               ),
             ),
-            const SizedBox(height: ConnectiveTheme.s4),
-            Row(
-              children: [
-                const SizedBox(width: _chartAxisWidth + _chartAxisGap),
-                Expanded(child: _timeLabels(t, times, sampleCount)),
-              ],
-            ),
+            if (showTimeAxis) ...[
+              const SizedBox(height: ConnectiveTheme.s4),
+              Row(
+                children: [
+                  const SizedBox(width: _chartAxisWidth + _chartAxisGap),
+                  Expanded(child: _timeLabels(t, times, sampleCount)),
+                ],
+              ),
+            ],
             const SizedBox(height: ConnectiveTheme.s4),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -2096,20 +2277,23 @@ class _TrafficGraphState extends State<TrafficGraph>
     required double width,
   }) {
     final sampleX = ((index + offset) * dxUnit).clamp(0.0, width);
-    final left = (sampleX - _chartTooltipMaxWidth / 2)
-        .clamp(0.0, math.max(0.0, width - _chartTooltipMaxWidth))
+    final left = (sampleX - ConnectiveTheme.chartTooltipMaxWidth / 2)
+        .clamp(0.0, math.max(0.0, width - ConnectiveTheme.chartTooltipMaxWidth))
         .toDouble();
     final time = index < times.length ? _clock(times[index]) : '—';
     return Positioned(
       left: left,
       top: ConnectiveTheme.s4,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _chartTooltipMaxWidth),
+        constraints: const BoxConstraints(maxWidth: ConnectiveTheme.chartTooltipMaxWidth),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: t.surface,
             borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
-            border: Border.all(color: t.border, width: 1),
+            border: Border.all(
+              color: t.border,
+              width: ConnectiveTheme.borderWidth,
+            ),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(
@@ -2136,13 +2320,19 @@ class _TrafficGraphState extends State<TrafficGraph>
     List<DateTime> times,
     int sampleCount,
   ) {
+    if (times.length < 2) return const SizedBox.shrink();
+    // Use distinct, evenly spaced, monotonic timestamps (D7): pick 4 slots
+    // across the real sample window and only show a label when it differs
+    // from the previous one to avoid identical stamps.
     String labelAt(int slot) {
-      if (sampleCount < 2) return '';
-      final index = ((sampleCount - 1) * slot / 3).round();
-      if (index < 0 || index >= times.length) return '';
+      final index = ((times.length - 1) * slot / 3).round().clamp(0, times.length - 1);
       return _clock(times[index]);
     }
-
+    final labels = <String>[for (var i = 0; i < 4; i++) labelAt(i)];
+    // de-dup adjacent identical labels (can happen with low-res samples)
+    for (var i = 1; i < labels.length; i++) {
+      if (labels[i] == labels[i - 1]) labels[i] = '';
+    }
     return Row(
       children: [
         for (var slot = 0; slot < 4; slot++)
@@ -2154,7 +2344,7 @@ class _TrafficGraphState extends State<TrafficGraph>
                       ? Alignment.centerRight
                       : Alignment.center,
               child: Text(
-                labelAt(slot),
+                labels[slot],
                 maxLines: 1,
                 softWrap: false,
                 style: _axisStyle(t),

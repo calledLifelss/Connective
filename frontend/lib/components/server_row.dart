@@ -86,7 +86,10 @@ class _ServerRowState extends State<ServerRow> {
                           horizontal: ConnectiveTheme.s16,
                           vertical: ConnectiveTheme.s6,
                         ),
-                        child: Row(
+                        child: LayoutBuilder(builder: (context, box) {
+                          final compact =
+                              box.maxWidth < ConnectiveTheme.compactRowWidth;
+                          return Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             CIconButton(
@@ -132,14 +135,7 @@ class _ServerRowState extends State<ServerRow> {
                                       ] else if (isSelected) ...[
                                         const SizedBox(
                                             width: ConnectiveTheme.s8),
-                                        Text(
-                                          'SELECTED',
-                                          style: t.caption.copyWith(
-                                            fontSize: ConnectiveTheme.fs10,
-                                            fontWeight: FontWeight.w600,
-                                            color: t.accent,
-                                          ),
-                                        ),
+                                        const CTag(label: 'SELECTED'),
                                       ],
                                     ],
                                   ),
@@ -161,11 +157,13 @@ class _ServerRowState extends State<ServerRow> {
                               testing: testing,
                             ),
                             const SizedBox(width: ConnectiveTheme.s8),
-                            Tooltip(
-                              message: 'Health: ${server.health}',
-                              child: _HealthTag(health: server.health),
-                            ),
-                            const SizedBox(width: ConnectiveTheme.s4),
+                            if (!compact) ...[
+                              Tooltip(
+                                message: 'Health: ${server.health}',
+                                child: _HealthTag(health: server.health),
+                              ),
+                              const SizedBox(width: ConnectiveTheme.s4),
+                            ],
                             AnimatedRotation(
                               turns: expanded ? 0.5 : 0,
                               duration: ConnectiveMotion.dur(
@@ -178,7 +176,8 @@ class _ServerRowState extends State<ServerRow> {
                               ),
                             ),
                           ],
-                        ),
+                          );
+                        }),
                       ),
                     ),
                     AnimatedSize(
@@ -260,8 +259,9 @@ class _ServerRowState extends State<ServerRow> {
                 onPressed: () => store.connectToServer(server.id),
               ),
               CButton(
-                label: 'Select',
+                label: isSelected ? 'Selected' : 'Select',
                 icon: Icons.check_rounded,
+                variant: isSelected ? CButtonVariant.secondary : CButtonVariant.secondary,
                 onPressed:
                     isSelected ? null : () => store.selectServer(server.id),
               ),

@@ -90,7 +90,7 @@ class _RoutingPageState extends State<RoutingPage> {
           ),
           children: [
             _constrained(
-              Text('Routing & privacy', style: t.pageTitle),
+              Text('Routing', style: t.pageTitle),
             ),
             if (store.lastError != null) _errorBanner(t, store),
             _section(
@@ -315,7 +315,7 @@ class _RoutingPageState extends State<RoutingPage> {
             borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
             border: Border.all(
               color: t.danger.withValues(alpha: 0.32),
-              width: 1,
+              width: ConnectiveTheme.borderWidth,
             ),
           ),
           child: Row(
@@ -417,7 +417,7 @@ class _RoutingPageState extends State<RoutingPage> {
                     width: _tinySpinner,
                     height: _tinySpinner,
                     child: CircularProgressIndicator(
-                      strokeWidth: 2,
+                      strokeWidth: ConnectiveTheme.strokeThick,
                       color: t.textTertiary,
                     ),
                   )

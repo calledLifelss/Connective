@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -195,11 +194,11 @@ class _DashboardPageState extends State<DashboardPage>
                       'Connection',
                       style: ConnectiveTheme.of(context).pageTitle,
                     ),
-                    top: 20,
+                    top: ConnectiveTheme.s20,
                   ),
                   ..._notices(store, conflict: conflict),
                   if (store.updateAvailable)
-                    _section(UpdateBanner(store: store), top: 12),
+                    _section(UpdateBanner(store: store), top: ConnectiveTheme.s12),
                   _section(
                     _ConnectionCard(
                       key: const Key('dash-connection-expanded'),
@@ -217,7 +216,7 @@ class _DashboardPageState extends State<DashboardPage>
                       controller: _search,
                       onQuery: (q) => setState(() => _query = q),
                     ),
-                    top: 24,
+                    top: ConnectiveTheme.s24,
                   ),
                   ..._body(store),
                   const SliverToBoxAdapter(child: SizedBox(height: ConnectiveTheme.s24)),
@@ -256,7 +255,7 @@ class _DashboardPageState extends State<DashboardPage>
             onPressed: store.reconnect,
           ),
         ),
-        top: 12,
+        top: ConnectiveTheme.s12,
       ));
     }
     if (store.routingPendingReconnect) {
@@ -273,7 +272,7 @@ class _DashboardPageState extends State<DashboardPage>
             onPressed: store.reconnectToApply,
           ),
         ),
-        top: 12,
+        top: ConnectiveTheme.s12,
       ));
     }
     if (store.lastError != null) {
@@ -288,7 +287,7 @@ class _DashboardPageState extends State<DashboardPage>
             onPressed: store.dismissError,
           ),
         ),
-        top: 12,
+        top: ConnectiveTheme.s12,
       ));
     }
     return out;
@@ -309,7 +308,7 @@ class _DashboardPageState extends State<DashboardPage>
             '${results.length} result${results.length == 1 ? '' : 's'}${q.isNotEmpty ? ' for "$q"' : ''}$filterLabel',
             style: t.caption.copyWith(color: t.textTertiary),
           ),
-          top: 12,
+          top: ConnectiveTheme.s12,
         ),
         if (results.isEmpty)
           _section(
@@ -320,7 +319,7 @@ class _DashboardPageState extends State<DashboardPage>
                     : 'No servers match your filters',
               ),
             ]),
-            top: 12,
+            top: ConnectiveTheme.s12,
           )
         else
           _section(
@@ -348,7 +347,7 @@ class _DashboardPageState extends State<DashboardPage>
                 ]),
               ),
             ),
-            top: 8,
+            top: ConnectiveTheme.s8,
           ),
       ];
     }
@@ -357,12 +356,12 @@ class _DashboardPageState extends State<DashboardPage>
     return [
       _section(
         _ServerSelectionCard(store: store),
-        top: 24,
+        top: ConnectiveTheme.s24,
       ),
       if (store.subscriptions.isNotEmpty)
         _section(
           _SubscriptionGroups(store: store, entrance: _entrance),
-          top: 24,
+          top: ConnectiveTheme.s24,
         ),
       if (locals.isNotEmpty)
         _section(
@@ -384,7 +383,7 @@ class _DashboardPageState extends State<DashboardPage>
               ]),
             ],
           ),
-          top: 24,
+          top: ConnectiveTheme.s24,
         ),
       if (store.servers.isEmpty && locals.isEmpty)
         _section(
@@ -406,7 +405,7 @@ class _DashboardPageState extends State<DashboardPage>
                   : null,
             ),
           ]),
-          top: 24,
+          top: ConnectiveTheme.s24,
         ),
     ];
   }
@@ -456,7 +455,7 @@ class _CompactBar extends StatelessWidget {
                 country: flagServer.country,
                 displayName: flagServer.rawName);
         return Container(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: const BoxConstraints(minHeight: ConnectiveTheme.minTouchTarget),
           decoration: BoxDecoration(
             color: t.surface,
             border: Border(bottom: BorderSide(color: t.border)),
@@ -470,7 +469,7 @@ class _CompactBar extends StatelessWidget {
                     vertical: ConnectiveTheme.s4),
                 child: Row(
                   children: [
-                    _StateDot(state: state, size: 8),
+                    _StateDot(state: state, size: ConnectiveTheme.s8),
                     const SizedBox(width: ConnectiveTheme.s8),
                     CStatusSwap(
                       child: Text(
@@ -499,13 +498,17 @@ class _CompactBar extends StatelessWidget {
                             ),
                             if (flagServer.latencyMs >= 0) ...[
                               const SizedBox(width: ConnectiveTheme.s4),
-                              Text(
-                                '· ${flagServer.latencyLabel}',
-                                style: t.body.copyWith(
-                                  color: t.textSecondary,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures()
-                                  ],
+                              Flexible(
+                                child: Text(
+                                  '· ${flagServer.latencyLabel}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.body.copyWith(
+                                    color: t.textSecondary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
@@ -628,8 +631,6 @@ class _StatusSection extends StatelessWidget {
         _ConnectionOrb(
           state: state,
           busy: busy,
-          enabled: !daemonDown,
-          onTap: busy ? null : onConnect,
         ),
         const SizedBox(width: ConnectiveTheme.s16),
         Expanded(
@@ -663,7 +664,7 @@ class _StatusSection extends StatelessWidget {
               else if (store.autoMode)
                 Row(
                   children: [
-                    Icon(Icons.autorenew, size: 14, color: t.textSecondary),
+                    Icon(Icons.autorenew, size: ConnectiveTheme.s14, color: t.textSecondary),
                     const SizedBox(width: ConnectiveTheme.s6),
                     Expanded(
                       child: Text(
@@ -685,30 +686,6 @@ class _StatusSection extends StatelessWidget {
                   style: t.caption.copyWith(color: t.textTertiary),
                 ),
               ],
-              const SizedBox(height: ConnectiveTheme.s8),
-              Row(
-                children: [
-                  Icon(
-                    Icons.shield_outlined,
-                    size: 14,
-                    color: connected ? t.success : t.textSecondary,
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s6),
-                  Expanded(
-                    child: CStatusSwap(
-                      child: Text(
-                        connected
-                            ? 'Traffic is protected through tunnel'
-                            : 'Traffic is not protected',
-                        key: ValueKey('protected-$connected'),
-                        style: t.caption.copyWith(
-                          color: connected ? t.success : t.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
               const SizedBox(height: ConnectiveTheme.s4),
               _ModeCaption(store: store),
             ],
@@ -803,7 +780,6 @@ class _ConnectionActionColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
     final daemonDown = !store.backendAlive;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -835,15 +811,6 @@ class _ConnectionActionColumn extends StatelessWidget {
             loading: busy,
             onPressed: busy ? null : onConnect,
           ),
-        const SizedBox(height: ConnectiveTheme.s4),
-        Text(
-          daemonDown
-              ? 'Start the daemon, then retry'
-              : connected
-                  ? 'Close the tunnel'
-                  : 'Open a secure tunnel',
-          style: t.caption.copyWith(color: t.textTertiary),
-        ),
         const SizedBox(height: ConnectiveTheme.s12),
         _TunSection(store: store),
       ],
@@ -851,290 +818,80 @@ class _ConnectionActionColumn extends StatelessWidget {
   }
 }
 
-class _ConnectionOrb extends StatefulWidget {
+class _ConnectionOrb extends StatelessWidget {
   final String state;
   final bool busy;
-  final bool enabled;
-  final Future<void> Function()? onTap;
 
   const _ConnectionOrb({
     required this.state,
     required this.busy,
-    this.enabled = true,
-    this.onTap,
   });
 
-  @override
-  State<_ConnectionOrb> createState() => _ConnectionOrbState();
-}
-
-class _ConnectionOrbState extends State<_ConnectionOrb>
-    with TickerProviderStateMixin {
-  late final AnimationController _ring;
-  late final AnimationController _ripple;
-  bool _hover = false;
-  bool _pressed = false;
-
-  static const double _ringSize = 64;
-  static const double _orbSize = 56;
-
-  @override
-  void initState() {
-    super.initState();
-    _ring = AnimationController(
-      vsync: this,
-      duration: ConnectiveMotion.connectingRing,
-    );
-    _ripple = AnimationController(
-      vsync: this,
-      duration: ConnectiveMotion.ripple,
-    );
-    if (widget.busy) _ring.repeat();
-  }
-
-  @override
-  void didUpdateWidget(covariant _ConnectionOrb oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // The connecting arc runs only while a transition is in flight.
-    if (widget.busy && !oldWidget.busy) {
-      _ring.repeat();
-    } else if (!widget.busy && oldWidget.busy) {
-      _ring.stop();
-    }
-    // Exactly one arrival ripple per connection.
-    final wasConnected = ConnectionStates.isConnected(oldWidget.state);
-    final connected = ConnectionStates.isConnected(widget.state);
-    if (connected && !wasConnected) {
-      if (ConnectiveMotion.reduced(context)) {
-        _ripple.value = 1;
-      } else {
-        _ripple.forward(from: 0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _ring.dispose();
-    _ripple.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
-    final state = widget.state;
     final connected = ConnectionStates.isConnected(state);
-    final error = state == ConnectionStates.error;
-
-    final Color fill;
-    final Color border;
-    final Color iconColor;
-    if (connected) {
-      fill = _hover && widget.enabled ? t.accentHover : t.accent;
-      border = ConnectiveTheme.transparent;
-      iconColor = t.onAccent;
-    } else if (error) {
-      fill = t.dangerTint;
-      border = t.danger.withValues(alpha: 0.4);
-      iconColor = t.danger;
-    } else {
-      fill = _hover && widget.enabled ? t.surfaceHover : t.surface;
-      border = t.border;
-      iconColor = widget.busy ? t.accent : t.textSecondary;
-    }
-
-    final interactive = widget.enabled && widget.onTap != null;
-    final iconKey = connected
-        ? 'on'
-        : error
-            ? 'error'
-            : widget.busy
-                ? 'busy'
-                : 'off';
-
-    return Opacity(
-      opacity: widget.enabled ? 1 : 0.45,
-      child: CFocusRing(
-        radius: ConnectiveTheme.rPill,
-        enabled: interactive,
-        onActivate: interactive ? () => widget.onTap!() : null,
-        child: Semantics(
-          button: true,
-          enabled: interactive,
-          label: connected ? 'Disconnect' : 'Connect',
-          child: MouseRegion(
-            cursor: interactive
-                ? SystemMouseCursors.click
-                : SystemMouseCursors.basic,
-            onEnter:
-                widget.enabled ? (_) => setState(() => _hover = true) : null,
-            onExit:
-                widget.enabled ? (_) => setState(() => _hover = false) : null,
-            child: GestureDetector(
-              onTapDown: interactive
-                  ? (_) => setState(() => _pressed = true)
-                  : null,
-              onTapUp: interactive
-                  ? (_) => setState(() => _pressed = false)
-                  : null,
-              onTapCancel: interactive
-                  ? () => setState(() => _pressed = false)
-                  : null,
-              onTap: interactive ? () => widget.onTap!() : null,
-              child: AnimatedScale(
-                scale: _pressed && interactive
-                    ? ConnectiveMotion.powerPressScale
-                    : 1,
-                duration: ConnectiveMotion.dur(
-                  context,
-                  _pressed
-                      ? ConnectiveMotion.press
-                      : ConnectiveMotion.pressRelease,
+    final danger = state == ConnectionStates.error;
+    final base = danger ? t.danger : connected ? t.success : t.textTertiary;
+    final ring = busy ? t.accent : base;
+    final icon = danger
+        ? Icons.warning_amber_rounded
+        : connected
+            ? Icons.power_settings_new_rounded
+            : Icons.power_settings_new_rounded;
+    return SizedBox(
+      width: ConnectiveTheme.orbOuter,
+      height: ConnectiveTheme.orbOuter,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: ConnectiveTheme.orbOuter,
+            height: ConnectiveTheme.orbOuter,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: ring.withValues(
+                  alpha: busy
+                      ? ConnectiveTheme.orbRingAlphaBusy
+                      : ConnectiveTheme.orbRingAlphaIdle,
                 ),
-                curve: ConnectiveMotion.standard,
-                child: SizedBox(
-                  width: _ringSize,
-                  height: _ringSize,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    clipBehavior: Clip.none,
-                    children: [
-                      // ONE arriving ripple per successful connection.
-                      AnimatedBuilder(
-                        animation: _ripple,
-                        builder: (context, _) {
-                          final raw = _ripple.value;
-                          if (raw <= 0 || raw >= 1) {
-                            return const SizedBox.shrink();
-                          }
-                          final p = ConnectiveMotion.enter
-                              .transform(raw.clamp(0.0, 1.0));
-                          return Transform.scale(
-                            scale:
-                                1 + (ConnectiveMotion.rippleScale - 1) * p,
-                            child: Opacity(
-                              opacity: (1 - p).clamp(0.0, 1.0),
-                              child: CustomPaint(
-                                size: const Size.square(_ringSize),
-                                painter: _RippleRingPainter(color: t.accent),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      // Connecting arc: fades in/out and rotates linearly.
-                      AnimatedOpacity(
-                        opacity: widget.busy ? 1 : 0,
-                        duration: ConnectiveMotion.dur(
-                            context, ConnectiveMotion.ringFade),
-                        curve: ConnectiveMotion.standard,
-                        child: AnimatedBuilder(
-                          animation: _ring,
-                          builder: (context, _) => CustomPaint(
-                            size: const Size.square(_ringSize),
-                            painter: _ArcRingPainter(
-                              angle: _ring.value * 2 * math.pi,
-                              color: t.accent,
-                            ),
-                          ),
-                        ),
-                      ),
-                      AnimatedContainer(
-                        duration: ConnectiveMotion.dur(
-                            context,
-                            error
-                                ? ConnectiveMotion.failureCrossFade
-                                : ConnectiveMotion.powerColor),
-                        curve: ConnectiveMotion.standard,
-                        width: _orbSize,
-                        height: _orbSize,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: fill,
-                          border: Border.all(color: border, width: 1),
-                        ),
-                        child: Center(
-                          child: AnimatedSwitcher(
-                            duration: ConnectiveMotion.dur(
-                                context, ConnectiveMotion.iconSwap),
-                            transitionBuilder: (child, animation) =>
-                                FadeTransition(
-                                    opacity: animation, child: child),
-                            child: Icon(
-                              Icons.power_settings_new_rounded,
-                              key: ValueKey('power-$iconKey'),
-                              size: 22,
-                              color: iconColor,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                width: ConnectiveTheme.strokeThick,
               ),
             ),
           ),
-        ),
+          Container(
+            width: ConnectiveTheme.orbInner,
+            height: ConnectiveTheme.orbInner,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: base.withValues(
+                alpha: connected || danger
+                    ? ConnectiveTheme.orbFillAlphaActive
+                    : ConnectiveTheme.orbFillAlphaIdle,
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: ConnectiveTheme.orbIconSize,
+              color: base,
+            ),
+          ),
+          if (busy)
+            const Positioned.fill(
+              child: Padding(
+                padding: EdgeInsets.all(ConnectiveTheme.s6),
+                child: CircularProgressIndicator(
+                  strokeWidth: ConnectiveTheme.strokeThick,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
-
-/// Rotating arc used only while connecting: 2.5px accent stroke, 100° sweep,
-/// round caps. No gradient and no glow.
-class _ArcRingPainter extends CustomPainter {
-  final double angle;
-  final Color color;
-
-  static const double _strokeWidth = 2.5;
-  static const double _sweep = math.pi * 100 / 180;
-
-  const _ArcRingPainter({required this.angle, required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = math.min(size.width, size.height) / 2 - _strokeWidth / 2;
-    final rect = Rect.fromCircle(center: center, radius: radius);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = _strokeWidth
-      ..strokeCap = StrokeCap.round
-      ..color = color;
-    canvas.drawArc(rect, angle, _sweep, false, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _ArcRingPainter old) =>
-      old.angle != angle || old.color != color;
-}
-
-/// Single arrival ripple: 1.5px accent ring at 25% alpha.
-class _RippleRingPainter extends CustomPainter {
-  final Color color;
-
-  static const double _strokeWidth = 1.5;
-
-  const _RippleRingPainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = math.min(size.width, size.height) / 2 - _strokeWidth / 2;
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = _strokeWidth
-      ..color = color.withValues(alpha: 0.25);
-    canvas.drawCircle(center, radius, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _RippleRingPainter old) =>
-      old.color != color;
-}
-
 class _HeroServerLine extends StatelessWidget {
   final Server server;
   final String latencySuffix;
@@ -1194,7 +951,7 @@ class _ModeCaption extends StatelessWidget {
     if (store.autoMode) {
       return Row(
         children: [
-          Icon(Icons.autorenew, size: 13, color: t.textTertiary),
+          Icon(Icons.autorenew, size: ConnectiveTheme.fs13, color: t.textTertiary),
           const SizedBox(width: ConnectiveTheme.s6),
           Expanded(
             child: Text(
@@ -1207,23 +964,7 @@ class _ModeCaption extends StatelessWidget {
     }
     return Row(
       children: [
-        Container(
-          width: 6,
-          height: 6,
-          decoration: BoxDecoration(
-            color: t.success,
-            shape: BoxShape.circle,
-          ),
-        ),
-        const SizedBox(width: ConnectiveTheme.s6),
-        Text(
-          'SELECTED',
-          style: t.caption.copyWith(
-            fontSize: ConnectiveTheme.fs12,
-            fontWeight: FontWeight.w600,
-            color: t.textSecondary,
-          ),
-        ),
+        const CTag(label: 'SELECTED'),
         const SizedBox(width: ConnectiveTheme.s6),
         Expanded(
           child: Text(
@@ -1308,7 +1049,7 @@ class _LiveTrafficSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (var i = 0; i < cells.length; i++) ...[
-                if (i > 0) Container(width: 1, color: t.divider),
+                if (i > 0) Container(width: ConnectiveTheme.borderWidth, color: t.divider),
                 Expanded(child: cells[i]),
               ],
             ],
@@ -1411,8 +1152,8 @@ class _LiveDot extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 6,
-          height: 6,
+          width: ConnectiveTheme.dotSize,
+          height: ConnectiveTheme.dotSize,
           decoration: BoxDecoration(
             color: t.success,
             shape: BoxShape.circle,
@@ -1447,7 +1188,7 @@ class _TunSection extends StatelessWidget {
           'TUN mode captures all device traffic into the VPN tunnel (full-tunnel). When off, only proxied app traffic uses the VPN. Applies on the next connect.',
       preferBelow: false,
       child: Container(
-        height: 28,
+        height: ConnectiveTheme.s28,
         padding: const EdgeInsets.only(left: ConnectiveTheme.s12, right: ConnectiveTheme.s2),
         decoration: BoxDecoration(
           color: t.surface,
@@ -1459,7 +1200,7 @@ class _TunSection extends StatelessWidget {
           children: [
             Icon(
               Icons.shield_outlined,
-              size: 13,
+              size: ConnectiveTheme.fs13,
               color: tun ? t.success : t.textTertiary,
             ),
             const SizedBox(width: ConnectiveTheme.s6),
@@ -1533,7 +1274,7 @@ class _ServersToolbar extends StatelessWidget {
             ],
           );
           final search = ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 220),
+            constraints: const BoxConstraints(maxWidth: ConnectiveTheme.chartTooltipMaxWidth),
             child: _ServerSearchField(
               key: const Key('dash-search'),
               controller: controller,
@@ -1656,7 +1397,7 @@ class _SortMenu extends StatelessWidget {
         tooltip: 'Sort servers',
         onSelected: (v) => store.setServerSort(v),
         color: t.surface,
-        elevation: 0,
+        elevation: ConnectiveTheme.s0,
         shadowColor: ConnectiveTheme.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
@@ -1689,7 +1430,7 @@ class _SortMenu extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: ConnectiveTheme.s4),
-              Icon(Icons.unfold_more_rounded, size: 14, color: t.textTertiary),
+              Icon(Icons.unfold_more_rounded, size: ConnectiveTheme.s14, color: t.textTertiary),
             ],
           ),
         ),
@@ -1701,7 +1442,7 @@ class _SortMenu extends StatelessWidget {
       ConnectiveTheme t, String value, String label) {
     return PopupMenuItem<String>(
       value: value,
-      height: 36,
+      height: ConnectiveTheme.s36,
       child: Text(label, style: t.body),
     );
   }
@@ -1759,7 +1500,7 @@ class _ServerSearchFieldState extends State<_ServerSearchField> {
       child: AnimatedContainer(
         duration: ConnectiveMotion.dur(context, ConnectiveMotion.fast),
         curve: ConnectiveMotion.standard,
-        height: 32,
+        height: ConnectiveTheme.s32,
         padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12),
         decoration: BoxDecoration(
           color: t.surface,
@@ -1772,7 +1513,7 @@ class _ServerSearchFieldState extends State<_ServerSearchField> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Icon(Icons.search_rounded, size: 16, color: t.textTertiary),
+            Icon(Icons.search_rounded, size: ConnectiveTheme.s16, color: t.textTertiary),
             const SizedBox(width: ConnectiveTheme.s8),
             Expanded(
               child: TextField(
@@ -1939,7 +1680,7 @@ class _SubscriptionServerList extends StatelessWidget {
     final t = ConnectiveTheme.of(context);
     final divider = Padding(
       padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s16),
-      child: Container(height: 1, color: t.divider),
+      child: Container(height: ConnectiveTheme.borderWidth, color: t.divider),
     );
     final rows = <Widget>[];
     for (var i = 0; i < servers.length; i++) {
@@ -2073,7 +1814,7 @@ class _Notice extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(icon, size: 16, color: foreground),
+          Icon(icon, size: ConnectiveTheme.s16, color: foreground),
           const SizedBox(width: ConnectiveTheme.s12),
           Expanded(
             child: Text(

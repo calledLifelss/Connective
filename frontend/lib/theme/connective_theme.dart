@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Connective design tokens and theme wiring.
 ///
@@ -26,6 +27,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   final Color _surface;
   final Color _surfaceHover;
   final Color _surfacePressed;
+  final Color _surfaceSelected;
   final Color _border;
   final Color _divider;
   final Color _textPrimary;
@@ -49,6 +51,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   final Color _chartUp;
   final Color _scrim;
   final Color _switchOff;
+  final Color _switchKnob;
 
   const ConnectiveTheme._({
     required Color bg,
@@ -56,6 +59,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     required Color surface,
     required Color surfaceHover,
     required Color surfacePressed,
+    required Color surfaceSelected,
     required Color border,
     required Color divider,
     required Color textPrimary,
@@ -79,11 +83,13 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     required Color chartUp,
     required Color scrim,
     required Color switchOff,
+    required Color switchKnob,
   })  : _bg = bg,
         _sidebar = sidebar,
         _surface = surface,
         _surfaceHover = surfaceHover,
         _surfacePressed = surfacePressed,
+        _surfaceSelected = surfaceSelected,
         _border = border,
         _divider = divider,
         _textPrimary = textPrimary,
@@ -106,73 +112,78 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         _chartDown = chartDown,
         _chartUp = chartUp,
         _scrim = scrim,
-        _switchOff = switchOff;
+        _switchOff = switchOff,
+        _switchKnob = switchKnob;
 
-  /// Soft light theme — cool grey.
+  /// Soft light theme — Direction-B canvas.
   factory ConnectiveTheme.light() {
     return const ConnectiveTheme._(
-      bg: Color(0xFFF5F6F8),
+      bg: Color(0xFFF5F6F8), // canvas
       sidebar: Color(0xFFEEF0F3),
       surface: Color(0xFFFFFFFF),
       surfaceHover: Color(0xFFF6F7F9),
       surfacePressed: Color(0xFFEEF0F3),
-      border: Color(0xFFE2E5EA),
-      divider: Color(0xFFECEEF2),
-      textPrimary: Color(0xFF1B1F27),
-      textSecondary: Color(0xFF5B6472),
-      textTertiary: Color(0xFF8A93A1),
+      surfaceSelected: Color(0xFFEEF0F3),
+      border: Color(0xFFE4E7EC), // hairline
+      divider: Color(0xFFE4E7EC), // hairline
+      textPrimary: Color(0xFF101828),
+      textSecondary: Color(0xFF667085),
+      textTertiary: Color(0xFF98A1B0),
       accent: Color(0xFF2F6FEB),
       accentHover: Color(0xFF2A63D4),
       accentPressed: Color(0xFF2458BC),
       accentTint: Color(0xFFE8F0FD),
       onAccent: Color(0xFFFFFFFF),
-      success: Color(0xFF1E8E5A),
+      success: Color(0xFF1F9D61),
       successTint: Color(0xFFE4F4EC),
-      warning: Color(0xFF9A6A12),
+      warning: Color(0xFFB7791F),
       warningTint: Color(0xFFFBF1DC),
       warningBorder: Color(0xFFF0DDB0),
-      danger: Color(0xFFC93C3C),
+      danger: Color(0xFFD92D20),
       dangerTint: Color(0xFFFBE8E8),
-      neutralChip: Color(0xFFEEF0F3),
+      neutralChip: Color(0xFFEEF0F3), // surfaceMuted
       favorite: Color(0xFFE0A526),
       chartDown: Color(0xFF2F6FEB),
       chartUp: Color(0xFF0E9F8E),
       scrim: Color(0x66000000),
       switchOff: Color(0xFFC9CED6),
+      switchKnob: Color(0xFFFFFFFF),
     );
   }
 
-  /// Soft dark theme — graphite.
+  /// Soft dark theme — Direction-B graphite.
   factory ConnectiveTheme.dark() {
     return const ConnectiveTheme._(
-      bg: Color(0xFF15171B),
-      sidebar: Color(0xFF1A1D22),
-      surface: Color(0xFF1E2227),
-      surfaceHover: Color(0xFF242930),
-      surfacePressed: Color(0xFF2A2F37),
-      border: Color(0xFF2E333B),
-      divider: Color(0xFF272B32),
-      textPrimary: Color(0xFFE8EAEE),
-      textSecondary: Color(0xFFA3ABB8),
-      textTertiary: Color(0xFF727A88),
-      accent: Color(0xFF5B8DEF),
-      accentHover: Color(0xFF6F9BF2),
-      accentPressed: Color(0xFF4A7BDD),
+      bg: Color(0xFF0F1115), // canvas
+      sidebar: Color(0xFF171A20),
+      surface: Color(0xFF171A20),
+      surfaceHover: Color(0xFF20242C),
+      surfacePressed: Color(0xFF262A33),
+      surfaceSelected: Color(0xFF20242C),
+      border: Color(0xFF262A33), // hairline
+      divider: Color(0xFF262A33), // hairline
+      textPrimary: Color(0xFFE6E8EC),
+      textSecondary: Color(0xFF98A1B0),
+      textTertiary: Color(0xFF6B7480),
+      accent: Color(0xFF2F6FEB),
+      accentHover: Color(0xFF4A82F0),
+      accentPressed: Color(0xFF2458BC),
       accentTint: Color(0xFF1F2D4A),
-      onAccent: Color(0xFF0F1420),
-      success: Color(0xFF4CC38A),
+      onAccent: Color(0xFFFFFFFF),
+      success: Color(0xFF3DBE84),
       successTint: Color(0xFF1A2E25),
-      warning: Color(0xFFE0B050),
+      warning: Color(0xFFE0A94A),
       warningTint: Color(0xFF33291A),
       warningBorder: Color(0xFF4A3B20),
-      danger: Color(0xFFEE7272),
+      danger: Color(0xFFF97066),
       dangerTint: Color(0xFF35201F),
-      neutralChip: Color(0xFF2A2F37),
-      favorite: Color(0xFFE0B050),
+      neutralChip: Color(0xFF20242C), // surfaceMuted
+      favorite: Color(0xFFE0A94A),
       chartDown: Color(0xFF5B8DEF),
       chartUp: Color(0xFF3CC3B0),
       scrim: Color(0x8C000000),
       switchOff: Color(0xFF3A404A),
+      switchKnob: Color(0xFFF5F6F8),
     );
   }
 
@@ -190,6 +201,12 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double rXl = 16;
   static const double rPill = 999;
 
+  // Direction-B semantic radius aliases (spec: card 14, dialog 16, button 10).
+  static const double radiusCard = rLg;
+  static const double radiusDialog = rXl;
+  static const double radiusButton = rMd;
+  static const double radiusPill = rPill;
+
   /// Fully transparent, so no widget file needs a raw colour literal.
   static const Color transparent = Color(0x00000000);
 
@@ -205,6 +222,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // Spacing scale: 4px base (spec section 1)
   // ---------------------------------------------------------------------------
 
+  static const double s0 = 0;
   static const double s1 = 1;
   static const double s2 = 2;
   static const double s3 = 3;
@@ -228,6 +246,48 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double s32 = 32;
   static const double s36 = 36;
 
+  // Direction-B layout metrics (spec: page pad 16, card gap 12, card pad 16,
+  // row pad 12v/16h, controls 40 tall, list rows 56 min, icons 20, nav 56).
+  static const double pagePadding = s16;
+  static const double cardGap = s12;
+  static const double cardPadding = s16;
+  static const double rowPadV = s12;
+  static const double rowPadH = s16;
+  static const double controlHeight = 40;
+  static const double listRowHeight = 56;
+  static const double iconSize = 20;
+  static const double borderWidth = 1;
+  static const double strokeHairline = 1.5;
+  static const double strokeThick = 2;
+  static const double minTouchTarget = 44;
+
+  // Connection orb geometry (Home hero control).
+  static const double orbOuter = 64;
+  static const double orbInner = 56;
+  static const double orbIconSize = 24;
+  static const double orbRingAlphaBusy = 0.35;
+  static const double orbRingAlphaIdle = 0.25;
+  static const double orbFillAlphaActive = 0.12;
+  static const double orbFillAlphaIdle = 0.06;
+  static const double chartTooltipMaxWidth = 220;
+  static const double compactRowWidth = 480;
+  static const double navBarHeight = 56;
+  static const double navLabelSize = fs12;
+  static const double navIconSize = fs20;
+  static const double dotSize = 6;
+
+  // Direction-B component metrics that pages must not hard-code.
+  static const double subsEmptyWell = 48;
+  static const double subsEmptyTop = 64;
+  static const double emptyPanelMinHeight = 96;
+  static const double mtuFieldWidth = 96;
+  static const double logTimeWidth = 64;
+  static const double tagPadV = s4;
+  static const double tagPadH = s8;
+  static const double latencyWidth = 56;
+  static const double detailLabelWidth = 96;
+  static const int maxServerNameLines = 2;
+
   // ---------------------------------------------------------------------------
   // Type scale (logical pixels). Widgets must not hard-code font sizes; use
   // these constants, or a semantic text style from the getters below.
@@ -248,6 +308,9 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double fs18 = 18;
   static const double fs20 = 20;
   static const double fs22 = 22;
+
+  /// Tight multi-line leading for dense diagnostic text.
+  static const double lineHeightTight = 1.35;
 
   // ---------------------------------------------------------------------------
   // Layout metrics shared by the shell and pages (spec sections 0 and 2).
@@ -301,6 +364,9 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         color: _textPrimary,
       );
 
+  /// Direction-B screen title (20 / w600).
+  TextStyle get title => pageTitle;
+
   TextStyle get sectionLabel => _style(
         size: 12,
         weight: FontWeight.w600,
@@ -322,11 +388,47 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         color: _textPrimary,
       );
 
+  /// Body copy with emphasis (spec: body 13/w600).
+  TextStyle get bodyStrong => _style(
+        size: 13,
+        weight: FontWeight.w600,
+        height: 18 / 13,
+        color: _textPrimary,
+      );
+
   TextStyle get caption => _style(
         size: 12,
         weight: FontWeight.w400,
         height: 16 / 12,
         color: _textSecondary,
+      );
+
+  /// The one tag style: caption 12, surfaceMuted background, secondary text.
+  TextStyle get tagText => _style(
+        size: 12,
+        weight: FontWeight.w400,
+        height: 16 / 12,
+        color: _textSecondary,
+      );
+
+  /// Monospace 12 for logs, hostnames and numeric stats.
+  TextStyle get monoCaption => _style(
+        size: 12,
+        weight: FontWeight.w400,
+        height: 16 / 12,
+        color: _textSecondary,
+        mono: true,
+        tabular: true,
+      );
+
+  /// Monospace 13 / w600 for the Home stat values.
+  TextStyle get monoStat => _style(
+        size: 13,
+        weight: FontWeight.w600,
+        height: 18 / 13,
+        color: _textPrimary,
+        mono: true,
+        tabular: true,
       );
 
   TextStyle get statValue => _style(
@@ -383,6 +485,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     Color? surface,
     Color? surfaceHover,
     Color? surfacePressed,
+    Color? surfaceSelected,
     Color? border,
     Color? divider,
     Color? textPrimary,
@@ -406,6 +509,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     Color? chartUp,
     Color? scrim,
     Color? switchOff,
+    Color? switchKnob,
   }) {
     return ConnectiveTheme._(
       bg: bg ?? _bg,
@@ -413,6 +517,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       surface: surface ?? _surface,
       surfaceHover: surfaceHover ?? _surfaceHover,
       surfacePressed: surfacePressed ?? _surfacePressed,
+      surfaceSelected: surfaceSelected ?? _surfaceSelected,
       border: border ?? _border,
       divider: divider ?? _divider,
       textPrimary: textPrimary ?? _textPrimary,
@@ -436,6 +541,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       chartUp: chartUp ?? _chartUp,
       scrim: scrim ?? _scrim,
       switchOff: switchOff ?? _switchOff,
+      switchKnob: switchKnob ?? _switchKnob,
     );
   }
 
@@ -448,6 +554,8 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       surface: Color.lerp(_surface, other._surface, t)!,
       surfaceHover: Color.lerp(_surfaceHover, other._surfaceHover, t)!,
       surfacePressed: Color.lerp(_surfacePressed, other._surfacePressed, t)!,
+      surfaceSelected:
+          Color.lerp(_surfaceSelected, other._surfaceSelected, t)!,
       border: Color.lerp(_border, other._border, t)!,
       divider: Color.lerp(_divider, other._divider, t)!,
       textPrimary: Color.lerp(_textPrimary, other._textPrimary, t)!,
@@ -471,6 +579,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       chartUp: Color.lerp(_chartUp, other._chartUp, t)!,
       scrim: Color.lerp(_scrim, other._scrim, t)!,
       switchOff: Color.lerp(_switchOff, other._switchOff, t)!,
+      switchKnob: Color.lerp(_switchKnob, other._switchKnob, t)!,
     );
   }
 
@@ -483,6 +592,23 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
 
   static ThemeData buildDarkTheme() =>
       _build(ConnectiveTheme.dark(), Brightness.dark);
+
+  /// Edge-to-edge system chrome: transparent status bar over the canvas and a
+  /// surface-coloured navigation bar whose icon brightness matches the theme.
+  static SystemUiOverlayStyle systemUiOverlay(ConnectiveTheme t) {
+    final light = t.bg.computeLuminance() > 0.5;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+      statusBarBrightness: light ? Brightness.light : Brightness.dark,
+      systemNavigationBarColor: t.surface,
+      systemNavigationBarDividerColor: t.border,
+      systemNavigationBarIconBrightness:
+          light ? Brightness.dark : Brightness.light,
+      systemStatusBarContrastEnforced: false,
+      systemNavigationBarContrastEnforced: false,
+    );
+  }
 
   static ThemeData _build(ConnectiveTheme t, Brightness brightness) {
     final scheme = brightness == Brightness.dark
@@ -534,7 +660,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       hoverColor: t.surfaceHover,
       highlightColor: t.surfacePressed,
       visualDensity: VisualDensity.standard,
-      iconTheme: IconThemeData(color: t.textSecondary, size: 18),
+      iconTheme: IconThemeData(color: t.textSecondary, size: iconSize),
       textTheme: TextTheme(
         titleLarge: t.pageTitle,
         titleMedium: t.rowTitle,
@@ -642,7 +768,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
           padding: WidgetStateProperty.all(
             const EdgeInsets.symmetric(horizontal: s14, vertical: s8),
           ),
-          minimumSize: WidgetStateProperty.all(const Size(0, 36)),
+          minimumSize: WidgetStateProperty.all(const Size(0, controlHeight)),
           shape: WidgetStateProperty.all(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(rMd)),
           ),
@@ -678,7 +804,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
           padding: WidgetStateProperty.all(
             const EdgeInsets.symmetric(horizontal: s14, vertical: s8),
           ),
-          minimumSize: WidgetStateProperty.all(const Size(0, 36)),
+          minimumSize: WidgetStateProperty.all(const Size(0, controlHeight)),
           shape: WidgetStateProperty.all(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(rMd)),
           ),
@@ -699,7 +825,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
           padding: WidgetStateProperty.all(
             const EdgeInsets.symmetric(horizontal: s8, vertical: s8),
           ),
-          minimumSize: WidgetStateProperty.all(const Size(0, 36)),
+          minimumSize: WidgetStateProperty.all(const Size(0, controlHeight)),
           shape: WidgetStateProperty.all(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(rMd)),
           ),
@@ -715,8 +841,8 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
             return t.textSecondary;
           }),
           overlayColor: WidgetStateProperty.all(Colors.transparent),
-          iconSize: WidgetStateProperty.all(18),
-          minimumSize: WidgetStateProperty.all(const Size(32, 32)),
+          iconSize: WidgetStateProperty.all(iconSize),
+          minimumSize: WidgetStateProperty.all(const Size(controlHeight, controlHeight)),
           shape: WidgetStateProperty.all(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(rSm)),
           ),
@@ -847,14 +973,16 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         insetPadding: const EdgeInsets.all(s16),
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: Colors.transparent,
+        backgroundColor: t.bg,
         surfaceTintColor: Colors.transparent,
         foregroundColor: t.textPrimary,
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
+        titleSpacing: s16,
         titleTextStyle: TextStyle(
           color: t.textPrimary,
-          fontSize: fs16,
+          fontSize: fs20,
           fontWeight: FontWeight.w600,
           fontFamily: _textFamily,
           fontFamilyFallback: _textFallback,
@@ -880,16 +1008,16 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: t.sidebar,
-        indicatorColor: t.accentTint,
+        backgroundColor: t.surface,
+        indicatorColor: t.surfaceMuted,
         elevation: 0,
-        height: 68,
+        height: navBarHeight,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           return TextStyle(
-            fontSize: fs11,
+            fontSize: navLabelSize,
             fontWeight: FontWeight.w500,
             color: states.contains(WidgetState.selected)
-                ? t.accent
+                ? t.textPrimary
                 : t.textSecondary,
             fontFamily: _textFamily,
             fontFamilyFallback: _textFallback,
@@ -897,22 +1025,22 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           return IconThemeData(
-            size: 18,
+            size: navIconSize,
             color: states.contains(WidgetState.selected)
-                ? t.accent
+                ? t.textPrimary
                 : t.textSecondary,
           );
         }),
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
-        backgroundColor: t.sidebar,
-        selectedItemColor: t.accent,
+        backgroundColor: t.surface,
+        selectedItemColor: t.textPrimary,
         unselectedItemColor: t.textSecondary,
         selectedLabelStyle: const TextStyle(
-          fontSize: fs11,
+          fontSize: navLabelSize,
           fontWeight: FontWeight.w500,
         ),
-        unselectedLabelStyle: const TextStyle(fontSize: fs11),
+        unselectedLabelStyle: const TextStyle(fontSize: navLabelSize),
         type: BottomNavigationBarType.fixed,
         elevation: 0,
       ),
@@ -957,27 +1085,27 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // keep compiling while they are migrated to `ConnectiveTheme.of(context)`.
   // ---------------------------------------------------------------------------
 
-  // Legacy surfaces — re-pointed at the spec's dark values.
-  static const Color background = Color(0xFF15171B);
-  static const Color surface = Color(0xFF1E2227);
-  static const Color surfaceElevated = Color(0xFF242930);
-  static const Color surfaceHigh = Color(0xFF2A2F37);
-  static const Color border = Color(0xFF2E333B);
-  static const Color borderSubtle = Color(0xFF272B32);
+  // Legacy surfaces — re-pointed at the Direction-B dark values.
+  static const Color background = Color(0xFF0F1115);
+  static const Color surface = Color(0xFF171A20);
+  static const Color surfaceElevated = Color(0xFF20242C);
+  static const Color surfaceHigh = Color(0xFF262A33);
+  static const Color border = Color(0xFF262A33);
+  static const Color borderSubtle = Color(0xFF262A33);
 
   // Legacy type colours.
-  static const Color textPrimary = Color(0xFFE8EAEE);
-  static const Color textSecondary = Color(0xFFA3ABB8);
-  static const Color textMuted = Color(0xFF727A88);
+  static const Color textPrimary = Color(0xFFE6E8EC);
+  static const Color textSecondary = Color(0xFF98A1B0);
+  static const Color textMuted = Color(0xFF6B7480);
 
   // Legacy accent and status colours.
-  static const Color accent = Color(0xFF5B8DEF);
-  static const Color accentHover = Color(0xFF6F9BF2);
+  static const Color accent = Color(0xFF2F6FEB);
+  static const Color accentHover = Color(0xFF4A82F0);
   static const Color accentDim = Color(0xFF1F2D4A);
-  static const Color onAccent = Color(0xFF0F1420);
-  static const Color success = Color(0xFF4CC38A);
-  static const Color warning = Color(0xFFE0B050);
-  static const Color danger = Color(0xFFEE7272);
+  static const Color onAccent = Color(0xFFFFFFFF);
+  static const Color success = Color(0xFF3DBE84);
+  static const Color warning = Color(0xFFE0A94A);
+  static const Color danger = Color(0xFFF97066);
   static const Color info = Color(0xFF5B8DEF);
 
   // Legacy aliases kept so call sites don't churn.
@@ -1028,11 +1156,15 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
 /// static access (`ConnectiveTheme.surface`) resolves to the legacy constant.
 extension ConnectiveThemeTokens on ConnectiveTheme {
   Color get bg => _bg;
+  Color get canvas => _bg;
   Color get sidebar => _sidebar;
   Color get surface => _surface;
+  Color get surfaceMuted => _neutralChip;
   Color get surfaceHover => _surfaceHover;
   Color get surfacePressed => _surfacePressed;
+  Color get surfaceSelected => _surfaceSelected;
   Color get border => _border;
+  Color get hairline => _border;
   Color get divider => _divider;
   Color get textPrimary => _textPrimary;
   Color get textSecondary => _textSecondary;
@@ -1055,6 +1187,7 @@ extension ConnectiveThemeTokens on ConnectiveTheme {
   Color get chartUp => _chartUp;
   Color get scrim => _scrim;
   Color get switchOff => _switchOff;
+  Color get switchKnob => _switchKnob;
 
   /// Keyboard focus ring: accent at 45% alpha (spec section 1).
   Color get focusRing => _accent.withValues(alpha: 0.45);
@@ -1128,6 +1261,12 @@ class ConnectiveMotion {
   static const Duration updateSwitch = Duration(milliseconds: 150);
   static const Duration checkDraw = Duration(milliseconds: 180);
   static const Duration logPulse = Duration(milliseconds: 2000);
+
+  /// Stats refresh cadence while Home is visible.
+  static const Duration statsPoll = Duration(seconds: 2);
+
+  /// Diagnostics pull cadence on the debug viewer.
+  static const Duration debugPoll = Duration(seconds: 1);
   static const Duration logRow = Duration(milliseconds: 120);
   static const Duration hover = Duration(milliseconds: 100);
   static const Duration focusRing = Duration(milliseconds: 100);

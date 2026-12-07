@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
@@ -730,7 +731,7 @@ class _Sidebar extends StatelessWidget {
                     height: _SidebarItem.height,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: t.accentTint,
+                        color: t.surfaceSelected,
                         borderRadius:
                             BorderRadius.circular(ConnectiveTheme.rMd),
                       ),
@@ -824,7 +825,7 @@ class _SidebarItemState extends State<_SidebarItem> {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     final selected = widget.selected;
-    final foreground = selected ? t.accent : t.textSecondary;
+    final foreground = selected ? t.textPrimary : t.textSecondary;
     final background =
         !selected && _hover ? t.surfaceHover : ConnectiveTheme.transparent;
 
@@ -889,7 +890,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                       width: 6,
                       height: 6,
                       decoration: BoxDecoration(
-                        color: t.accent,
+                        color: t.textSecondary,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -941,7 +942,7 @@ class _SidebarStatusState extends State<_SidebarStatus> {
         : connected
             ? 'Protected'
             : 'Not protected';
-    final captionColor = alive && connected ? t.success : t.textSecondary;
+    final captionColor = t.textSecondary;
 
     return CFocusRing(
       radius: ConnectiveTheme.rSm,
@@ -1022,10 +1023,10 @@ class _SidebarStatusState extends State<_SidebarStatus> {
                   ),
                   const SizedBox(width: ConnectiveTheme.s8),
                   Text(
-                    'v6',
+                    'v6.0',
                     style: t.caption.copyWith(
                       fontSize: ConnectiveTheme.fs10,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w500,
                       color: t.textTertiary,
                     ),
                   ),
@@ -1136,6 +1137,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
         bridge: widget.bridge,
         debug: widget.debug,
         onOpenServers: () => setState(() => _index = 1),
+        onOpenSubscriptions: () => setState(() => _index = 2),
       ),
       AndroidServersPage(store: widget.store),
       AndroidSubscriptionsPage(store: widget.store),
@@ -1156,14 +1158,36 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
       Icons.settings_outlined,
       Icons.terminal_outlined,
     ];
+    const activeIcons = [
+      Icons.home_rounded,
+      Icons.dns_rounded,
+      Icons.subscriptions_rounded,
+      Icons.settings_rounded,
+      Icons.terminal_rounded,
+    ];
     return MaterialApp(
       title: 'Connective',
-      theme: ConnectiveTheme.buildDarkTheme(),
+      theme: ConnectiveTheme.buildLightTheme(),
+      darkTheme: ConnectiveTheme.buildDarkTheme(),
+      themeMode: ThemeMode.system,
       debugShowCheckedModeBanner: false,
+      builder: (context, child) {
+        final t = ConnectiveTheme.of(context);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: ConnectiveTheme.systemUiOverlay(t),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: Scaffold(
         appBar: AppBar(
-          title: const Text('Connective Debug'),
+          title: Text(labels[_index]),
           actions: [
+            const Padding(
+              padding: EdgeInsets.only(right: ConnectiveTheme.s4),
+              child: Center(
+                child: CTag(label: kDebugMode ? 'debug' : 'release'),
+              ),
+            ),
             IconButton(
               tooltip: 'Debug logs',
               icon: const Icon(Icons.bug_report_outlined),
@@ -1172,25 +1196,40 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
             ListenableBuilder(
               listenable: widget.store,
               builder: (context, _) {
+                final t = ConnectiveTheme.of(context);
                 final s = widget.store.connectionState;
                 final connected = ConnectionStates.isConnected(s);
-                final t = ConnectiveTheme.of(context);
+                final busy = ConnectionStates.isBusy(s);
+                final dot = connected
+                    ? (s == ConnectionStates.degraded
+                        ? t.warning
+                        : t.success)
+                    : (s == ConnectionStates.error
+                        ? t.danger
+                        : (busy ? t.warning : t.textSecondary));
                 return Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: connected ? t.success : t.textTertiary,
-                        shape: BoxShape.circle,
-                      ),
+                      width: ConnectiveTheme.dotSize,
+                      height: ConnectiveTheme.dotSize,
+                      decoration:
+                          BoxDecoration(color: dot, shape: BoxShape.circle),
                     ),
+                    const SizedBox(width: ConnectiveTheme.s4),
                     PopupMenuButton<String>(
+                      tooltip: 'More',
+                      icon: const Icon(Icons.more_horiz),
                       onSelected: (v) {
                         if (v == 'close') _closeApp();
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
+                      itemBuilder: (_) => [
+                        PopupMenuItem<String>(
+                          enabled: false,
+                          height: ConnectiveTheme.controlHeight,
+                          child: Text('Connective · Android', style: t.caption),
+                        ),
+                        const PopupMenuItem(
                           value: 'close',
                           child: Text('Close app (disconnects VPN)'),
                         ),
@@ -1200,20 +1239,138 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
                 );
               },
             ),
+            const SizedBox(width: ConnectiveTheme.s4),
           ],
         ),
-        body: SafeArea(child: pages[_index]),
-        bottomNavigationBar: BottomNavigationBar(
-          currentIndex: _index,
-          type: BottomNavigationBarType.fixed,
-          onTap: (i) => setState(() => _index = i),
-          items: [
-            for (var i = 0; i < labels.length; i++)
-              BottomNavigationBarItem(
-                icon: Icon(icons[i]),
-                label: labels[i],
-              ),
-          ],
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: IndexedStack(index: _index, children: pages),
+        ),
+        bottomNavigationBar: _AndroidBottomNav(
+          index: _index,
+          labels: labels,
+          icons: icons,
+          activeIcons: activeIcons,
+          onSelect: (i) => setState(() => _index = i),
+        ),
+      ),
+    );
+  }
+}
+
+/// Phone bottom navigation: surface bar with a hairline top border, a
+/// surfaceMuted indicator pill for the active item, primary text for the
+/// active icon/label, secondary for the rest. Accent is deliberately absent.
+class _AndroidBottomNav extends StatelessWidget {
+  final int index;
+  final List<String> labels;
+  final List<IconData> icons;
+  final List<IconData> activeIcons;
+  final ValueChanged<int> onSelect;
+
+  const _AndroidBottomNav({
+    required this.index,
+    required this.labels,
+    required this.icons,
+    required this.activeIcons,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        border: Border(
+          top: BorderSide(
+            color: t.hairline,
+            width: ConnectiveTheme.borderWidth,
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: ConnectiveTheme.navBarHeight,
+          child: Row(
+            children: [
+              for (var i = 0; i < labels.length; i++)
+                Expanded(
+                  child: _AndroidNavItem(
+                    label: labels[i],
+                    icon: i == index ? activeIcons[i] : icons[i],
+                    selected: i == index,
+                    onTap: () => onSelect(i),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AndroidNavItem extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _AndroidNavItem({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final foreground = selected ? t.textPrimary : t.textSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Center(
+          child: AnimatedContainer(
+            duration: ConnectiveMotion.dur(context, ConnectiveMotion.fast),
+            curve: ConnectiveMotion.standard,
+            margin: const EdgeInsets.symmetric(
+              horizontal: ConnectiveTheme.s8,
+              vertical: ConnectiveTheme.s4,
+            ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: ConnectiveTheme.s12,
+              vertical: ConnectiveTheme.s4,
+            ),
+            decoration: BoxDecoration(
+              color: selected ? t.surfaceMuted : ConnectiveTheme.transparent,
+              borderRadius: BorderRadius.circular(ConnectiveTheme.radiusPill),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: ConnectiveTheme.navIconSize, color: foreground),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.caption.copyWith(
+                    fontSize: ConnectiveTheme.navLabelSize,
+                    color: foreground,
+                    fontWeight:
+                        selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
