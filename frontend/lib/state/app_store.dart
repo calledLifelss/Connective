@@ -583,6 +583,7 @@ class AppStore extends ChangeNotifier {
         id: s.id,
         name: s.name,
         customName: s.customName,
+        remark: s.remark,
         subscriptionId: s.subscriptionId,
         address: s.address,
         port: s.port,
@@ -630,7 +631,9 @@ class AppStore extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      lastError = friendlyError(e);
+      final message = friendlyError(e);
+      if (_connectCommand) _logConnectFailure(message);
+      lastError = message;
       notifyListeners();
     }
   }
@@ -885,19 +888,56 @@ class AppStore extends ChangeNotifier {
 
   // --- connection ---
 
-  Future<void> toggleConnection() => _guarded(() async {
-        if (ConnectionStates.isConnected(connectionState)) {
-          await client.call('connection.disconnect');
-        } else {
-          // Manual mode connects to the user's selection — never
-          // silently back to AUTO. Falls back to the active server id
-          // when the stored selection vanished; empty means AUTO.
-          final target =
-              autoMode ? 'auto' : selectedServerIdOrActive;
-          await client.call(
-              'connection.connect', {'serverId': target});
-        }
+  /// Set while a connect command is in flight so a failure can be written
+  /// to the same log pipeline the Logs tab renders and the UI can return
+  /// to a clean Disconnected state instead of staying stuck mid-connect.
+  bool _connectCommand = false;
+
+  Future<void> toggleConnection() async {
+    if (ConnectionStates.isConnected(connectionState)) {
+      await _guarded(() async {
+        await client.call('connection.disconnect');
       });
+      return;
+    }
+    _connectCommand = true;
+    try {
+      await _guarded(() async {
+        // Manual mode connects to the user's selection — never
+        // silently back to AUTO. Falls back to the active server id
+        // when the stored selection vanished; empty means AUTO.
+        final target = autoMode ? 'auto' : selectedServerIdOrActive;
+        await client.call('connection.connect', {'serverId': target});
+      });
+    } finally {
+      _connectCommand = false;
+    }
+  }
+
+  /// Mirror a failed connect into the Logs tab and settle on Disconnected.
+  /// Message text is the already-redacted user-facing summary; share links
+  /// and payloads never enter this path.
+  void _logConnectFailure(String message) {
+    logs = [
+      ...logs,
+      LogEntry(
+        at: DateTime.now(),
+        level: 3,
+        message: 'connect failed: $message',
+      ),
+    ];
+    if (!ConnectionStates.isConnected(connectionState)) {
+      connectionState = ConnectionStates.disconnected;
+    }
+  }
+
+  /// Surface a non-IPC connect failure (for example Android VPN setup) in
+  /// the same inline error and Logs pipeline as a backend rejection.
+  void reportConnectFailure(String message) {
+    _logConnectFailure(message);
+    lastError = message;
+    notifyListeners();
+  }
 
   /// Server id a manual Connect press would send ('' must not happen:
   /// empty falls back to 'auto' semantics server-side).
@@ -928,13 +968,20 @@ class AppStore extends ChangeNotifier {
           return;
         }
         _reconnectingToApply = true;
+        _connectCommand = true;
         try {
           await client.call('connection.disconnect');
           final target =
               autoMode ? 'auto' : selectedServerIdOrActive;
           await client.call(
               'connection.connect', {'serverId': target});
+        } catch (e) {
+          final message = friendlyError(e);
+          _logConnectFailure(message);
+          lastError = message;
+          notifyListeners();
         } finally {
+          _connectCommand = false;
           _reconnectingToApply = false;
         }
       });

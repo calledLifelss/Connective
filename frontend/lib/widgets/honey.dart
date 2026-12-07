@@ -67,7 +67,7 @@ class HoneyDialog extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     return Dialog(
       backgroundColor: ConnectiveTheme.transparent,
-      elevation: 0,
+      elevation: ConnectiveTheme.s0,
       insetPadding: const EdgeInsets.symmetric(
         horizontal: ConnectiveTheme.s24,
         vertical: ConnectiveTheme.s24,
@@ -81,7 +81,10 @@ class HoneyDialog extends StatelessWidget {
           decoration: BoxDecoration(
             color: t.surface,
             borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
-            border: Border.all(color: t.border, width: 1),
+            border: Border.all(
+              color: t.border,
+              width: ConnectiveTheme.borderWidth,
+            ),
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
@@ -98,15 +101,15 @@ class HoneyDialog extends StatelessWidget {
                   child: Row(
                     children: [
                       Container(
-                        width: 32,
-                        height: 32,
+                        width: ConnectiveTheme.s32,
+                        height: ConnectiveTheme.s32,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: t.surfaceHover,
                           borderRadius:
                               BorderRadius.circular(ConnectiveTheme.rMd),
                         ),
-                        child: Icon(icon, size: 18, color: t.textSecondary),
+                        child: Icon(icon, size: ConnectiveTheme.s18, color: t.textSecondary),
                       ),
                       const SizedBox(width: ConnectiveTheme.s12),
                       Expanded(
@@ -141,13 +144,13 @@ class HoneyDialog extends StatelessWidget {
                       CIconButton(
                         icon: Icons.close_rounded,
                         tooltip: 'Close',
-                        size: 28,
+                        size: ConnectiveTheme.s28,
                         onPressed: () => Navigator.pop(context),
                       ),
                     ],
                   ),
                 ),
-                Container(height: 1, color: t.divider),
+                Container(height: ConnectiveTheme.borderWidth, color: t.divider),
                 Flexible(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(
@@ -159,7 +162,7 @@ class HoneyDialog extends StatelessWidget {
                     child: child,
                   ),
                 ),
-                Container(height: 1, color: t.divider),
+                Container(height: ConnectiveTheme.borderWidth, color: t.divider),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     ConnectiveTheme.s20,

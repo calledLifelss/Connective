@@ -103,7 +103,7 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                   children: [
                     Row(
                       children: [
-                        Flexible(
+                        Expanded(
                           child: Directionality(
                             textDirection: TextDirection.ltr,
                             child: Text(
@@ -121,7 +121,7 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                           '$count servers',
                           style: t.caption.copyWith(color: t.textTertiary),
                         ),
-                        const SizedBox(width: ConnectiveTheme.s6),
+                        const SizedBox(width: ConnectiveTheme.s4),
                         Tooltip(
                           message: infoTip,
                           child: Icon(

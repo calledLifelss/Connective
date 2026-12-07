@@ -186,7 +186,7 @@ class SettingsPage extends StatelessWidget {
             borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
             border: Border.all(
               color: t.danger.withValues(alpha: 0.32),
-              width: 1,
+              width: ConnectiveTheme.borderWidth,
             ),
           ),
           child: Row(
@@ -386,7 +386,7 @@ class SettingsPage extends StatelessWidget {
             width: _tinySpinner,
             height: _tinySpinner,
             child: CircularProgressIndicator(
-              strokeWidth: 1.5,
+              strokeWidth: ConnectiveTheme.strokeHairline,
               color: t.accent,
             ),
           ),
@@ -473,7 +473,7 @@ class SettingsPage extends StatelessWidget {
           children: [
             Icon(
               Icons.info_outline_rounded,
-              size: 14,
+              size: ConnectiveTheme.s14,
               color: t.textTertiary,
             ),
             const SizedBox(width: ConnectiveTheme.s8),
@@ -641,6 +641,22 @@ class _ThemeTile extends StatelessWidget {
   }
 }
 
+const double _previewSidebarW = 26;
+const double _previewCardLeft = 38;
+const double _previewCardTop = 14;
+const double _previewCardW = 74;
+const double _previewCardH = 36;
+const double _previewBarLeft = 44;
+const double _previewBarTop1 = 20;
+const double _previewBarTop2 = 29;
+const double _previewBarTop3 = 38;
+const double _previewBarW1 = 32;
+const double _previewBarW2 = 54;
+const double _previewBarW3 = 38;
+const double _previewBarH = 4;
+const double _previewStripTop = 58;
+const double _previewStripH = 18;
+
 /// Flat rectangles only: window background, sidebar strip, card and accent
 /// bar. No text and no decoration inside the preview.
 class _ThemePreview extends StatelessWidget {
@@ -655,45 +671,45 @@ class _ThemePreview extends StatelessWidget {
       children: [
         ColoredBox(color: theme.bg),
         Positioned(
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: 26,
+          left: ConnectiveTheme.s0,
+          top: ConnectiveTheme.s0,
+          bottom: ConnectiveTheme.s0,
+          width: _previewSidebarW,
           child: ColoredBox(color: theme.sidebar),
         ),
         Positioned(
-          left: 38,
-          top: 14,
-          width: 74,
-          height: 36,
+          left: _previewCardLeft,
+          top: _previewCardTop,
+          width: _previewCardW,
+          height: _previewCardH,
           child: ColoredBox(color: theme.surface),
         ),
         Positioned(
-          left: 44,
-          top: 20,
-          width: 32,
-          height: 4,
+          left: _previewBarLeft,
+          top: _previewBarTop1,
+          width: _previewBarW1,
+          height: _previewBarH,
           child: ColoredBox(color: theme.accent),
         ),
         Positioned(
-          left: 44,
-          top: 29,
-          width: 54,
-          height: 4,
+          left: _previewBarLeft,
+          top: _previewBarTop2,
+          width: _previewBarW2,
+          height: _previewBarH,
           child: ColoredBox(color: theme.divider),
         ),
         Positioned(
-          left: 44,
-          top: 38,
-          width: 38,
-          height: 4,
+          left: _previewBarLeft,
+          top: _previewBarTop3,
+          width: _previewBarW3,
+          height: _previewBarH,
           child: ColoredBox(color: theme.divider),
         ),
         Positioned(
-          left: 38,
-          top: 58,
-          width: 74,
-          height: 18,
+          left: _previewCardLeft,
+          top: _previewStripTop,
+          width: _previewCardW,
+          height: _previewStripH,
           child: ColoredBox(color: theme.surfaceHover),
         ),
       ],
@@ -729,7 +745,7 @@ class _UpdateChannelMenu extends StatelessWidget {
         onSelected: (v) =>
             store.updateSettings(store.settings.copyWith(updateChannel: v)),
         color: t.surface,
-        elevation: 0,
+        elevation: ConnectiveTheme.s0,
         shadowColor: ConnectiveTheme.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
@@ -739,7 +755,7 @@ class _UpdateChannelMenu extends StatelessWidget {
           for (final (value, label) in _channels)
             PopupMenuItem<String>(
               value: value,
-              height: 36,
+              height: ConnectiveTheme.s36,
               child: Text(label, style: t.body),
             ),
         ],
@@ -762,7 +778,7 @@ class _UpdateChannelMenu extends StatelessWidget {
               const SizedBox(width: ConnectiveTheme.s4),
               Icon(
                 Icons.unfold_more_rounded,
-                size: 14,
+                size: ConnectiveTheme.s14,
                 color: t.textTertiary,
               ),
             ],
@@ -810,14 +826,17 @@ class _UpToDateActionState extends State<_UpToDateAction> {
             child: AnimatedContainer(
               duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
               curve: ConnectiveMotion.standard,
-              height: 36,
+              height: ConnectiveTheme.s36,
               padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s14),
               decoration: BoxDecoration(
                 color: _pressed
                     ? t.surfacePressed
                     : (_hover ? t.surfaceHover : t.surface),
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
-                border: Border.all(color: t.border, width: 1),
+                border: Border.all(
+                  color: t.border,
+                  width: ConnectiveTheme.borderWidth,
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,

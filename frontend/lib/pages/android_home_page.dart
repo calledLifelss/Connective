@@ -1,29 +1,83 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
 import '../models/connection_state.dart';
+import '../models/server.dart';
 import '../services/android_bridge.dart';
 import '../services/debug_log_store.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
 import '../widgets/common.dart';
 
-/// Android home: status hero + Connect/Disconnect + target server +
-/// live stats + VPN permission state. Phone-first layout (no sidebar,
-/// no tray, no window controls). Every value rendered here comes from
-/// the Go engine via [AppStore]; the page invents no state.
+/// Resolved Home headline for the status card, following the four
+/// Direction-B cases (connected/chosen, AUTO ready, no servers,
+/// nothing chosen in manual mode).
+class HomeHeadline {
+  final String title;
+  final String? caption;
+  final bool addSubscription;
+  final bool noSelection;
+
+  const HomeHeadline({
+    required this.title,
+    this.caption,
+    this.addSubscription = false,
+    this.noSelection = false,
+  });
+}
+
+HomeHeadline resolveHomeHeadline({
+  required bool autoMode,
+  required String connectionState,
+  required List<Server> servers,
+  required Server? active,
+  required Server? selected,
+}) {
+  final connected = ConnectionStates.isConnected(connectionState);
+  if (connected && active != null) {
+    return HomeHeadline(title: active.displayName);
+  }
+  if (!autoMode && selected != null) {
+    return HomeHeadline(title: selected.displayName);
+  }
+  if (servers.isEmpty) {
+    return const HomeHeadline(
+      title: 'No servers',
+      addSubscription: true,
+    );
+  }
+  if (autoMode) {
+    return const HomeHeadline(
+      title: 'AUTO · best server',
+      caption: 'Picked at connect',
+    );
+  }
+  return const HomeHeadline(
+    title: 'No server selected',
+    noSelection: true,
+  );
+}
+
+/// Android home: permission card (only while missing), status card, stats
+/// card and a single server row. Phone-first layout (no sidebar, no tray,
+/// no window controls). Every value rendered here comes from the Go engine
+/// via [AppStore]; the page invents no state.
 class AndroidHomePage extends StatefulWidget {
   final AppStore store;
   final AndroidBridge bridge;
   final DebugLogStore debug;
   final VoidCallback onOpenServers;
+  final VoidCallback onOpenSubscriptions;
 
-  const AndroidHomePage(
-      {super.key,
-      required this.store,
-      required this.bridge,
-      required this.debug,
-      required this.onOpenServers});
+  const AndroidHomePage({
+    super.key,
+    required this.store,
+    required this.bridge,
+    required this.debug,
+    required this.onOpenServers,
+    required this.onOpenSubscriptions,
+  });
 
   @override
   State<AndroidHomePage> createState() => _AndroidHomePageState();
@@ -32,6 +86,7 @@ class AndroidHomePage extends StatefulWidget {
 class _AndroidHomePageState extends State<AndroidHomePage> {
   Timer? _statsTimer;
   StreamSubscription<Map<String, dynamic>>? _consentSub;
+  bool _vpnChecked = false;
   bool _vpnGranted = false;
   bool _consentNeeded = false;
   String? _vpnError;
@@ -41,22 +96,25 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
     super.initState();
     _checkVpn();
     _statsTimer =
-        Timer.periodic(const Duration(seconds: 2), (_) => _pollStats());
+        Timer.periodic(ConnectiveMotion.statsPoll, (_) => _pollStats());
     // Consent result arrives as event.vpnConsent: when the user grants
     // it, continue the pending connect automatically instead of
     // making them tap Connect a second time.
-    _consentSub = widget.bridge.events.listen((frame) {
-      if (frame['type'] == 'event.vpnConsent' &&
-          frame['payload'] is Map &&
-          (frame['payload'] as Map)['granted'] == true &&
-          mounted) {
-        setState(() {
-          _vpnGranted = true;
-          _consentNeeded = false;
-        });
-        _onConnectPressed();
-      }
-    });
+    _consentSub = widget.bridge.events.listen(
+      (frame) {
+        if (frame['type'] == 'event.vpnConsent' &&
+            frame['payload'] is Map &&
+            (frame['payload'] as Map)['granted'] == true &&
+            mounted) {
+          setState(() {
+            _vpnGranted = true;
+            _consentNeeded = false;
+          });
+          _onConnectPressed();
+        }
+      },
+      onError: (_) {},
+    );
   }
 
   @override
@@ -91,13 +149,17 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
       final prep = await widget.bridge.vpnPrepare();
       if (!mounted) return;
       setState(() {
+        _vpnChecked = true;
         _vpnGranted = prep['granted'] == true;
         _consentNeeded = prep['consentRequired'] == true;
         _vpnError = prep['error'] as String?;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _vpnError = e.toString());
+      setState(() {
+        _vpnChecked = true;
+        _vpnError = e.toString();
+      });
     }
   }
 
@@ -117,11 +179,10 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
       final prep = await widget.bridge.vpnPrepare();
       if (prep['granted'] != true) {
         await widget.bridge.requestVpnConsent();
-        return; // Result arrives as event.vpnConsent; user taps again.
+        return; // Result arrives as event.vpnConsent.
       }
     } catch (e) {
-      store.lastError = 'VPN setup failed: $e';
-      store.notifyListeners();
+      store.reportConnectFailure('VPN setup failed: $e');
       return;
     }
     await store.toggleConnection();
@@ -135,164 +196,174 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
         final t = ConnectiveTheme.of(context);
         final store = widget.store;
         final state = store.connectionState;
-        final connected = ConnectionStates.isConnected(state);
         final busy = ConnectionStates.isBusy(state);
-        final Color dot;
-        if (connected) {
-          dot = state == ConnectionStates.degraded
-              ? t.warning
-              : t.success;
-        } else if (busy) {
-          dot = t.accent;
-        } else if (state == ConnectionStates.error) {
-          dot = t.danger;
-        } else {
-          dot = t.textTertiary;
-        }
-        final target = store.connectTarget;
+        final headline = resolveHomeHeadline(
+          autoMode: store.autoMode,
+          connectionState: state,
+          servers: store.servers,
+          active: store.activeServer,
+          selected: store.selectedServer,
+        );
+
         return RefreshIndicator(
           onRefresh: () => store.refreshAll(),
           child: ListView(
             key: const Key('android-home-scroll'),
-            padding: const EdgeInsets.all(ConnectiveTheme.s16),
+            padding: const EdgeInsets.all(ConnectiveTheme.pagePadding),
             children: [
-              if (store.lastError != null)
-                ErrorBanner(
+              if (store.lastError != null) ...[
+                _InlineError(
                   message: store.lastError!,
                   onDismiss: store.dismissError,
                 ),
-              if (!store.backendAlive)
-                const Card(
-                  child: ListTile(
-                    leading: Icon(Icons.cloud_off),
-                    title: Text('Backend unavailable'),
-                    subtitle: Text(
-                        'Restart the app and try again.'),
-                  ),
+                const SizedBox(height: ConnectiveTheme.cardGap),
+              ],
+              if (_vpnError != null) ...[
+                _InlineError(
+                  message: _vpnError!,
+                  onDismiss: () => setState(() => _vpnError = null),
                 ),
-              if (_vpnError != null)
-                ErrorBanner(
-                    message: _vpnError!, onDismiss: () => setState(() {
-                          _vpnError = null;
-                        })),
-              if (_consentNeeded && !connected)
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.vpn_key_outlined),
-                    title: const Text('VPN permission needed'),
-                    subtitle: const Text(
-                        'Android asks once to allow Connective to set up a VPN.'),
-                    trailing: FilledButton(
-                      key: const Key('android-vpn-consent'),
-                      onPressed: () =>
-                          widget.bridge.requestVpnConsent(),
-                      child: const Text('Allow'),
-                    ),
-                  ),
+                const SizedBox(height: ConnectiveTheme.cardGap),
+              ],
+              if (_vpnChecked && !_vpnGranted) ...[
+                _PermissionCard(
+                  canAsk: _consentNeeded,
+                  onAllow: () => widget.bridge.requestVpnConsent(),
                 ),
-              // Status hero.
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(ConnectiveTheme.s20),
-                  child: Column(
-                    children: [
-                      StatusBadge(
-                          label: ConnectionStates.label(state),
-                          color: dot),
-                      const SizedBox(height: ConnectiveTheme.s12),
-                      Text(
-                        connected
-                            ? (store.activeServer?.displayName ??
-                                'Connected')
-                            : (target != null
-                                ? target.displayName
-                                : 'No server selected'),
-                        style: const TextStyle(
-                            fontSize: ConnectiveTheme.fs18,
-                            fontWeight: FontWeight.w600),
-                        textAlign: TextAlign.center,
-                      ),
-                      if (store.headerLatency.isNotEmpty)
-                        Padding(
-                          padding:
-                              const EdgeInsets.only(top: ConnectiveTheme.s4),
-                          child: Text(
-                            store.headerLatency,
-                            style: t.caption.copyWith(color: t.textSecondary),
-                          ),
-                        ),
-                      const SizedBox(height: ConnectiveTheme.s16),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 52,
-                        child: FilledButton.icon(
-                          key: const Key(
-                              'android-connect-button'),
-                          onPressed: busy
-                              ? null
-                              : _onConnectPressed,
-                          icon: busy
-                              ? SizedBox(
-                                  width: ConnectiveTheme.s18,
-                                  height: ConnectiveTheme.s18,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2, color: t.onAccent))
-                              : Icon(connected
-                                  ? Icons.power_settings_new
-                                  : Icons.power_settings_new_outlined),
-                          label: Text(
-                              connected
-                                  ? 'Disconnect'
-                                  : 'Connect',
-                              style: const TextStyle(
-                                  fontSize: ConnectiveTheme.fs16)),
-                        ),
-                      ),
-                      if (!_vpnGranted && !connected)
-                        Padding(
-                          padding: const EdgeInsets.only(top: ConnectiveTheme.s8),
-                          child: Text(
-                            'First connect asks for Android VPN permission.',
-                            style:
-                                t.caption.copyWith(color: t.textSecondary),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                const SizedBox(height: ConnectiveTheme.cardGap),
+              ],
+              _StatusCard(
+                store: store,
+                headline: headline,
+                busy: busy,
+                permissionMissing: _vpnChecked && !_vpnGranted,
+                onConnect: _onConnectPressed,
+                onAddSubscription: widget.onOpenSubscriptions,
               ),
-              const SectionHeader(title: 'LIVE STATS'),
+              const SizedBox(height: ConnectiveTheme.cardGap),
               _StatsCard(store: store),
-              const SectionHeader(title: 'SERVER'),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.dns_outlined),
-                  title: Text(store.autoMode
-                      ? 'AUTO — best server'
-                      : (store.selectedServer?.displayName ??
-                          'Select a server')),
-                  subtitle: Text(store.autoMode
-                      ? 'Measured + hysteresis selection'
-                      : 'Pinned manual selection'),
-                  trailing:
-                      const Icon(Icons.chevron_right),
-                  onTap: widget.onOpenServers,
-                ),
+              const SizedBox(height: ConnectiveTheme.cardGap),
+              _ServerCard(
+                store: store,
+                headline: headline,
+                onOpenServers: widget.onOpenServers,
+                onOpenSubscriptions: widget.onOpenSubscriptions,
               ),
-              if (state == ConnectionStates.error)
-                Padding(
-                  padding:
-                      const EdgeInsets.only(top: ConnectiveTheme.s8),
-                  child: Text(
-                    'Last error: ${store.lastError ?? 'see Logs'}',
-                    style: t.caption.copyWith(color: t.danger),
-                  ),
+              if (state == ConnectionStates.error) ...[
+                const SizedBox(height: ConnectiveTheme.s8),
+                Text(
+                  'Last error: ${store.lastError ?? 'see Logs'}',
+                  style: t.caption.copyWith(color: t.danger),
                 ),
+              ],
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class _StatusCard extends StatelessWidget {
+  final AppStore store;
+  final HomeHeadline headline;
+  final bool busy;
+  final bool permissionMissing;
+  final VoidCallback onConnect;
+  final VoidCallback onAddSubscription;
+
+  const _StatusCard({
+    required this.store,
+    required this.headline,
+    required this.busy,
+    required this.permissionMissing,
+    required this.onConnect,
+    required this.onAddSubscription,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    // A failed connect must settle on Disconnected rather than leaving the
+    // card stuck on the transient engine error state.
+    final state = store.connectionState == ConnectionStates.error
+        ? ConnectionStates.disconnected
+        : store.connectionState;
+    final connected = ConnectionStates.isConnected(state);
+    final Color dot;
+    if (connected) {
+      dot = state == ConnectionStates.degraded ? t.warning : t.success;
+    } else if (busy) {
+      dot = t.warning;
+    } else {
+      dot = t.textSecondary;
+    }
+
+    final String actionLabel;
+    final VoidCallback? action;
+    if (headline.addSubscription) {
+      actionLabel = 'Add subscription';
+      action = onAddSubscription;
+    } else if (headline.noSelection) {
+      actionLabel = 'Connect';
+      action = null;
+    } else {
+      actionLabel = connected ? 'Disconnect' : 'Connect';
+      action = busy ? null : onConnect;
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusCard),
+        border: Border.all(color: t.hairline, width: ConnectiveTheme.borderWidth),
+      ),
+      padding: const EdgeInsets.all(ConnectiveTheme.cardPadding),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CTag(
+            label: ConnectionStates.label(state),
+            dotColor: dot,
+          ),
+          const SizedBox(height: ConnectiveTheme.s12),
+          Text(
+            ServerNameText.renderString(headline.title),
+            maxLines: ConnectiveTheme.maxServerNameLines,
+            overflow: TextOverflow.ellipsis,
+            softWrap: true,
+            textDirection: TextDirection.ltr,
+            style: t.title,
+          ),
+          if (headline.caption != null) ...[
+            const SizedBox(height: ConnectiveTheme.s4),
+            Text(headline.caption!, style: t.caption),
+          ],
+          const SizedBox(height: ConnectiveTheme.s16),
+          SizedBox(
+            width: double.infinity,
+            height: ConnectiveTheme.controlHeight,
+            child: FilledButton.icon(
+              key: const Key('android-connect-button'),
+              onPressed: action,
+              icon: Icon(
+                headline.addSubscription
+                    ? Icons.add
+                    : Icons.power_settings_new_rounded,
+              ),
+              label: Text(actionLabel),
+            ),
+          ),
+          if (permissionMissing) ...[
+            const SizedBox(height: ConnectiveTheme.s8),
+            Text(
+              'First connect asks for Android VPN permission.',
+              style: t.caption,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -306,30 +377,48 @@ class _StatsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     final s = store.stats;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(ConnectiveTheme.s16),
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusCard),
+        border: Border.all(color: t.hairline, width: ConnectiveTheme.borderWidth),
+      ),
+      padding: const EdgeInsets.symmetric(
+        vertical: ConnectiveTheme.rowPadV,
+        horizontal: ConnectiveTheme.rowPadH,
+      ),
+      child: IntrinsicHeight(
         child: Row(
-          mainAxisAlignment:
-              MainAxisAlignment.spaceAround,
           children: [
-            _stat(t, '↓', _rate(s.downRate), 'Down'),
-            _stat(t, '↑', _rate(s.upRate), 'Up'),
-            _stat(t, '⏱', _duration(s.durationMs), 'Time'),
+            Expanded(
+              child: _stat(t, 'Down', _rate(s.downRate)),
+            ),
+            _divider(t),
+            Expanded(
+              child: _stat(t, 'Up', _rate(s.upRate)),
+            ),
+            _divider(t),
+            Expanded(
+              child: _stat(t, 'Time', _duration(s.durationMs)),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _stat(ConnectiveTheme t, String icon, String value, String label) {
+  Widget _divider(ConnectiveTheme t) => Container(
+        width: ConnectiveTheme.borderWidth,
+        color: t.hairline,
+      );
+
+  Widget _stat(ConnectiveTheme t, String label, String value) {
     return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text('$icon $value',
-            style: t.body.copyWith(fontWeight: FontWeight.w600)),
-        const SizedBox(height: ConnectiveTheme.s2),
-        Text(label,
-            style: t.caption.copyWith(color: t.textSecondary)),
+        Text(value, style: t.monoStat),
+        const SizedBox(height: ConnectiveTheme.s4),
+        Text(label, style: t.caption),
       ],
     );
   }
@@ -347,5 +436,181 @@ class _StatsCard extends StatelessWidget {
     final m = s ~/ 60;
     if (m < 60) return '${m}m ${s % 60}s';
     return '${m ~/ 60}h ${m % 60}m';
+  }
+}
+
+class _ServerCard extends StatelessWidget {
+  final AppStore store;
+  final HomeHeadline headline;
+  final VoidCallback onOpenServers;
+  final VoidCallback onOpenSubscriptions;
+
+  const _ServerCard({
+    required this.store,
+    required this.headline,
+    required this.onOpenServers,
+    required this.onOpenSubscriptions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final subId = store.activeServer?.subscriptionId ??
+        store.selectedServer?.subscriptionId ??
+        '';
+    final caption = headline.addSubscription
+        ? 'Add a subscription to begin'
+        : headline.noSelection
+            ? 'Choose a server'
+            : ConnectionStates.isConnected(store.connectionState)
+                ? store.subscriptionName(subId)
+                : store.autoMode
+                    ? 'Picked at connect'
+                    : store.subscriptionName(subId);
+    final VoidCallback tap =
+        headline.addSubscription ? onOpenSubscriptions : onOpenServers;
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusCard),
+        border: Border.all(color: t.hairline, width: ConnectiveTheme.borderWidth),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: tap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: ConnectiveTheme.listRowHeight,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              vertical: ConnectiveTheme.rowPadV,
+              horizontal: ConnectiveTheme.rowPadH,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.dns_outlined,
+                  size: ConnectiveTheme.iconSize,
+                  color: t.textSecondary,
+                ),
+                const SizedBox(width: ConnectiveTheme.s12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        ServerNameText.renderString(headline.title),
+                        maxLines: ConnectiveTheme.maxServerNameLines,
+                        overflow: TextOverflow.ellipsis,
+                        softWrap: true,
+                        textDirection: TextDirection.ltr,
+                        style: t.bodyStrong,
+                      ),
+                      const SizedBox(height: ConnectiveTheme.s4),
+                      Text(caption, style: t.caption),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: ConnectiveTheme.s8),
+                if (headline.noSelection)
+                  TextButton(
+                    onPressed: onOpenServers,
+                    child: const Text('Choose a server'),
+                  )
+                else
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: ConnectiveTheme.iconSize,
+                    color: t.textSecondary,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PermissionCard extends StatelessWidget {
+  final bool canAsk;
+  final VoidCallback onAllow;
+
+  const _PermissionCard({required this.canAsk, required this.onAllow});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.radiusCard),
+        border: Border.all(color: t.hairline, width: ConnectiveTheme.borderWidth),
+      ),
+      padding: const EdgeInsets.all(ConnectiveTheme.cardPadding),
+      child: Row(
+        children: [
+          Icon(
+            Icons.vpn_key_outlined,
+            size: ConnectiveTheme.iconSize,
+            color: t.textSecondary,
+          ),
+          const SizedBox(width: ConnectiveTheme.s12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('VPN permission needed', style: t.bodyStrong),
+                const SizedBox(height: ConnectiveTheme.s4),
+                Text('Android asks once to allow VPN setup.', style: t.caption),
+              ],
+            ),
+          ),
+          const SizedBox(width: ConnectiveTheme.s12),
+          SizedBox(
+            height: ConnectiveTheme.controlHeight,
+            child: FilledButton(
+              key: const Key('android-vpn-consent'),
+              onPressed: canAsk ? onAllow : null,
+              child: const Text('Allow'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InlineError extends StatelessWidget {
+  final String message;
+  final VoidCallback onDismiss;
+
+  const _InlineError({required this.message, required this.onDismiss});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.error_outline, size: ConnectiveTheme.iconSize, color: t.danger),
+        const SizedBox(width: ConnectiveTheme.s8),
+        Expanded(
+          child: Text(
+            message,
+            style: t.body.copyWith(color: t.danger),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Dismiss',
+          onPressed: onDismiss,
+          icon: const Icon(Icons.close),
+        ),
+      ],
+    );
   }
 }

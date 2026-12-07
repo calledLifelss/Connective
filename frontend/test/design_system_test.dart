@@ -7,6 +7,7 @@ import 'package:connective/components/subscription_card.dart';
 import 'package:connective/pages/dashboard_page.dart';
 import 'package:connective/pages/logs_page.dart';
 import 'package:connective/pages/routing_page.dart';
+import 'package:connective/models/stats.dart';
 import 'package:connective/pages/settings_page.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:connective/theme/connective_theme.dart';
@@ -24,6 +25,7 @@ import 'lab.dart';
 void main() {
   late Lab lab;
   late AppStore store;
+  var pageSeq = 0;
 
   setUpAll(() async {
     lab = Lab();
@@ -95,13 +97,22 @@ void main() {
       t.view.resetPhysicalSize();
       t.view.resetDevicePixelRatio();
     });
+    // The lab emits live stats; reset them and force a fresh page state so
+    // chart history never leaks between goldens (charts otherwise depend on
+    // how long the test file has been running).
+    store.stats = const TrafficStats();
     await t.pumpWidget(
       RepaintBoundary(
         key: const Key('design-root'),
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: themeFor(dark),
-          home: Scaffold(body: page),
+          home: Scaffold(
+            body: KeyedSubtree(
+              key: ValueKey('design-page-${pageSeq++}'),
+              child: page,
+            ),
+          ),
         ),
       ),
     );

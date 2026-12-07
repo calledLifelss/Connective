@@ -115,6 +115,7 @@ class Subscription {
   final TrafficInfo traffic;
   final int serverCount;
   final String lastError;
+  final DateTime? lastUpdate;
 
   const Subscription({
     required this.id,
@@ -124,6 +125,7 @@ class Subscription {
     this.traffic = const TrafficInfo(),
     this.serverCount = 0,
     this.lastError = '',
+    this.lastUpdate,
   });
 
   factory Subscription.fromJson(Map<String, dynamic> j) => Subscription(
@@ -137,5 +139,8 @@ class Subscription {
             : const TrafficInfo(),
         serverCount: (j['serverCount'] as num?)?.toInt() ?? 0,
         lastError: j['lastError'] as String? ?? '',
+        lastUpdate: j['lastUpdate'] != null
+            ? DateTime.tryParse(j['lastUpdate'] as String)
+            : null,
       );
 }

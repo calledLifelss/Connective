@@ -28,7 +28,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
   Timer? _poll;
   final _scroll = ScrollController();
   int _minLevel = 0;
-  bool _follow = true;
+  final bool _follow = true;
   bool _paused = false;
   Map<String, dynamic>? _info;
   String? _exportMsg;
@@ -38,7 +38,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
     super.initState();
     widget.debug.pullRecent(n: 500);
     _poll = Timer.periodic(
-        const Duration(seconds: 1), (_) => widget.debug.pullRecent(n: 200));
+        ConnectiveMotion.debugPoll, (_) => widget.debug.pullRecent(n: 200));
     widget.fetchInfo().then((m) {
       if (mounted) setState(() => _info = m);
     });
@@ -140,7 +140,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
                             style: TextStyle(
                               fontFamily: 'monospace',
                               fontSize: ConnectiveTheme.fs11,
-                              height: 1.35,
+                              height: ConnectiveTheme.lineHeightTight,
                               color: _color(t, e.level),
                             ),
                           );

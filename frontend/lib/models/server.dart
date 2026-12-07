@@ -4,6 +4,10 @@ class Server {
   final String id;
   final String name;
   final String customName;
+
+  /// Subscription link remark exactly as the provider sent it (flag/⭐/♾️
+  /// markers included). Empty when the link carried no remark.
+  final String remark;
   final String subscriptionId;
   final String address;
   final int port;
@@ -30,6 +34,7 @@ class Server {
     required this.id,
     required this.name,
     this.customName = '',
+    this.remark = '',
     this.subscriptionId = '',
     required this.address,
     required this.port,
@@ -60,12 +65,17 @@ class Server {
   /// names carry meaningful markers (⭐ for special servers, ♾️ for
   /// unlimited plans, flag emoji) that the user relies on. Render it with
   /// `ServerNameText`, which wraps and applies bidi/emoji font handling.
-  String get rawName => customName.isNotEmpty ? customName : name;
+  String get rawName =>
+      customName.isNotEmpty ? customName : displayName;
 
-  /// Backwards-compatible alias for [rawName]. Older call sites used
-  /// "displayName" when this getter used to strip symbols; it now returns
-  /// the untouched daemon name verbatim.
-  String get displayName => rawName;
+  /// The subscription remark in full, falling back to the stored name and
+  /// then the endpoint host only when the remark is empty.
+  String get displayName {
+    if (customName.isNotEmpty) return customName;
+    if (remark.isNotEmpty) return remark;
+    if (name.isNotEmpty) return name;
+    return address;
+  }
 
   /// Compact protocol line for collapsed rows, e.g. "VLESS / WS / TLS".
   String get compactInfo {
@@ -82,6 +92,7 @@ class Server {
     String? id,
     String? name,
     String? customName,
+    String? remark,
     String? subscriptionId,
     String? address,
     int? port,
@@ -97,6 +108,7 @@ class Server {
         id: id ?? this.id,
         name: name ?? this.name,
         customName: customName ?? this.customName,
+        remark: remark ?? this.remark,
         subscriptionId: subscriptionId ?? this.subscriptionId,
         address: address ?? this.address,
         port: port ?? this.port,
@@ -142,6 +154,7 @@ class Server {
         id: j['id'] as String? ?? '',
         name: j['name'] as String? ?? '',
         customName: j['customName'] as String? ?? '',
+        remark: j['remark'] as String? ?? '',
         subscriptionId: j['subscriptionId'] as String? ?? '',
         address: j['address'] as String? ?? '',
         port: (j['port'] as num?)?.toInt() ?? 0,
@@ -169,6 +182,7 @@ class Server {
         'id': id,
         'name': name,
         'customName': customName,
+        'remark': remark,
         'subscriptionId': subscriptionId,
         'address': address,
         'port': port,

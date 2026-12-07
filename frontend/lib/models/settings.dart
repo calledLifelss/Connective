@@ -4,6 +4,13 @@ const int kMaxSplitApps = 200;
 
 /// Application settings mirror (backend/internal/settings JSON).
 class AppSettings {
+  /// Interface MTU bounds. Keep in sync with backend
+  /// internal/settings.MinMTU / MaxMTU / DefaultMTU: the daemon rejects
+  /// anything outside this range and the UI never persists it either.
+  static const int mtuMin = 1280;
+  static const int mtuMax = 9000;
+  static const int mtuDefault = 9000;
+
   final bool autoConnect;
   final bool autoMode;
   final String routingMode;
@@ -43,7 +50,7 @@ class AppSettings {
     this.clashApiPort = 16756,
     this.corePath = '',
     this.helperPath = '',
-    this.mtu = 9000,
+    this.mtu = mtuDefault,
     this.testConcurrency = 5,
     this.healthIntervalSec = 30,
     this.updateChannel = 'stable',
@@ -119,7 +126,7 @@ class AppSettings {
         clashApiPort: (j['clashApiPort'] as num?)?.toInt() ?? 16756,
         corePath: j['corePath'] as String? ?? '',
         helperPath: j['helperPath'] as String? ?? '',
-        mtu: (j['mtu'] as num?)?.toInt() ?? 9000,
+        mtu: (j['mtu'] as num?)?.toInt() ?? mtuDefault,
         testConcurrency: (j['testConcurrency'] as num?)?.toInt() ?? 5,
         healthIntervalSec: (j['healthIntervalSec'] as num?)?.toInt() ?? 30,
         updateChannel: j['updateChannel'] as String? ?? 'stable',

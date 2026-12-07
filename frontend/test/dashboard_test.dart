@@ -191,8 +191,10 @@ void main() {
     expect(store.selectedServerId, isNotEmpty);
     final selected = store.selectedServer;
     expect(selected, isNotNull);
-    // Connection section shows the SELECTED state unambiguously.
-    expect(find.text('SELECTED'), findsWidgets);
+    // Connection section shows the SELECTED state unambiguously. The card
+    // may be scrolled above the viewport (the compact bar takes over), so
+    // the assertion must still see the offstage card.
+    expect(find.text('SELECTED', skipOffstage: false), findsWidgets);
     expect(find.textContaining(selected!.displayName),
         findsWidgets);
     // AUTO is gone as the mode, but the way back is obvious.
@@ -206,7 +208,7 @@ void main() {
         () => Future.delayed(const Duration(seconds: 1)));
     await settle(tester);
     expect(store.autoMode, isTrue);
-    expect(find.text('SELECTED'), findsNothing);
+    expect(find.text('SELECTED', skipOffstage: false), findsNothing);
     expect(find.textContaining('AUTO'), findsWidgets);
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));

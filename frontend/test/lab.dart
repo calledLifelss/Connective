@@ -50,6 +50,39 @@ class Lab {
     return '$labBin/$dir/$bin';
   }
 
+  /// DNS config for the loopback test servers.
+  ///
+  /// `type: local` resolves through the OS interface DNS, which is empty in
+  /// sandboxed/containerized CI (sing-box reports "link has no DNS servers
+  /// configured"). Prefer an explicit upstream from resolv.conf when the OS
+  /// exposes one; fall back to `local` on machines where it works.
+  static List<Map<String, String>> _labDnsServers() {
+    for (final path in const [
+      '/run/systemd/resolve/resolv.conf',
+      '/etc/resolv.conf',
+    ]) {
+      try {
+        final file = File(path);
+        if (!file.existsSync()) continue;
+        for (final line in file.readAsLinesSync()) {
+          final match =
+              RegExp(r'^nameserver\s+(\S+)').firstMatch(line.trim());
+          final address = match?.group(1);
+          if (address == null || address.startsWith('127.')) continue;
+          if (!address.contains('.')) continue; // skip IPv6 for the harness
+          return [
+            {'tag': 'local-dns', 'type': 'udp', 'server': address},
+          ];
+        }
+      } catch (_) {
+        // Unreadable resolv.conf: try the next path, then fall back.
+      }
+    }
+    return [
+      {'tag': 'local-dns', 'type': 'local'},
+    ];
+  }
+
   /// Extra environment for the daemon (merged over the test process
   /// environment). Update tests use it to point CONNECTIVE_UPDATE_PROVIDER
   /// at fixture dirs and enable CONNECTIVE_UPDATE_TEST_APPLY.
@@ -109,9 +142,7 @@ class Lab {
       await cfg.writeAsString(json.encode({
         'log': {'level': 'warning'},
         'dns': {
-          'servers': [
-            {'tag': 'local-dns', 'type': 'local'}
-          ],
+          'servers': _labDnsServers(),
           'final': 'local-dns'
         },
         'inbounds': [
