@@ -267,6 +267,9 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     'Cantarell',
     'Red Hat Text',
     'Vazirmatn',
+    // Server names carry ⭐ / ♾️ markers that must draw on Linux and in
+    // headless goldens; the colour-emoji face supplies those glyphs.
+    'Noto Color Emoji',
   ];
   static const String _monoFamily = 'JetBrains Mono';
   static const List<String> _monoFallback = <String>['Adwaita Mono'];

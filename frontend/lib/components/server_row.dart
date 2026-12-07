@@ -50,8 +50,7 @@ class _ServerRowState extends State<ServerRow> {
         final isSelected =
             !store.autoMode && store.selectedServerId == server.id;
         final code = countryCodeOf(
-            country: server.country, displayName: server.displayName);
-        final unhealthy = server.health == 'unhealthy';
+            country: server.country, displayName: server.rawName);
 
         final background = isActive
             ? t.successTint
@@ -79,11 +78,14 @@ class _ServerRowState extends State<ServerRow> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      height: _rowHeight,
+                    ConstrainedBox(
+                      constraints:
+                          const BoxConstraints(minHeight: _rowHeight),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: ConnectiveTheme.s16),
+                          horizontal: ConnectiveTheme.s16,
+                          vertical: ConnectiveTheme.s6,
+                        ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -116,17 +118,10 @@ class _ServerRowState extends State<ServerRow> {
                                   Row(
                                     children: [
                                       Flexible(
-                                        child: Directionality(
-                                          textDirection: TextDirection.ltr,
-                                          child: Text(
-                                            server.displayName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: t.rowTitle.copyWith(
-                                              color: unhealthy
-                                                  ? t.textSecondary
-                                                  : t.textPrimary,
-                                            ),
+                                        child: ServerNameText(
+                                          server.rawName,
+                                          style: t.rowTitle.copyWith(
+                                            color: t.textPrimary,
                                           ),
                                         ),
                                       ),
@@ -351,8 +346,21 @@ class _ServerRowState extends State<ServerRow> {
                       ),
                       child: const Text('Delete')),
                 ],
-                child: Text('"${server.displayName}" will be removed.',
-                    style: t.body.copyWith(color: t.textSecondary)),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('"',
+                        style: t.body.copyWith(color: t.textSecondary)),
+                    Flexible(
+                      child: ServerNameText(
+                        server.rawName,
+                        style: t.body.copyWith(color: t.textSecondary),
+                      ),
+                    ),
+                    Text('" will be removed.',
+                        style: t.body.copyWith(color: t.textSecondary)),
+                  ],
+                ),
               ),
             ) ??
             false;

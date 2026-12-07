@@ -65,6 +65,65 @@ const double _flagIcon = 14;
 const double _flagBorderInset = 0.5;
 const double _flagBorderAlpha = 0.12;
 
+/// Renders a server name exactly as the daemon supplied it.
+///
+/// This is the ONE widget for every place a server name appears (list rows,
+/// the connection card, sidebar, sticky bar, dialogs, notifications). It:
+///
+/// * never truncates — [softWrap] on, no line cap, no ellipsis/fade/clip;
+/// * applies Unicode isolates when the name contains right-to-left text so
+///   mixed Latin/Persian names keep their parentheses and word order;
+/// * inherits the theme's fallback chain (Vazirmatn + Noto Color Emoji) so
+///   Persian and the ⭐/♾️ markers draw at the same weight and size.
+class ServerNameText extends StatelessWidget {
+  final String text;
+  final TextStyle? style;
+  final TextAlign textAlign;
+
+  const ServerNameText(
+    this.text, {
+    super.key,
+    this.style,
+    this.textAlign = TextAlign.start,
+  });
+
+  static const String _fsi = '\u2068'; // first-strong isolate
+  static const String _pdi = '\u2069'; // pop directional isolate
+
+  /// The exact string handed to [Text]. Tests can use this to locate the
+  /// rendered name after stripping the bidi controls.
+  static String renderString(String raw) =>
+      _containsRtl(raw) ? '$_fsi$raw$_pdi' : raw;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Text(
+      renderString(text),
+      style: style ?? t.rowTitle,
+      textAlign: textAlign,
+      softWrap: true,
+      maxLines: null,
+      overflow: TextOverflow.visible,
+      // Names stay left-aligned even when they contain an RTL run; the
+      // isolate above keeps the run's internal ordering correct.
+      textDirection: TextDirection.ltr,
+    );
+  }
+
+  static bool _containsRtl(String s) {
+    for (final rune in s.runes) {
+      if (_isRtl(rune)) return true;
+    }
+    return false;
+  }
+
+  static bool _isRtl(int rune) =>
+      (rune >= 0x0590 && rune <= 0x08FF) ||
+      (rune >= 0xFB1D && rune <= 0xFDFF) ||
+      (rune >= 0xFE70 && rune <= 0xFEFF);
+}
+
 /// Shows a modal using the shared dialog choreography.
 ///
 /// The route enters over 200ms (scrim 0 → target in the first 150ms, dialog

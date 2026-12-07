@@ -454,9 +454,9 @@ class _CompactBar extends StatelessWidget {
             ? null
             : countryCodeOf(
                 country: flagServer.country,
-                displayName: flagServer.displayName);
+                displayName: flagServer.rawName);
         return Container(
-          height: 44,
+          constraints: const BoxConstraints(minHeight: 44),
           decoration: BoxDecoration(
             color: t.surface,
             border: Border(bottom: BorderSide(color: t.border)),
@@ -466,7 +466,8 @@ class _CompactBar extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: ConnectiveTheme.contentMaxWidth),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                    horizontal: _DashboardPageState._pagePadH),
+                    horizontal: _DashboardPageState._pagePadH,
+                    vertical: ConnectiveTheme.s4),
                 child: Row(
                   children: [
                     _StateDot(state: state, size: 8),
@@ -482,22 +483,37 @@ class _CompactBar extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (connected) ...[
-                      const SizedBox(width: ConnectiveTheme.s4),
-                      Flexible(
-                        child: Text(
-                          '· ${_targetLine(store)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.body.copyWith(color: t.textSecondary),
-                        ),
-                      ),
-                    ],
-                    if (flagServer != null) ...[
+                    if (connected && flagServer != null) ...[
                       const SizedBox(width: ConnectiveTheme.s8),
                       CFlag(countryCode: flagCode),
-                    ],
-                    const Spacer(),
+                      const SizedBox(width: ConnectiveTheme.s8),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: ServerNameText(
+                                flagServer.rawName,
+                                style: t.body
+                                    .copyWith(color: t.textSecondary),
+                              ),
+                            ),
+                            if (flagServer.latencyMs >= 0) ...[
+                              const SizedBox(width: ConnectiveTheme.s4),
+                              Text(
+                                '· ${flagServer.latencyLabel}',
+                                style: t.body.copyWith(
+                                  color: t.textSecondary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
                     CIconButton(
                       icon: Icons.arrow_upward_rounded,
                       tooltip: 'Back to status',
@@ -581,7 +597,7 @@ class _StatusSection extends StatelessWidget {
     final selected = store.selectedServer;
     final shown = connected ? store.activeServer : store.connectTarget;
     final lat =
-        shown != null && shown.latencyMs >= 0 ? ' · ${shown.latencyLabel}' : '';
+        shown != null && shown.latencyMs >= 0 ? shown.latencyLabel : '';
 
     final (String chipLabel, CStatusTone chipTone) = daemonDown
         ? ('Daemon offline', CStatusTone.danger)
@@ -733,9 +749,27 @@ class _StatusSection extends StatelessWidget {
                 selected != null &&
                 selected.id != store.activeServerId) ...[
               const SizedBox(height: ConnectiveTheme.s12),
-              Text(
-                'Selected: ${selected.displayName} — press Connect to switch.',
-                style: t.caption.copyWith(color: t.textSecondary),
+              Row(
+                children: [
+                  Text(
+                    'Selected: ',
+                    style: t.caption.copyWith(color: t.textSecondary),
+                  ),
+                  Flexible(
+                    child: ServerNameText(
+                      selected.rawName,
+                      style: t.caption.copyWith(color: t.textSecondary),
+                    ),
+                  ),
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  CButton(
+                    label: 'Switch',
+                    variant: CButtonVariant.text,
+                    onPressed: busy
+                        ? null
+                        : () => store.connectToServer(selected.id),
+                  ),
+                ],
               ),
             ],
             if (!connected && busy) ...[
@@ -1111,37 +1145,37 @@ class _HeroServerLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     final code =
-        countryCodeOf(country: server.country, displayName: server.displayName);
+        countryCodeOf(country: server.country, displayName: server.rawName);
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CFlag(countryCode: code),
+        Padding(
+          padding: const EdgeInsets.only(top: ConnectiveTheme.s2),
+          child: CFlag(countryCode: code),
+        ),
         const SizedBox(width: ConnectiveTheme.s8),
         Expanded(
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: RichText(
-              overflow: TextOverflow.ellipsis,
-              text: TextSpan(
-                style: t.body.copyWith(
-                  fontSize: ConnectiveTheme.fs14,
-                  fontWeight: FontWeight.w600,
-                  color: t.textPrimary,
-                ),
-                children: [
-                  TextSpan(text: server.displayName),
-                  TextSpan(
-                    text: latencySuffix,
-                    style: t.body.copyWith(
-                      fontSize: ConnectiveTheme.fs13,
-                      color: t.textSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
+          child: ServerNameText(
+            server.rawName,
+            style: t.body.copyWith(
+              fontSize: ConnectiveTheme.fs14,
+              fontWeight: FontWeight.w600,
+              color: t.textPrimary,
             ),
           ),
         ),
+        if (latencySuffix.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: ConnectiveTheme.s8),
+            child: Text(
+              latencySuffix,
+              style: t.body.copyWith(
+                fontSize: ConnectiveTheme.fs13,
+                color: t.textSecondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -1775,7 +1809,6 @@ class _ServerSelectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1822,17 +1855,11 @@ class _ServerSelectionCard extends StatelessWidget {
                             context, ConnectiveMotion.helperSwitch),
                         switchInCurve: ConnectiveMotion.enter,
                         switchOutCurve: ConnectiveMotion.exit,
-                        child: Text(
-                          store.autoMode
-                              ? 'AUTO — Connective will choose an appropriate server.'
-                              : store.selectedServer != null
-                                  ? 'Manual — ${store.selectedServer!.displayName} will be used.'
-                                  : 'Manual — select a server below.',
+                        child: _SelectionHelp(
                           key: ValueKey(
                             'selection-help-${store.autoMode}-${store.selectedServer?.id}',
                           ),
-                          style:
-                              t.caption.copyWith(color: t.textSecondary),
+                          store: store,
                         ),
                       ),
                     ),
@@ -2074,20 +2101,34 @@ String _failureChipText(AppStore store) {
   return error.length > 48 ? '${error.substring(0, 47)}…' : error;
 }
 
-String _targetLine(AppStore store) {
-  final connected = ConnectionStates.isConnected(store.connectionState);
-  if (connected) {
-    final a = store.activeServer;
-    if (a == null) return 'Connected';
-    final lat = a.latencyMs >= 0 ? ' · ${a.latencyLabel}' : '';
-    return '${a.displayName}$lat';
+class _SelectionHelp extends StatelessWidget {
+  final AppStore store;
+
+  const _SelectionHelp({super.key, required this.store});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    final style = t.caption.copyWith(color: t.textSecondary);
+    final selected = store.selectedServer;
+    if (store.autoMode) {
+      return Text(
+        'AUTO — Connective will choose an appropriate server.',
+        style: style,
+      );
+    }
+    if (selected == null) {
+      return Text('Manual — select a server below.', style: style);
+    }
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text('Manual — ', style: style),
+        ServerNameText(selected.rawName, style: style),
+        Text(' will be used.', style: style),
+      ],
+    );
   }
-  if (!store.autoMode) {
-    final s = store.selectedServer;
-    if (s != null) return 'Selected: ${s.displayName}';
-    return 'Manual';
-  }
-  return 'Auto';
 }
 
 class _StateDot extends StatelessWidget {

@@ -899,17 +899,27 @@ class _SidebarStatusState extends State<_SidebarStatus> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         CStatusSwap(
-                          child: Text(
-                            title,
-                            key: ValueKey('sidebar-title-$title'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.body.copyWith(
-                              fontSize: ConnectiveTheme.fs12_5,
-                              fontWeight: FontWeight.w500,
-                              color: t.textPrimary,
-                            ),
-                          ),
+                          child: connected && server != null
+                              ? ServerNameText(
+                                  server.rawName,
+                                  key: ValueKey(
+                                      'sidebar-title-${server.rawName}'),
+                                  style: t.body.copyWith(
+                                    fontSize: ConnectiveTheme.fs12_5,
+                                    fontWeight: FontWeight.w500,
+                                    color: t.textPrimary,
+                                  ),
+                                )
+                              : Text(
+                                  title,
+                                  key: ValueKey('sidebar-title-$title'),
+                                  maxLines: 1,
+                                  style: t.body.copyWith(
+                                    fontSize: ConnectiveTheme.fs12_5,
+                                    fontWeight: FontWeight.w500,
+                                    color: t.textPrimary,
+                                  ),
+                                ),
                         ),
                         const SizedBox(height: ConnectiveTheme.s2),
                         CStatusSwap(
