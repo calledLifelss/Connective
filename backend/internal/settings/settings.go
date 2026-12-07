@@ -54,6 +54,16 @@ const (
 	SplitOnly   = "only"
 )
 
+// MTU bounds enforced by the daemon. Android's TUN accepts 1280 (the IPv6
+// minimum) through 9000 (the default); anything outside this range is
+// rejected instead of silently normalized so a value like 1500000 can never
+// reach the tunnel config.
+const (
+	MinMTU     = 1280
+	MaxMTU     = 9000
+	DefaultMTU = 9000
+)
+
 // MaxSplitApps caps the per-app list so a hostile document cannot bloat
 // the generated core config.
 const MaxSplitApps = 200
@@ -74,7 +84,7 @@ func Defaults() Settings {
 		URLTestIntervalMin: 10,
 		ConnectionTestURL:  "http://connectivitycheck.gstatic.com/generate_204",
 		ClashAPIPort:       16756,
-		MTU:                9000,
+		MTU:                DefaultMTU,
 		TestConcurrency:    5,
 		HealthIntervalSec:  30,
 		UpdateChannel:      "stable",
@@ -92,6 +102,15 @@ func Defaults() Settings {
 func (s Settings) Conflict() error {
 	if s.KillSwitch && s.SplitMode != "" && s.SplitMode != SplitOff {
 		return fmt.Errorf("kill switch blocks non-tunnel egress and conflicts with split tunneling; turn off split tunneling or the kill switch first")
+	}
+	return nil
+}
+
+// ValidateMTU rejects an out-of-range interface MTU. Update paths call this
+// before persisting; Validate still repairs legacy documents on load.
+func (s Settings) ValidateMTU() error {
+	if s.MTU < MinMTU || s.MTU > MaxMTU {
+		return fmt.Errorf("MTU %d out of range: must be %d-%d", s.MTU, MinMTU, MaxMTU)
 	}
 	return nil
 }
@@ -126,8 +145,8 @@ func (s *Settings) Validate() {
 	if s.ClashAPIPort < 0 || s.ClashAPIPort > 65535 {
 		s.ClashAPIPort = 16756
 	}
-	if s.MTU < 1280 || s.MTU > 9000 {
-		s.MTU = 9000
+	if s.MTU < MinMTU || s.MTU > MaxMTU {
+		s.MTU = DefaultMTU
 	}
 	if s.TestConcurrency < 1 || s.TestConcurrency > 50 {
 		s.TestConcurrency = 5

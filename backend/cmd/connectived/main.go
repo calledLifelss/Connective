@@ -1849,6 +1849,10 @@ func (d *Daemon) hUpdateSettings(p json.RawMessage) (any, error) {
 	if err := s.Conflict(); err != nil {
 		return nil, err
 	}
+	// Reject an out-of-range MTU instead of silently normalizing it.
+	if err := s.ValidateMTU(); err != nil {
+		return nil, err
+	}
 	// Split-app input errors surface before Validate (which would
 	// silently drop/truncate them and pretend the update succeeded).
 	if err := checkSplitApps(s.SplitApps); err != nil {

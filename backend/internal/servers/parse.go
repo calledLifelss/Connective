@@ -71,6 +71,7 @@ func parseVLESS(link string) (*Server, error) {
 	s.Host = q.Get("host")
 	s.ServiceName = q.Get("serviceName")
 	s.ALPN = q.Get("alpn")
+	s.Remark = remarkOf(u)
 	s.Name = displayName(u)
 	s.Normalize()
 	if err := s.Validate(); err != nil {
@@ -112,6 +113,7 @@ func parseTrojan(link string) (*Server, error) {
 	s.Host = q.Get("host")
 	s.ServiceName = q.Get("serviceName")
 	s.ALPN = q.Get("alpn")
+	s.Remark = remarkOf(u)
 	s.Name = displayName(u)
 	s.Normalize()
 	if err := s.Validate(); err != nil {
@@ -153,6 +155,7 @@ func parseVMess(link string) (*Server, error) {
 	}
 	s := &Server{Protocol: ProtocolVMess}
 	s.Name = v.PS
+	s.Remark = v.PS
 	s.Address = v.Add
 	port, err := anyPort(v.Port)
 	if err != nil {
@@ -246,8 +249,11 @@ func parseShadowsocks(link string) (*Server, error) {
 	}
 	if s.Name == "" {
 		s.Name = host
-	} else if decoded, err := url.PathUnescape(name); err == nil {
-		s.Name = decoded
+	} else {
+		if decoded, err := url.PathUnescape(name); err == nil {
+			s.Name = decoded
+		}
+		s.Remark = s.Name
 	}
 	s.Normalize()
 	if err := s.Validate(); err != nil {
@@ -272,12 +278,21 @@ func splitHostPort(hostport string) (string, int, error) {
 	return host, port, nil
 }
 
+// remarkOf returns the link fragment (provider remark) verbatim, including
+// flag/⭐/♾️ markers, or "" when the link carries no remark.
+func remarkOf(u *url.URL) string {
+	if u.Fragment == "" {
+		return ""
+	}
+	if name, err := url.PathUnescape(u.Fragment); err == nil {
+		return name
+	}
+	return u.Fragment
+}
+
 func displayName(u *url.URL) string {
-	if u.Fragment != "" {
-		if name, err := url.PathUnescape(u.Fragment); err == nil {
-			return name
-		}
-		return u.Fragment
+	if remark := remarkOf(u); remark != "" {
+		return remark
 	}
 	return u.Hostname()
 }

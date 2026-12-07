@@ -1506,6 +1506,11 @@ func (e *Engine) updateSettings(payloadJSON string) (string, error) {
 	if err := next.Conflict(); err != nil {
 		return "", err
 	}
+	// Reject an out-of-range MTU instead of silently normalizing it: an
+	// invalid value must never reach the generated tunnel config.
+	if err := next.ValidateMTU(); err != nil {
+		return "", err
+	}
 	next.Validate()
 	// Normalize split entries to Android package names; desktop exe
 	// basenames are dropped (loudly) instead of corrupting the tun

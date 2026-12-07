@@ -67,8 +67,13 @@ const (
 // edits) are preserved. See subscriptions.Merge.
 type Server struct {
 	// Identity.
-	ID             string `json:"id"`
-	Name           string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Remark is the subscription link fragment (the provider's server
+	// remark), preserved verbatim including flag/⭐/♾️ markers. Name keeps
+	// the historical full label (custom remark or address fallback); the
+	// UI prefers Remark so a hostname never replaces a real remark.
+	Remark         string `json:"remark,omitempty"`
 	SubscriptionID string `json:"subscriptionId,omitempty"`
 
 	// Endpoint.
@@ -110,12 +115,20 @@ type Server struct {
 	Health    Health    `json:"health"`
 }
 
-// DisplayName returns the user-visible name, preferring a custom name.
+// DisplayName returns the user-visible name: the local custom name, then
+// the subscription remark exactly as the provider sent it, then the stored
+// name, and finally the endpoint host when no remark exists.
 func (s *Server) DisplayName() string {
 	if s.CustomName != "" {
 		return s.CustomName
 	}
-	return s.Name
+	if s.Remark != "" {
+		return s.Remark
+	}
+	if s.Name != "" {
+		return s.Name
+	}
+	return s.Address
 }
 
 // Tested reports whether the server has ever produced a test result.
