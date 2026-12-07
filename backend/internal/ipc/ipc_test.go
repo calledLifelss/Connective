@@ -45,6 +45,34 @@ func TestPing(t *testing.T) {
 	}
 }
 
+func TestClientCountCallback(t *testing.T) {
+	s, path := testServer(t)
+	counts := make(chan int, 4)
+	s.SetOnClientsChanged(func(n int) { counts <- n })
+	c, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := <-counts; n != 1 {
+		t.Fatalf("connect count = %d, want 1", n)
+	}
+	if s.ClientCount() != 1 {
+		t.Fatalf("ClientCount = %d, want 1", s.ClientCount())
+	}
+	c.Close()
+	select {
+	case n := <-counts:
+		if n != 0 {
+			t.Fatalf("disconnect count = %d, want 0", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no disconnect callback")
+	}
+	if s.ClientCount() != 0 {
+		t.Fatalf("ClientCount = %d, want 0", s.ClientCount())
+	}
+}
+
 func TestErrors(t *testing.T) {
 	_, path := testServer(t)
 	c, err := Dial(path)

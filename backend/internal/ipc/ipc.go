@@ -75,6 +75,11 @@ const (
 	MethodAuthStatus = "auth.status"
 	MethodAuthSet    = "auth.set"
 	MethodAuthClear  = "auth.clear"
+
+	// MethodShutdown asks the daemon to tear down the tunnel and exit.
+	// Used by the desktop quit routine; the last-client safety net is
+	// the fallback when the UI crashes or is killed.
+	MethodShutdown = "daemon.shutdown"
 )
 
 // Event names (backend to UI broadcasts).
@@ -107,6 +112,11 @@ type Server struct {
 	mu       sync.Mutex
 	handlers map[string]Handler
 	subs     map[*conn]struct{}
+	// onClients reports the live client count after every connect or
+	// disconnect. The daemon uses it to shut down after its last client
+	// leaves (frontend quit, crash or kill -9), so no tunnel survives a
+	// dead UI.
+	onClients func(int)
 
 	listener net.Listener
 	quit     chan struct{}
@@ -125,6 +135,32 @@ func (s *Server) Handle(method string, h Handler) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.handlers[method] = h
+}
+
+// SetOnClientsChanged registers a callback invoked with the live client
+// count whenever a connection is accepted or torn down. The callback runs
+// outside the server lock, so it may call ClientCount.
+func (s *Server) SetOnClientsChanged(fn func(int)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onClients = fn
+}
+
+// ClientCount reports the number of live IPC connections.
+func (s *Server) ClientCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subs)
+}
+
+func (s *Server) notifyClients() {
+	s.mu.Lock()
+	n := len(s.subs)
+	fn := s.onClients
+	s.mu.Unlock()
+	if fn != nil {
+		fn(n)
+	}
 }
 
 // Serve accepts connections on l until Close.
@@ -215,6 +251,7 @@ func (s *Server) serveConn(nc net.Conn) {
 	s.mu.Lock()
 	s.subs[c] = struct{}{}
 	s.mu.Unlock()
+	s.notifyClients()
 	defer func() {
 		s.mu.Lock()
 		delete(s.subs, c)
@@ -223,6 +260,7 @@ func (s *Server) serveConn(nc net.Conn) {
 		c.wg.Wait()
 		close(c.send)
 		nc.Close()
+		s.notifyClients()
 	}()
 
 	go func() {

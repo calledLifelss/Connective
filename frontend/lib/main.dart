@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
-import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'models/connection_state.dart';
@@ -97,27 +98,17 @@ Future<void> _bootBackend(AppStore store) async {
       'Could not reach connectived. Start the backend and restart.';
 }
 
-/// Desktop integration: tray, window behavior, owned-close (closing
-/// the window quits the app). Runs only in the real app, never in
-/// widget tests.
+/// Desktop integration: window behavior and owned-close. Runs only in
+/// the real app, never in widget tests.
 Future<void> _initDesktop(AppStore store) async {
   try {
     await windowManager.ensureInitialized();
     await windowManager.setTitle('Connective');
     await windowManager.setMinimumSize(const Size(900, 620));
-    // Own the close gesture so closing the window (X button or the
-    // taskbar entry's Close) runs the real shutdown path. Without
-    // this, the window was destroyed while the tray kept the process
-    // alive — a zombie with no way back.
+    // Own the close gesture so closing the window (X button, Alt+F4 or
+    // the taskbar entry's Close) runs the real shutdown path instead of
+    // destroying the window and orphaning the daemon.
     await windowManager.setPreventClose(true);
-    // tray_manager needs .ico on Windows, .png elsewhere.
-    await trayManager
-        .setIcon(Platform.isWindows ? 'assets/tray.ico' : 'assets/tray.png');
-    await trayManager.setToolTip('Connective');
-    await trayManager.setContextMenu(Menu(items: [
-      MenuItem(key: 'show', label: 'Show'),
-      MenuItem(key: 'quit', label: 'Quit'),
-    ]));
     launchAtStartup.setup(
       appName: 'connective',
       appPath: Platform.resolvedExecutable,
@@ -137,10 +128,19 @@ class ConnectiveApp extends StatefulWidget {
   State<ConnectiveApp> createState() => _ConnectiveAppState();
 }
 
-class _ConnectiveAppState extends State<ConnectiveApp>
-    with TrayListener, WindowListener {
+class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
   int _index = 0;
   bool _authDialogOpen = false;
+
+  /// True once the single quit routine started. Every close gesture (X,
+  /// Alt+F4, Ctrl+Q, SIGTERM/INT/HUP) funnels into [_quit], which runs
+  /// exactly once and exits the process.
+  bool _closing = false;
+
+  /// OS signal subscriptions (logout / kill / session teardown). They
+  /// route through the same quit routine so the tunnel never outlives
+  /// the UI.
+  final List<StreamSubscription<ProcessSignal>> _signalSubs = [];
 
   /// Root navigator key: dialogs must be shown from the Navigator's
   /// context (inside MaterialApp), never from this State's own context,
@@ -154,15 +154,29 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     super.initState();
     widget.store.quitApp = _quit;
     widget.store.addListener(_onStoreChanged);
-    trayManager.addListener(this);
     windowManager.addListener(this);
+    // A logout, `kill` or session teardown must take the tunnel down
+    // with the UI, not leave connectived orphaned.
+    for (final sig in const [
+      ProcessSignal.sigterm,
+      ProcessSignal.sigint,
+      ProcessSignal.sighup,
+    ]) {
+      try {
+        _signalSubs.add(sig.watch().listen((_) => _quit()));
+      } catch (_) {
+        // Windows only supports a subset of signals.
+      }
+    }
   }
 
   @override
   void dispose() {
+    for (final s in _signalSubs) {
+      s.cancel();
+    }
     widget.store.quitApp = null;
     widget.store.removeListener(_onStoreChanged);
-    trayManager.removeListener(this);
     windowManager.removeListener(this);
     // NOTE: the store is injected (owned by main/test), never disposed here.
     super.dispose();
@@ -211,26 +225,51 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     }
   }
 
-  @override
-  void onTrayIconMouseDown() => windowManager.show();
-
-  @override
-  void onTrayMenuItemClick(MenuItem menuItem) {
-    if (menuItem.key == 'show') windowManager.show();
-    if (menuItem.key == 'quit') _quit();
-  }
-
+  /// The single desktop quit routine. Shows a non-interactive
+  /// "Closing…" state, asks the daemon to tear down and exit, waits for
+  /// the socket to disappear, and force-stops it if the graceful path
+  /// stalls. Capped at ~10 seconds so a wedged helper can never block
+  /// quitting forever.
   Future<void> _quit() async {
+    if (_closing) return;
+    _closing = true;
+    if (mounted) setState(() {});
+    // Let the closing frame paint before any teardown work.
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    final store = widget.store;
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+
+    try {
+      await store.client
+          .call('daemon.shutdown')
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Daemon already gone or busy; the safety net still covers it.
+    }
+    try {
+      await store.client.close();
+    } catch (_) {}
+
+    final sock = BackendLauncher.socketPath();
+    while (DateTime.now().isBefore(deadline)) {
+      if (!await BackendLauncher.socketAlive(sock)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (await BackendLauncher.socketAlive(sock)) {
+      // Graceful shutdown stalled (elevated core, stuck helper): stop the
+      // daemon by pid, then SIGKILL as the last resort.
+      await widget.launcher?.forceStop();
+    }
     await widget.launcher?.stopOwned();
     exit(0);
   }
 
   @override
   void onWindowClose() async {
-    // Closing the window (X or the taskbar entry's Close) quits the
-    // app fully: the owned backend is stopped, the VPN goes down with
-    // it, and the process exits — no invisible zombie. Use the window's
-    // minimize button to keep it running in the tray instead.
+    // Closing the window (X, Alt+F4 or the taskbar entry's Close) quits
+    // the app fully: the tunnel and daemon go down with it. Minimize
+    // stays an ordinary minimize — there is no tray or hidden mode.
     await _quit();
   }
 
@@ -268,18 +307,32 @@ class _ConnectiveAppState extends State<ConnectiveApp>
           themeAnimationDuration: ConnectiveMotion.themeSwitch,
           themeAnimationCurve: ConnectiveMotion.standard,
           debugShowCheckedModeBanner: false,
-          home: Scaffold(
-            body: Row(
-              children: [
-                _Sidebar(
-                  store: widget.store,
-                  index: _index,
-                  onSelect: (i) => setState(() => _index = i),
-                ),
-                Expanded(
-                  child: _ScreenSwitcher(index: _index, pages: pages),
-                ),
-              ],
+          home: Focus(
+            autofocus: true,
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.keyQ, control: true):
+                    _quit,
+              },
+              child: Stack(
+                children: [
+                  Scaffold(
+                    body: Row(
+                      children: [
+                        _Sidebar(
+                          store: widget.store,
+                          index: _index,
+                          onSelect: (i) => setState(() => _index = i),
+                        ),
+                        Expanded(
+                          child: _ScreenSwitcher(index: _index, pages: pages),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_closing) const _ClosingOverlay(),
+                ],
+              ),
             ),
           ),
         );
@@ -406,6 +459,39 @@ class _ScreenSwitcherState extends State<_ScreenSwitcher>
               child: Offstage(offstage: true, child: widget.pages[i]),
             ),
       ],
+    );
+  }
+}
+
+/// Non-interactive shutdown veil: the window stays visible while the
+/// tunnel is torn down, but nothing can be clicked. Deliberately plain —
+/// no spinner that implies an indefinite wait; the quit path is capped.
+class _ClosingOverlay extends StatelessWidget {
+  const _ClosingOverlay();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Positioned.fill(
+      child: AbsorbPointer(
+        child: ColoredBox(
+          color: t.scrim,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: ConnectiveTheme.s24,
+                vertical: ConnectiveTheme.s16,
+              ),
+              decoration: BoxDecoration(
+                color: t.surface,
+                borderRadius: BorderRadius.circular(ConnectiveTheme.rLg),
+                border: Border.all(color: t.border, width: 1),
+              ),
+              child: Text('Closing…', style: t.body),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

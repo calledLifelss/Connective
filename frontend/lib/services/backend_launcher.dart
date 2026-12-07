@@ -77,6 +77,72 @@ class BackendLauncher {
     }
   }
 
+  /// Pid file the daemon writes next to its socket. Lets us stop an
+  /// adopted daemon (one this process did not spawn) when the graceful
+  /// IPC shutdown stalls.
+  static String pidPath() => '${socketPath()}.pid';
+
+  int? _readDaemonPid() {
+    try {
+      final f = File(pidPath());
+      if (!f.existsSync()) return null;
+      final pid = int.tryParse(f.readAsStringSync().trim());
+      if (pid == null || pid <= 0) return null;
+      // Guard against pid reuse: on Linux confirm the target really is
+      // connectived before signalling it.
+      if (!Platform.isWindows) {
+        try {
+          final cmd = File('/proc/$pid/cmdline').readAsStringSync();
+          if (!cmd.contains('connectived')) return null;
+        } catch (_) {
+          return null;
+        }
+      }
+      return pid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Force-stop the daemon that answers [socketPath]: SIGTERM, wait for
+  /// the socket to close, then SIGKILL. Never touches a process that is
+  /// not connectived.
+  Future<void> forceStop() async {
+    final pid = _readDaemonPid();
+    final sock = socketPath();
+    if (pid != null) {
+      try {
+        Process.killPid(pid, ProcessSignal.sigterm);
+      } catch (_) {}
+      for (var i = 0; i < 30; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (!await socketAlive(sock)) return;
+      }
+      try {
+        Process.killPid(pid, ProcessSignal.sigkill);
+      } catch (_) {
+        try {
+          Process.killPid(pid);
+        } catch (_) {}
+      }
+    }
+    // Owned child fallback (pid file missing or unreadable).
+    final c = _child;
+    if (c != null) {
+      try {
+        c.kill(ProcessSignal.sigkill);
+      } catch (_) {
+        try {
+          c.kill();
+        } catch (_) {}
+      }
+    }
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (!await socketAlive(sock)) return;
+    }
+  }
+
   /// Ensure a daemon answers; spawn one if needed. Returns true when the
   /// socket answers afterwards.
   ///
@@ -88,6 +154,9 @@ class BackendLauncher {
     if (Platform.isAndroid) return true;
     final sock = socketPath();
     if (await socketAlive(sock)) return true;
+    // Stale endpoint from a crashed daemon: remove it so the fresh spawn
+    // can bind, and never spawn a second daemon while one is alive.
+    _cleanupStaleEndpoint(sock);
     final bin = resolveBackend(explicitPath);
     if (bin == null) return false;
     try {
@@ -101,6 +170,29 @@ class BackendLauncher {
       if (await socketAlive(sock)) return true;
     }
     return await socketAlive(sock);
+  }
+
+  /// Remove a dead socket/pid pair left by a crashed daemon. A live
+  /// daemon is never touched (socketAlive was checked by the caller).
+  void _cleanupStaleEndpoint(String sock) {
+    try {
+      final pid = _readDaemonPid();
+      if (pid != null) {
+        // A running connectived that owns this pid but whose socket is
+        // dead is broken; terminate it so we don't spawn a duplicate.
+        try {
+          Process.killPid(pid, ProcessSignal.sigterm);
+        } catch (_) {}
+      }
+    } catch (_) {}
+    try {
+      final s = File(sock);
+      if (s.existsSync()) s.deleteSync();
+    } catch (_) {}
+    try {
+      final p = File(pidPath());
+      if (p.existsSync()) p.deleteSync();
+    } catch (_) {}
   }
 
   /// Stop a daemon WE started (never touch foreign ones).

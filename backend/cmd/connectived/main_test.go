@@ -628,3 +628,49 @@ func TestVerifyOutboundRejectsDeadPath(t *testing.T) {
 		t.Fatalf("dead path error = %v, want errPathDown", err)
 	}
 }
+
+// daemon.shutdown must request process exit; the UI's quit path depends
+// on it, and the last-client safety net covers a crashed/killed UI.
+func TestShutdownMethodRequestsExit(t *testing.T) {
+	d := testDaemon(t)
+	d.shutdownCh = make(chan struct{})
+	if _, err := d.hShutdown(nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-d.shutdownCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("daemon.shutdown did not request exit")
+	}
+}
+
+func TestLastClientSafetyNet(t *testing.T) {
+	old := lastClientGrace
+	lastClientGrace = 50 * time.Millisecond
+	defer func() { lastClientGrace = old }()
+
+	d := testDaemon(t)
+	d.shutdownCh = make(chan struct{})
+	d.onClientsChanged(1) // UI attaches
+	d.onClientsChanged(0) // UI quits/crashes
+	select {
+	case <-d.shutdownCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("daemon did not shut down after the last client left")
+	}
+}
+
+func TestNoClientDaemonStaysUp(t *testing.T) {
+	old := lastClientGrace
+	lastClientGrace = 30 * time.Millisecond
+	defer func() { lastClientGrace = old }()
+
+	d := testDaemon(t)
+	d.shutdownCh = make(chan struct{})
+	d.onClientsChanged(0) // manual start: never had a client
+	select {
+	case <-d.shutdownCh:
+		t.Fatal("a daemon that never had a client must not exit")
+	case <-time.After(150 * time.Millisecond):
+	}
+}

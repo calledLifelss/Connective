@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -102,6 +103,16 @@ type Daemon struct {
 	auth *platform.SessionAuth
 
 	ipc *ipc.Server
+
+	// Shutdown coordination. shutdownCh closes exactly once (IPC
+	// daemon.shutdown, signal, or last-client safety net); run() then
+	// tears the tunnel down and exits. The client bookkeeping lets the
+	// daemon outlive a crashed UI only by the short grace period.
+	shutdownCh   chan struct{}
+	shutdownOnce sync.Once
+	clientMu     sync.Mutex
+	hadClient    bool
+	graceTimer   *time.Timer
 }
 
 func main() {
@@ -141,6 +152,8 @@ func run() error {
 	// through d.ipc (a nil server panicked on the first boot after an
 	// update — result.json present, no recover anywhere in the daemon).
 	d.ipc = ipc.NewServer()
+	d.shutdownCh = make(chan struct{})
+	d.ipc.SetOnClientsChanged(d.onClientsChanged)
 	d.initUpdates()
 	d.registerHandlers()
 
@@ -154,6 +167,12 @@ func run() error {
 		return fmt.Errorf("listen %s: %w", sockPath, err)
 	}
 	os.Chmod(sockPath, 0o600)
+	// A pid file next to the socket lets the UI force-stop an adopted
+	// daemon (one it did not spawn) if the graceful IPC shutdown stalls.
+	pidPath := sockPath + ".pid"
+	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		log.Warn("could not write pid file %s: %v", pidPath, err)
+	}
 	go d.ipc.Serve(l)
 	log.Info("connectived listening on %s", sockPath)
 	d.machine.Subscribe(func(e connection.Event) {
@@ -171,13 +190,77 @@ func run() error {
 	}
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
-	log.Info("connectived shutting down")
-	if d.machine.Connected() {
-		_ = d.disconnect("shutdown")
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	select {
+	case s := <-sig:
+		log.Info("connectived shutting down (%s)", s)
+	case <-d.shutdownCh:
+		log.Info("connectived shutting down (ipc)")
 	}
-	return d.ipc.Close()
+	d.shutdownTunnel()
+	closeErr := d.ipc.Close()
+	// Remove the endpoint last so a concurrent UI connect sees a closed
+	// socket rather than a stale path that will never answer.
+	os.Remove(pidPath)
+	os.Remove(sockPath)
+	return closeErr
+}
+
+// onClientsChanged is the IPC server's client-count callback. Once a UI
+// has attached, the daemon exits shortly after the last client leaves:
+// that covers a clean quit, a crash and `kill -9` without leaving an
+// orphan tunnel behind. A daemon that never had a client (manual start)
+// keeps running until a signal.
+func (d *Daemon) onClientsChanged(n int) {
+	d.clientMu.Lock()
+	defer d.clientMu.Unlock()
+	if n > 0 {
+		d.hadClient = true
+		if d.graceTimer != nil {
+			d.graceTimer.Stop()
+			d.graceTimer = nil
+		}
+		return
+	}
+	if !d.hadClient || d.graceTimer != nil {
+		return
+	}
+	// Short grace: a UI restart may reconnect, and an in-flight
+	// shutdown request still needs its response written.
+	d.graceTimer = time.AfterFunc(lastClientGrace, func() {
+		if d.ipc.ClientCount() == 0 {
+			d.log.Info("last IPC client disconnected; shutting down")
+			d.requestShutdown()
+		}
+	})
+}
+
+// lastClientGrace is how long the daemon survives without any IPC client.
+var lastClientGrace = 3 * time.Second
+
+// requestShutdown closes the shutdown channel exactly once.
+func (d *Daemon) requestShutdown() {
+	d.shutdownOnce.Do(func() {
+		if d.shutdownCh == nil {
+			d.shutdownCh = make(chan struct{})
+		}
+		close(d.shutdownCh)
+	})
+}
+
+// shutdownTunnel tears down everything the daemon owns regardless of the
+// state machine's current phase: monitors, core, TUN/routes, kill-switch
+// nftables and DNS state. It is idempotent and safe to call from any
+// state (disconnected, connecting, connected, error).
+func (d *Daemon) shutdownTunnel() {
+	d.connMu.Lock()
+	defer d.connMu.Unlock()
+	d.stopMonitors()
+	d.stopCore()
+	d.cleanupApplied()
+	if d.machine.State() != connection.StDisconnected {
+		d.machine.Reset("shutdown")
+	}
 }
 
 func (d *Daemon) loadState() {
@@ -1660,6 +1743,15 @@ func (d *Daemon) registerHandlers() {
 	d.ipc.Handle(ipc.MethodAuthStatus, d.hAuthStatus)
 	d.ipc.Handle(ipc.MethodAuthSet, d.hAuthSet)
 	d.ipc.Handle(ipc.MethodAuthClear, d.hAuthClear)
+	d.ipc.Handle(ipc.MethodShutdown, d.hShutdown)
+}
+
+// hShutdown is the desktop quit path: acknowledge, then tear down the
+// tunnel and exit from run(). Deferring by a moment lets this response
+// reach the UI before the socket closes.
+func (d *Daemon) hShutdown(json.RawMessage) (any, error) {
+	time.AfterFunc(150*time.Millisecond, d.requestShutdown)
+	return map[string]any{"ok": true}, nil
 }
 
 // --- session elevation (auth.*) ---
