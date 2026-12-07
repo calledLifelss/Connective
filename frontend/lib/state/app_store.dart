@@ -135,6 +135,7 @@ class AppStore extends ChangeNotifier {
   StreamSubscription<Map<String, dynamic>>? _events;
   Timer? _uiSaveDebounce;
   bool _disposed = false;
+  Future<void>? _connectFuture;
 
   @override
   void notifyListeners() {
@@ -449,13 +450,24 @@ class AppStore extends ChangeNotifier {
   /// Connect the socket, attach events, load everything.
   Future<void> boot(String socketPath) async {
     _socketPath = socketPath;
-    await client.connect(socketPath);
+    await _ensureConnected(socketPath);
     _backendAlive = true;
     attachEvents();
     await refreshAll();
     await loadUiState();
     await refreshLogs();
     await refreshUpdateStatus();
+  }
+
+  /// Single-flight connect: one IPC connection at a time, never parallel.
+  Future<void> _ensureConnected(String socketPath) {
+    final inFlight = _connectFuture;
+    if (inFlight != null) return inFlight;
+    final f = client.connect(socketPath);
+    _connectFuture = f;
+    return f.whenComplete(() {
+      if (identical(_connectFuture, f)) _connectFuture = null;
+    });
   }
 
   void attachEvents() {
@@ -744,7 +756,7 @@ class AppStore extends ChangeNotifier {
             return;
           }
         }
-        await client.connect(sock);
+        await _ensureConnected(sock);
         attachEvents();
         await refreshAll();
         _stayDeadIfRefreshFailed();

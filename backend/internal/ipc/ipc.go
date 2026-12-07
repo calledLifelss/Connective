@@ -249,6 +249,16 @@ func (s *Server) serveConn(nc net.Conn) {
 	defer s.wg.Done()
 	c := &conn{net: nc, send: make(chan Message, 256), done: make(chan struct{})}
 	s.mu.Lock()
+	if len(s.subs) > 0 {
+		s.mu.Unlock()
+		msg := Message{V: Version, Error: "already connected: another client is controlling this daemon"}
+		raw, _ := json.Marshal(msg)
+		raw = append(raw, '\n')
+		_ = nc.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_, _ = nc.Write(raw)
+		nc.Close()
+		return
+	}
 	s.subs[c] = struct{}{}
 	s.mu.Unlock()
 	s.notifyClients()
