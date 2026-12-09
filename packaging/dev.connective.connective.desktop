@@ -6,5 +6,5 @@ Icon=connective
 Terminal=false
 Type=Application
 Categories=Network;Security;
-StartupWMClass=connective
+StartupWMClass=dev.connective.connective
 Keywords=vpn;proxy;sing-box;

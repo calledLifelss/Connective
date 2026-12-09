@@ -7,19 +7,25 @@ URL:            https://github.com/connective/connective
 Source0:        %{name}-%{version}.tar.gz
 
 BuildArch:      x86_64
+BuildRequires:  patchelf
 # Prebuilt binaries (flutter AOT, Go, upstream sing-box): no debuginfo.
 %global debug_package %{nil}
 Requires:       gtk3
-Requires:       systemd-libs
-# Tray support (ayatana indicator on modern Plasma/GNOME).
-Requires:       libayatana-appindicator-gtk3
+# Runtime tools the privileged helper and updater shell out to; the
+# RPM must not install "successfully" on a system where connect then
+# fails for lack of nft/ip/sudo/pkexec.
+Requires:       sudo
+Requires:       polkit
+Requires:       iproute
+Requires:       nftables
 
 %description
 Connective is a production-grade desktop VPN/proxy client: a Flutter UI
 driving a Go backend over local IPC, supervising sing-box for proxying,
 TUN, routing and DNS. Linux-first (Fedora/KDE/Wayland); the UI never
 runs as root — privileged TUN/firewall operations go through a small
-polkit-authorized helper.
+helper elevated with the user's own sudo password (asked once per
+session in the app), and in-app updates elevate via polkit (pkexec).
 
 Connective's own code is original. The bundled sing-box binary is
 GPLv3 (Sagernet) with an additional naming condition; see
@@ -58,15 +64,17 @@ done
 install -d %{buildroot}%{_bindir}
 ln -s /opt/connective/connective %{buildroot}%{_bindir}/connective
 
-install -D -m 644 packaging/connective.desktop \
-  %{buildroot}%{_datadir}/applications/connective.desktop
+# The desktop file basename must match the runner's GApplication ID
+# (dev.connective.connective) or Wayland app_id matching fails and the
+# shell shows a generic icon / broken window grouping.
+install -D -m 644 packaging/dev.connective.connective.desktop \
+  %{buildroot}%{_datadir}/applications/dev.connective.connective.desktop
 for s in 16 32 48 64 128 256; do
   install -D -m 644 packaging/icons/connective-$s.png \
     %{buildroot}%{_datadir}/icons/hicolor/${s}x${s}/apps/connective.png
 done
-# Master artwork (user-approved ConnectiveIcon.jpg).
-install -D -m 644 packaging/icons/connective.jpg \
-  %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/connective-master.jpg
+# (connective.svg is placeholder artwork — deliberately not installed;
+# it would shadow the approved PNG set in icon lookups.)
 
 install -d %{buildroot}%{_licensedir}/%{name}
 install -m 644 packaging/THIRD_PARTY_NOTICES.md \
@@ -79,9 +87,8 @@ install -m 644 packaging/LICENSE.GPLv3 \
 %files
 /opt/connective/
 /usr/bin/connective
-%{_datadir}/applications/connective.desktop
+%{_datadir}/applications/dev.connective.connective.desktop
 %{_datadir}/icons/hicolor/*/apps/connective.*
-%{_datadir}/icons/hicolor/256x256/apps/connective-master.jpg
 %license %{_licensedir}/%{name}/THIRD_PARTY_NOTICES.md
 %license %{_licensedir}/%{name}/LICENSE.sing-box
 %license %{_licensedir}/%{name}/LICENSE.GPLv3
