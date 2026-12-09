@@ -30,7 +30,8 @@ SSH_PORT="${VM_SSH_PORT:-2222}"
 
 qemu_base() {
     qemu-system-x86_64 \
-        -machine q35 \
+        -machine q35,accel=kvm \
+        -accel kvm \
         -cpu host \
         -m "$RAM" -smp "$SMP" \
         -drive "file=$DISK,format=qcow2,if=ide,index=0" \
@@ -171,8 +172,10 @@ EOF
 }
 
 ssh_guest() {
-    ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o ConnectTimeout=5 -p "$SSH_PORT" "tester@127.0.0.1" "$@"
+    # Password auth via sshpass (guest password is $TESTER_PASS).
+    sshpass -p "$TESTER_PASS" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=5 -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+        -p "$SSH_PORT" "tester@127.0.0.1" "$@"
 }
 
 cmd_install() {
