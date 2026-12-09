@@ -30,7 +30,7 @@ SSH_PORT="${VM_SSH_PORT:-2222}"
 
 qemu_base() {
     qemu-system-x86_64 \
-        -machine q35,accel=kvm \
+        -machine q35 \
         -accel kvm \
         -cpu host \
         -m "$RAM" -smp "$SMP" \
