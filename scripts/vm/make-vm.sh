@@ -7,10 +7,16 @@
 #   ./scripts/vm/make-vm.sh stop                    # ACPI shutdown
 #   ./scripts/vm/make-vm.sh ssh                     # ssh into the guest
 #
-# Requirements: qemu-kvm, qemu-img, mtools (mformat/mcopy), openssh client.
-# BIOS boot (SeaBIOS): target image is Tiny11-style patched ISOs or
-# Win10 ISOs. Stock Windows 11 needs UEFI+TPM2 (OVMF + swtpm) — not
-# wired here; use the LTSC eval or Tiny image for this harness.
+# UEFI boot (OVMF pflash): the ISO is patched in place with
+# autounattend.xml via xorriso (boot images replayed verbatim), so
+# setup finds the answer file on the install media itself. Disk is
+# left to setup's GPT auto-layout (no DiskConfiguration block).
+# Tiny/Lite images bypass the TPM check themselves; if swtpm is
+# present it is started and attached so stock Win11 eval ISOs pass
+# the hardware check too.
+#
+# Requirements: qemu-kvm, qemu-img, xorriso, openssh client, sshpass,
+# socat, edk2-ovmf (OVMF_CODE.fd/OVMF_VARS.fd under /usr/share/OVMF).
 #
 # Guest: user `tester`, password $TESTER_PASS (default below; change
 # it — this VM is throwaway, delete ~/vm-win10 when done).
@@ -20,29 +26,66 @@ set -euo pipefail
 
 VM_DIR="${VM_DIR:-$HOME/vm-win10}"
 DISK="$VM_DIR/disk.qcow2"
-FLOPPY="$VM_DIR/autounattend.img"
+PATCHED_ISO="$VM_DIR/win-patched.iso"
 MON="$VM_DIR/monitor.sock"
 PIDFILE="$VM_DIR/qemu.pid"
+OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE.fd}"
+OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS.fd}"
+OVMF_VARS="$VM_DIR/OVMF_VARS.fd"
 TESTER_PASS="${TESTER_PASS:-Windows-Test-1!}"
 RAM="${VM_RAM:-6144}"
 SMP="${VM_SMP:-4}"
 SSH_PORT="${VM_SSH_PORT:-2222}"
+TPM_SOCK="$VM_DIR/tpm.sock"
+TPM_CTRL="$VM_DIR/tpmctrl.sock"
+TPM_STATE="$VM_DIR/tpmstate"
+TPM_PIDFILE="$VM_DIR/swtpm.pid"
 
-qemu_base() {
-    qemu-system-x86_64 \
-        -machine q35 \
-        -accel kvm \
-        -cpu host \
-        -m "$RAM" -smp "$SMP" \
-        -drive "file=$DISK,format=qcow2,if=ide,index=0" \
-        -drive "file=$FLOPPY,format=raw,if=floppy,index=0" \
-        -nic "user,hostfwd=tcp::${SSH_PORT}-:22" \
-        -usb -device usb-tablet \
-        -monitor "unix:$MON,server,nowait" \
-        -pidfile "$PIDFILE"
+ensure_vars() {
+    mkdir -p "$VM_DIR"
+    if [ ! -f "$OVMF_VARS" ]; then
+        cp "$OVMF_VARS_TEMPLATE" "$OVMF_VARS"
+    fi
 }
 
-make_floppy() {
+start_tpm() {
+    # Optional: attach an emulated TPM 2.0 when swtpm is available.
+    # Lite/Tiny images bypass the check anyway; stock Win11 needs it.
+    if [ -S "$TPM_SOCK" ]; then return 0; fi
+    command -v swtpm >/dev/null || return 1
+    mkdir -p "$TPM_STATE"
+    swtpm socket --tpmstate dir="$TPM_STATE" \
+        --server type=unixio,path="$TPM_SOCK" \
+        --ctrl type=unixio,path="$TPM_CTRL" \
+        --tpm2 --daemon --pidfile "$TPM_PIDFILE" 2>/dev/null || return 1
+    sleep 1
+    [ -S "$TPM_SOCK" ]
+}
+
+qemu_base() {
+    ensure_vars
+    local args=(
+        -machine q35
+        -accel kvm
+        -cpu host
+        -m "$RAM" -smp "$SMP"
+        -drive "file=$DISK,format=qcow2,if=ide,index=0"
+        -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE"
+        -drive "if=pflash,format=raw,file=$OVMF_VARS"
+        -nic "user,hostfwd=tcp::${SSH_PORT}-:22"
+        -usb -device usb-tablet
+        -monitor "unix:$MON,server,nowait"
+        -pidfile "$PIDFILE"
+    )
+    if start_tpm; then
+        args+=( -chardev "socket,id=chrtpm,path=$TPM_SOCK"
+                -tpmdev "emulator,id=tpm0,chardev=chrtpm"
+                -device "tpm-tis,tpmdev=tpm0" )
+    fi
+    qemu-system-x86_64 "${args[@]}"
+}
+
+make_answer() {
     mkdir -p "$VM_DIR"
     local xml="$VM_DIR/autounattend.xml"
     cat > "$xml" <<EOF
@@ -50,23 +93,6 @@ make_floppy() {
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">
     <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-      <DiskConfiguration>
-        <Disk>
-          <DiskID>0</DiskID>
-          <WillWipeDisk>true</WillWipeDisk>
-          <CreatePartitions>
-            <CreatePartition wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
-              <Order>1</Order><Type>Primary</Type><Extend>true</Extend>
-            </CreatePartition>
-          </CreatePartitions>
-          <ModifyPartitions>
-            <ModifyPartition wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
-              <Order>1</Order><PartitionID>1</PartitionID>
-              <Label>Windows</Label><Format>NTFS</Format><Letter>C</Letter>
-            </ModifyPartition>
-          </ModifyPartitions>
-        </Disk>
-      </DiskConfiguration>
       <ImageInstall>
         <OSImage>
           <InstallFrom>
@@ -131,7 +157,7 @@ make_floppy() {
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
           <Order>1</Order>
-          <Description>Admins get no UAC consent prompt in the VM (token is already elevated; the prompt UI itself is stock Windows, not app code)</Description>
+          <Description>Admins get no UAC consent prompt in the VM (token already elevated; prompt UI is stock Windows, not app code)</Description>
           <CommandLine>reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f</CommandLine>
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
@@ -156,7 +182,7 @@ make_floppy() {
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
           <Order>6</Order>
-          <Description>Clean default-apps nags irrelevant to tests</Description>
+          <Description>Silence content-delivery nags irrelevant to tests</Description>
           <CommandLine>reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v SubscribedContent-338393Enabled /t REG_DWORD /d 0 /f</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
@@ -164,11 +190,18 @@ make_floppy() {
   </settings>
 </unattend>
 EOF
-    rm -f "$FLOPPY"
-    dd if=/dev/zero of="$FLOPPY" bs=512 count=2880 status=none
-    mformat -i "$FLOPPY" -f 1440 ::
-    mcopy -i "$FLOPPY" "$xml" ::autounattend.xml
-    echo "floppy ready: $FLOPPY (tester / $TESTER_PASS)"
+    echo "$xml"
+}
+
+patch_iso() {
+    local iso="$1" xml="$2"
+    command -v xorriso >/dev/null || { echo "xorriso missing: dnf install xorriso" >&2; exit 1; }
+    rm -f "$PATCHED_ISO"
+    xorriso -indev "$iso" -outdev "$PATCHED_ISO" \
+        -boot_image any replay \
+        -map "$xml" /autounattend.xml \
+        -commit >/dev/null 2>&1 || { echo "xorriso ISO patch failed" >&2; exit 1; }
+    echo "$PATCHED_ISO"
 }
 
 ssh_guest() {
@@ -181,18 +214,20 @@ ssh_guest() {
 cmd_install() {
     local iso="${1:?usage: make-vm.sh install <windows.iso>}"
     [ -f "$iso" ] || { echo "ISO not found: $iso" >&2; exit 1; }
-    command -v mformat >/dev/null || { echo "mtools missing: dnf install mtools" >&2; exit 1; }
+    [ -f "$OVMF_CODE" ] || { echo "OVMF_CODE not found at $OVMF_CODE (dnf install edk2-ovmf)" >&2; exit 1; }
     mkdir -p "$VM_DIR"
-    make_floppy
+    local xml patched
+    xml="$(make_answer)"
+    patched="$(patch_iso "$iso" "$xml")"
+    echo "patched ISO: $patched (tester / $TESTER_PASS)"
     if [ ! -f "$DISK" ]; then
         qemu-img create -f qcow2 "$DISK" 64G
     fi
-    echo "Installing from $iso — watch at VNC 127.0.0.1:5905 (virt-viewer / tigervncviewer)."
+    echo "Installing (UEFI) from patched ISO — watch at VNC 127.0.0.1:5905 (virt-viewer / tigervncviewer)."
     echo "Polling SSH for C:\\vm-ready.txt (up to 40 min)..."
     qemu_base \
-        -drive "file=$iso,format=raw,if=ide,index=2,readonly=on" \
-        -display vnc=127.0.0.1:5 \
-        -boot order=d &
+        -drive "file=$patched,format=raw,if=ide,index=2,readonly=on" \
+        -display vnc=127.0.0.1:5 &
     local qemu_pid=$!
     local deadline=$((SECONDS + 2400))
     while [ $SECONDS -lt $deadline ]; do
@@ -217,7 +252,6 @@ cmd_install() {
 
 cmd_run() {
     [ -f "$DISK" ] || { echo "no disk — run install first" >&2; exit 1; }
-    [ -f "$FLOPPY" ] || make_floppy
     qemu_base -display none -daemonize
     echo "VM booted (pid $(cat "$PIDFILE" 2>/dev/null)). SSH: $0 ssh"
 }
