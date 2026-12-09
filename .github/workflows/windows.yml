@@ -48,10 +48,19 @@ jobs:
         working-directory: backend
         shell: pwsh
         run: |
-          go vet ./...
-          if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
-          $bad = gofmt -l .
-          if ($bad) { throw "gofmt unformatted: $bad" }
+          # .gitattributes forces LF checkout (autocrlf=CRLF would make
+          # gofmt -l list every file). Diagnostics go out as ::error::
+          # so the failing detail is API-visible in annotations.
+          go vet ./... 2>&1 | Tee-Object -FilePath C:\vet.log
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::go vet failed (exit $LASTEXITCODE): $((Get-Content C:\vet.log -Raw) -replace "`n", ' | ')"
+            exit $LASTEXITCODE
+          }
+          $bad = @(gofmt -l .)
+          if ($bad.Count -gt 0) {
+            Write-Host "::error::gofmt unformatted: $($bad -join ', ')"
+            exit 1
+          }
 
       - name: build backend (also feeds the lab harness)
         working-directory: backend
