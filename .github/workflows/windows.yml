@@ -133,7 +133,16 @@ jobs:
             Copy-Item (Join-Path $_.FullName 'daemon-stderr.log') 'lab-logs\' -Force -ErrorAction SilentlyContinue
             Copy-Item (Join-Path $_.FullName 'sub.txt') 'lab-logs\' -Force -ErrorAction SilentlyContinue
           }
-          Write-Host "::error::diagnostics probe: if this annotation is API-visible, ::error:: works"
+          # Per-test failure annotations from THIS succeeding step:
+          # ::error:: lines emitted by the FAILED step itself were
+          # not API-visible in testing; a later succeeding step's
+          # annotations are (verified with a probe).
+          if (Test-Path C:\flutter-test.log) {
+            $log = Get-Content C:\flutter-test.log -Raw
+            $failed = [regex]::Matches($log, '(?m)^.*\[E\].*$') | ForEach-Object { $_.Value.Trim() }
+            foreach ($f in $failed) { Write-Host "::error::frontend: $f" }
+            if (-not $failed) { Write-Host '::error::frontend: no [E] lines parsed (see lab-logs artifact)' }
+          }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

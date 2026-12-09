@@ -7,16 +7,17 @@
 #   ./scripts/vm/make-vm.sh stop                    # ACPI shutdown
 #   ./scripts/vm/make-vm.sh ssh                     # ssh into the guest
 #
-# UEFI boot (OVMF pflash): the ISO is patched in place with
-# autounattend.xml via xorriso (boot images replayed verbatim), so
-# setup finds the answer file on the install media itself. Disk is
-# left to setup's GPT auto-layout (no DiskConfiguration block).
+# UEFI boot (OVMF pflash) from a FAT32 USB stick built from the ISO
+# contents + autounattend.xml. (This Lite repack's El Torito UEFI
+# entry declares a bogus load size — OVMF times out loading it — so
+# CD boot is unusable; USB fallback \EFI\BOOT\BOOTX64.EFI works.)
+# Disk is left to setup's GPT auto-layout (no DiskConfiguration).
 # Tiny/Lite images bypass the TPM check themselves; if swtpm is
 # present it is started and attached so stock Win11 eval ISOs pass
 # the hardware check too.
 #
-# Requirements: qemu-kvm, qemu-img, xorriso, openssh client, sshpass,
-# socat, edk2-ovmf (OVMF_CODE.fd/OVMF_VARS.fd under /usr/share/OVMF).
+# Requirements: qemu-kvm, qemu-img, 7z (p7zip), dosfstools (mkfs.vfat),
+# mtools (mcopy), openssh client, sshpass, socat, edk2-ovmf.
 #
 # Guest: user `tester`, password $TESTER_PASS (default below; change
 # it — this VM is throwaway, delete ~/vm-win10 when done).
@@ -26,7 +27,8 @@ set -euo pipefail
 
 VM_DIR="${VM_DIR:-$HOME/vm-win10}"
 DISK="$VM_DIR/disk.qcow2"
-PATCHED_ISO="$VM_DIR/win-patched.iso"
+STICK="$VM_DIR/stick.img"
+MEDIA_DIR="$VM_DIR/media"
 MON="$VM_DIR/monitor.sock"
 PIDFILE="$VM_DIR/qemu.pid"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE.fd}"
@@ -193,15 +195,28 @@ EOF
     echo "$xml"
 }
 
-patch_iso() {
+build_stick() {
     local iso="$1" xml="$2"
-    command -v xorriso >/dev/null || { echo "xorriso missing: dnf install xorriso" >&2; exit 1; }
-    rm -f "$PATCHED_ISO"
-    xorriso -indev "$iso" -outdev "$PATCHED_ISO" \
-        -boot_image any replay \
-        -map "$xml" /autounattend.xml \
-        -commit >/dev/null 2>&1 || { echo "xorriso ISO patch failed" >&2; exit 1; }
-    echo "$PATCHED_ISO"
+    command -v 7z >/dev/null || { echo "7z missing: dnf install p7zip" >&2; exit 1; }
+    command -v mkfs.vfat >/dev/null || { echo "mkfs.vfat missing: dnf install dosfstools" >&2; exit 1; }
+    # Rebuild only when the stick is missing or the ISO is newer.
+    if [ -f "$STICK" ] && [ "$STICK" -nt "$iso" ]; then
+        echo "$STICK"
+        return 0
+    fi
+    rm -rf "$MEDIA_DIR"
+    mkdir -p "$MEDIA_DIR"
+    7z x -y -o"$MEDIA_DIR" "$iso" >/dev/null 2>&1 || { echo "7z ISO extract failed: $iso" >&2; exit 1; }
+    [ -f "$MEDIA_DIR/efi/boot/bootx64.efi" ] || { echo "media lacks efi/boot/bootx64.efi — not a UEFI Windows ISO?" >&2; exit 1; }
+    local size
+    size=$(du -sm "$MEDIA_DIR" | cut -f1)
+    local stick_mb=$((size + 512))
+    rm -f "$STICK"
+    truncate -s "${stick_mb}M" "$STICK"
+    mkfs.vfat -F 32 -n CONNECTIVE "$STICK" >/dev/null
+    mcopy -s -i "$STICK" "$MEDIA_DIR"/* :: || { echo "mcopy media failed" >&2; exit 1; }
+    mcopy -i "$STICK" "$xml" ::autounattend.xml
+    echo "$STICK"
 }
 
 ssh_guest() {
@@ -216,17 +231,18 @@ cmd_install() {
     [ -f "$iso" ] || { echo "ISO not found: $iso" >&2; exit 1; }
     [ -f "$OVMF_CODE" ] || { echo "OVMF_CODE not found at $OVMF_CODE (dnf install edk2-ovmf)" >&2; exit 1; }
     mkdir -p "$VM_DIR"
-    local xml patched
+    local xml stick
     xml="$(make_answer)"
-    patched="$(patch_iso "$iso" "$xml")"
-    echo "patched ISO: $patched (tester / $TESTER_PASS)"
+    stick="$(build_stick "$iso" "$xml")"
+    echo "install stick: $stick (tester / $TESTER_PASS)"
     if [ ! -f "$DISK" ]; then
         qemu-img create -f qcow2 "$DISK" 64G
     fi
-    echo "Installing (UEFI) from patched ISO — watch at VNC 127.0.0.1:5905 (virt-viewer / tigervncviewer)."
+    echo "Installing (UEFI) from USB stick — watch at VNC 127.0.0.1:5905 (virt-viewer / tigervncviewer)."
     echo "Polling SSH for C:\\vm-ready.txt (up to 40 min)..."
     qemu_base \
-        -drive "file=$patched,format=raw,if=ide,index=2,readonly=on" \
+        -drive "if=none,id=stick,format=raw,file=$stick" \
+        -device "usb-storage,drive=stick,removable=true" \
         -display vnc=127.0.0.1:5 &
     local qemu_pid=$!
     local deadline=$((SECONDS + 2400))
