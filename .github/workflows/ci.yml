@@ -57,4 +57,26 @@ jobs:
           flutter analyze --no-fatal-infos
       - name: test
         working-directory: frontend
-        run: flutter test
+        run: |
+          set +e
+          flutter test 2>&1 | tee /tmp/flutter-test.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            # Surface WHICH tests failed in summary + annotations
+            # (raw logs are not API-readable; these are).
+            {
+              echo "# Frontend tests (linux) — exit $code"
+              echo
+              echo "## Failures"
+              grep -E '\[E\]' /tmp/flutter-test.log | sed 's/^/- /' || true
+              echo
+              echo '## Log tail'
+              echo '```'
+              tail -15 /tmp/flutter-test.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            grep -E '\[E\]' /tmp/flutter-test.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit $code
