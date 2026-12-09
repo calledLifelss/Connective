@@ -17,7 +17,11 @@ func ErrUnreachable(err error) bool { return err == errUnreachable }
 
 // ProcessGone probes pid via tasklist: nil when reaped. Only stdlib
 // process tools are used (no x/sys dependency); output parsing is
-// strict so a confused parser fails safe (reports alive).
+// structural so it is locale-independent: tasklist's localized
+// "no tasks" message varies by Windows language, but CSV data rows
+// always start with a quoted image name and carry the PID as the
+// second field. No data row for the pid = gone; any parse doubt
+// fails safe (reports alive).
 func ProcessGone(pid int) error {
 	out, err := DefaultRunner.Run(context.Background(),
 		"tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/FO", "CSV", "/NH")
@@ -25,13 +29,33 @@ func ProcessGone(pid int) error {
 		// tasklist itself failing must not read as "gone": fail safe.
 		return errUnreachable
 	}
-	if strings.Contains(out, "INFO: No tasks") {
+	alive, sawRow := tasklistCSVHasPID(out, pid)
+	if sawRow {
+		if alive {
+			return errUnreachable
+		}
 		return nil
 	}
-	// Any listed row means a live process with that PID. PID reuse is
-	// guarded by the callers' image-name checks (helper stop-core).
-	if strings.Contains(out, strconv.Itoa(pid)) {
-		return errUnreachable
+	// No CSV rows at all: tasklist prints only its localized
+	// "no matching tasks" info line — the process is gone in every
+	// locale. (An error above already failed safe.)
+	return nil
+}
+
+// tasklistCSVHasPID reports whether CSV output contains a data row
+// whose PID field equals pid; sawRow reports any data row presence.
+func tasklistCSVHasPID(out string, pid int) (alive, sawRow bool) {
+	want := strconv.Itoa(pid)
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "\"") {
+			continue
+		}
+		sawRow = true
+		fields := strings.Split(line, "\",\"")
+		if len(fields) >= 2 && strings.Trim(fields[1], "\"") == want {
+			return true, true
+		}
 	}
-	return errUnreachable
+	return false, sawRow
 }

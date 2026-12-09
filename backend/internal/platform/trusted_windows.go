@@ -20,17 +20,28 @@ func isTrustedBinary(path string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("not absolute: %q", path)
 	}
-	lower := strings.ToLower(path)
+	// Normalize separators BEFORE matching: Windows accepts
+	// C:/Users/x/AppData/Local/Temp/helper.exe, which previously
+	// evaded every backslash-only blocklist entry (and the TEMP
+	// comparison) while resolving to exactly the refused location.
+	lower := strings.ToLower(strings.ReplaceAll(path, "/", "\\"))
+	// UNC paths (\\host\share\...) are remote shares — never a
+	// legitimate install location for an elevated binary.
+	if strings.HasPrefix(lower, "\\\\") {
+		return fmt.Errorf("untrusted location (UNC path): %q", path)
+	}
 	tmp := os.Getenv("TEMP")
 	if tmp == "" {
 		tmp = os.Getenv("TMP")
 	}
-	badDirs := []string{"\\temp\\", "\\tmp\\", "\\downloads\\", "$recycle.bin\\"}
+	// \programdata\ is user-writable by any standard account — the
+	// classic plant location for a fake elevated helper.
+	badDirs := []string{"\\temp\\", "\\tmp\\", "\\downloads\\", "$recycle.bin\\", "\\programdata\\"}
 	if tmp != "" {
-		badDirs = append(badDirs, strings.ToLower(tmp))
+		badDirs = append(badDirs, strings.ToLower(strings.ReplaceAll(tmp, "/", "\\")))
 	}
 	for _, d := range badDirs {
-		if strings.Contains(lower, strings.ToLower(d)) {
+		if strings.Contains(lower, d) {
 			return fmt.Errorf("untrusted location: %q", path)
 		}
 	}

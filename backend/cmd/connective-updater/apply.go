@@ -76,17 +76,25 @@ func runApply(fs *flag.FlagSet, args []string) error {
 	if err := checkTree(*root, *version); err != nil {
 		return fail(err)
 	}
-	// 3. Atomic activation (+ Windows pointer/shortcuts).
+	// 3. Atomic activation (+ Windows pointer/shortcuts). Windows
+	// current.txt flips FIRST (it is the authoritative pointer
+	// there); symlink activation is best-effort on Windows (may
+	// lack symlink privilege). A shortcut-rewrite failure after
+	// activation must NOT poison the result: the update HAS
+	// activated — report success and warn, or the next boot
+	// announces failure for a working new version.
+	if isWindows() {
+		if err := update.WriteCurrentTxt(*root, *version); err != nil {
+			return fail(err)
+		}
+	}
 	prev, err := in.Activate(*version)
 	if err != nil {
 		return fail(err)
 	}
 	if isWindows() {
-		if err := update.WriteCurrentTxt(*root, *version); err != nil {
-			return fail(err)
-		}
 		if err := rewriteShortcuts(*root, *version); err != nil {
-			return fail(err)
+			fmt.Fprintf(os.Stderr, "warning: shortcut rewrite failed after activation: %v\n", err)
 		}
 	}
 	fmt.Printf("activated %s (previous %s)\n", *version, prev)

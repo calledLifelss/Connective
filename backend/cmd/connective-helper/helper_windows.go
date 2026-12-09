@@ -27,21 +27,43 @@ import (
 
 var winRunner platform.Runner = platform.OsRunner{}
 
-// runCore launches the core binary with inherited stdio and waits,
-// forwarding its exit code. (Linux uses syscall.Exec; Windows has no
-// equivalent in stdlib, so the helper supervises one extra parent
-// process. The daemon tracks the core by PID either way.)
+// runCore launches the core binary with inherited stdio and BLOCKS
+// until it exits, forwarding its exit code. (Linux uses syscall.Exec
+// so the PID survives end-to-end; Windows has no equivalent in
+// stdlib, so this helper stays as the core's parent for the whole
+// session and reports the real core PID through --pidfile.)
+//
+// Why blocking matters: the daemon supervises the PowerShell wrapper
+// around this helper. If the helper detached and returned at once,
+// PowerShell would exit while sing-box kept running: the daemon
+// would track a dead PID, could never stop-core the real core, and
+// disconnect would orphan an elevated sing-box holding the TUN.
+// With the helper waiting, every ancestor stays alive exactly as
+// long as the core, and stop-core (by pidfile PID, cmdline-verified
+// by this same helper) ends the session cleanly: core dies → Wait
+// returns → helper exits → PowerShell's -Wait returns its code.
 func runCore(args []string) error {
+	// --pidfile <path> (before "--") receives the core PID so the
+	// daemon can stop-core the real core process, not the wrappers.
+	var pidfile string
+	rest := args
+	for i := 0; i+1 < len(rest); i++ {
+		if rest[i] == "--pidfile" {
+			pidfile = rest[i+1]
+			rest = append(append([]string{}, rest[:i]...), rest[i+2:]...)
+			break
+		}
+	}
 	dash := -1
-	for i, a := range args {
+	for i, a := range rest {
 		if a == "--" {
 			dash = i
 			break
 		}
 	}
-	argv := args
+	argv := rest
 	if dash >= 0 {
-		argv = args[dash+1:]
+		argv = rest[dash+1:]
 	}
 	if len(argv) == 0 {
 		return fmt.Errorf("run-core: no core binary given")
@@ -49,18 +71,29 @@ func runCore(args []string) error {
 	if err := platform.TrustedBinary(argv[0]); err != nil {
 		return fmt.Errorf("run-core: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	// Start (not Run): startup is async; readiness is the daemon's job
-	// via the core manager, same as Linux.
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("run-core: %w", err)
 	}
-	// Detach: the daemon supervises by PID (stop-core when needed).
-	return cmd.Process.Release()
+	if pidfile != "" {
+		if err := os.WriteFile(pidfile, []byte(fmt.Sprint(cmd.Process.Pid)), 0o600); err != nil {
+			// Non-fatal to the session, but the daemon then cannot
+			// stop-core precisely; say so loudly.
+			fmt.Fprintf(os.Stderr, "run-core: write pidfile %s: %v\n", pidfile, err)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		if pidfile != "" {
+			os.Remove(pidfile)
+		}
+		return fmt.Errorf("run-core: core exited: %w", err)
+	}
+	if pidfile != "" {
+		os.Remove(pidfile)
+	}
+	return nil
 }
 
 // killswitch delegates to the firewall package (single source of truth
@@ -102,11 +135,21 @@ func killswitch(on bool, args []string) error {
 	if state == "" {
 		return fmt.Errorf("killswitch-on: --state is required")
 	}
-	prev, err := firewall.ReadPolicy(winRunner)
+	pols, err := firewall.ReadPolicies(winRunner)
 	if err != nil {
 		return fmt.Errorf("killswitch on: read policy: %w", err)
 	}
-	if err := os.WriteFile(state, []byte(prev), 0o600); err != nil {
+	// Snapshot format: one "<profile>=<policy>" line per profile.
+	// killswitchOff also accepts the legacy single-value format.
+	var snap strings.Builder
+	for _, p := range []string{"domain", "private", "public"} {
+		v := pols[p]
+		if v == "" {
+			v = pols["domain"]
+		}
+		fmt.Fprintf(&snap, "%s=%s\n", p, v)
+	}
+	if err := os.WriteFile(state, []byte(snap.String()), 0o600); err != nil {
 		return fmt.Errorf("killswitch on: snapshot policy: %w", err)
 	}
 	if err := mgr.Enable(); err != nil {
@@ -118,8 +161,30 @@ func killswitch(on bool, args []string) error {
 func killswitchOff(mgr *firewall.NetshManager, state string) error {
 	if state != "" {
 		if raw, err := os.ReadFile(state); err == nil {
-			if p := strings.TrimSpace(string(raw)); p != "" {
-				mgr.RestorePolicy = p
+			content := strings.TrimSpace(string(raw))
+			pols := map[string]string{}
+			legacy := ""
+			for _, line := range strings.Split(content, "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				if i := strings.Index(line, "="); i > 0 {
+					k := strings.ToLower(strings.TrimSpace(line[:i]))
+					v := strings.TrimSpace(line[i+1:])
+					if (k == "domain" || k == "private" || k == "public") && v != "" {
+						pols[k] = v
+						continue
+					}
+				}
+				legacy = line
+			}
+			if len(pols) > 0 {
+				mgr.RestorePolicies = pols
+			} else if legacy != "" {
+				// Legacy single-value snapshot (pre per-profile):
+				// applied to all profiles on restore.
+				mgr.RestorePolicy = legacy
 			}
 		}
 	}
@@ -157,9 +222,17 @@ func tunCleanup(args []string) error {
 		strings.Contains(out, "The following command was not found") {
 		return nil // already gone: success
 	}
-	// Present: disable so it cannot carry traffic outside supervision.
-	if out2, err := winRunner.Run(ctx, "netsh", "interface", "set", "interface", "name="+strconvQuote(name), "admin=disable"); err != nil {
-		return fmt.Errorf("tun-cleanup: disable %q: %s: %w", name, oneLine(out2), err)
+	// Present: remove the interface definition. wintun adapters die
+	// with the core's last handle, but a stale disabled leftover (the
+	// old disable-only cleanup created exactly that) must converge:
+	// either deleted, or re-enabled so the next core can open it by
+	// name instead of instantly "verifying" a dead adapter and then
+	// failing routing forever.
+	if _, err := winRunner.Run(ctx, "netsh", "interface", "delete", "interface", "name="+strconvQuote(name)); err == nil {
+		return nil
+	}
+	if out2, err := winRunner.Run(ctx, "netsh", "interface", "set", "interface", "name="+strconvQuote(name), "admin=enable"); err != nil {
+		return fmt.Errorf("tun-cleanup: delete/enable %q: %s: %w", name, oneLine(out2), err)
 	}
 	return nil
 }
@@ -221,24 +294,27 @@ func stopCore(args []string) error {
 }
 
 // looksLikeCore verifies the PID's image/cmdline still references our
-// core before signaling. wmic first (fast, local), CIM fallback.
+// core before signaling. CIM first (wmic is deprecated and removed by
+// default in Windows 11 24H2+); wmic only as fallback when CIM errors.
+// A negative answer requires the tool to have run — never inferred
+// from the other tool failing.
 func looksLikeCore(pid int) (bool, error) {
 	ctx := context.Background()
 	id := fmt.Sprint(pid)
-	if out, err := winRunner.Run(ctx, "wmic", "process", "where", "ProcessId="+id, "get", "ExecutablePath,CommandLine", "/format:csv"); err == nil {
-		lower := strings.ToLower(out)
-		if strings.Contains(lower, "sing-box") || strings.Contains(lower, "core.json") || strings.Contains(lower, "connective") {
-			return true, nil
-		}
-		return false, nil
+	looks := func(s string) bool {
+		lower := strings.ToLower(s)
+		return strings.Contains(lower, "sing-box") || strings.Contains(lower, "core.json") || strings.Contains(lower, "connective")
 	}
 	out, err := winRunner.Run(ctx, "powershell", "-NoProfile", "-Command",
-		"(Get-CimInstance Win32_Process -Filter 'ProcessId="+id+"').CommandLine")
+		"(Get-CimInstance Win32_Process -Filter 'ProcessId="+id+"').CommandLine + ' ' + (Get-CimInstance Win32_Process -Filter 'ProcessId="+id+"').ExecutablePath")
+	if err == nil {
+		return looks(out), nil
+	}
+	out, err = winRunner.Run(ctx, "wmic", "process", "where", "ProcessId="+id, "get", "ExecutablePath,CommandLine", "/format:csv")
 	if err != nil {
 		return false, fmt.Errorf("identify pid %d: %w", pid, err)
 	}
-	lower := strings.ToLower(out)
-	return strings.Contains(lower, "sing-box") || strings.Contains(lower, "core.json") || strings.Contains(lower, "connective"), nil
+	return looks(out), nil
 }
 
 func strconvQuote(s string) string { return "\"" + s + "\"" }

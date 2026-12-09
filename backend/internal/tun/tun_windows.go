@@ -56,8 +56,11 @@ func (m *WindowsManager) Up(Config) error {
 	}
 }
 
-// Down implements Manager: delegates removal to the helper (which
-// refuses foreign interfaces) and verifies absence.
+// Down implements Manager. Removal is the helper's job (elevated
+// netsh delete/enable converges the adapter); this manager only
+// verifies. Note: the daemon does not currently call into this
+// manager — it verifies via platform.TunExists — but Exists shares
+// the same enabled-aware semantics so the two never disagree.
 func (m *WindowsManager) Down() error {
 	present, err := m.Exists()
 	if err != nil {
@@ -69,14 +72,16 @@ func (m *WindowsManager) Down() error {
 	return fmt.Errorf("tun: interface %q still present: stop the core and run tun-cleanup", m.name)
 }
 
-// Exists implements Manager via netsh interface state.
+// Exists implements Manager via netsh interface state: present AND
+// admin-enabled (a disabled leftover is not a working tunnel).
 func (m *WindowsManager) Exists() (bool, error) {
 	out, err := m.runner.Run(context.Background(),
-		"netsh", "interface", "show", "interface", "name="+m.name)
+		"netsh", "interface", "show", "interface")
 	if err != nil {
 		return false, nil // netsh errors locating it mean absent
 	}
-	return !interfaceMissing(out), nil
+	present, enabled := platform.InterfacePresentEnabled(out, m.name)
+	return present && enabled, nil
 }
 
 // interfaceMissing detects netsh "no such interface" output.

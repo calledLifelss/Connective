@@ -102,6 +102,7 @@ void main() {
   });
 
   test('connect + traffic + disconnect', () async {
+    if (skipIfHostTunPolluted(lab)) return;
     await seedServers();
     await store.updateSettings(store.settings.copyWith(
       tunEnabled: false,

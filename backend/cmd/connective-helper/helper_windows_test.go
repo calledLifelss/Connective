@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,13 +13,18 @@ import (
 	"connective/backend/internal/platform"
 )
 
-// withFakeRunner swaps the tool runner for deterministic fixtures.
+// withFakeRunner swaps BOTH tool runners for deterministic fixtures:
+// winRunner (helper-local calls) and platform.DefaultRunner (gone()
+// probes via platform.ProcessGone). Swapping only the first made
+// stop-core tests silently run the REAL tasklist — passing by
+// accident of the test machine instead of by fixture.
 func withFakeRunner(t *testing.T) *platform.FakeRunner {
 	t.Helper()
-	old := winRunner
-	t.Cleanup(func() { winRunner = old })
+	oldWin, oldDef := winRunner, platform.DefaultRunner
+	t.Cleanup(func() { winRunner = oldWin; platform.DefaultRunner = oldDef })
 	fake := &platform.FakeRunner{}
 	winRunner = fake
+	platform.DefaultRunner = fake
 	return fake
 }
 
@@ -33,13 +39,22 @@ func TestStopCoreGonePidSucceedsWindows(t *testing.T) {
 
 func TestStopCoreRefusesParentProcess(t *testing.T) {
 	fake := withFakeRunner(t)
-	ppid := os.Getppid()
-	// Parent (test binary) is alive and is not sing-box.
-	fake.On("tasklist /FI PID eq "+strconv.Itoa(ppid)+" /FO CSV /NH",
-		`"go.exe","`+strconv.Itoa(ppid)+`","Console","1","10,000 K"`+"\n", nil)
-	fake.On("wmic process where ProcessId="+strconv.Itoa(ppid)+" get ExecutablePath,CommandLine /format:csv",
-		"Node,CommandLine,ExecutablePath\nX,\"C:\\go\\bin\\go.exe test\",C:\\go\\bin\\go.exe\n", nil)
-	err := stopCore([]string{"--pid", strconv.Itoa(ppid)})
+	// A real live non-core process as the must-refuse target. (The
+	// test's parent PID is 0 under Wine/Flatpak and varies under CI
+	// runners, so spawn our own: ping is present on Windows and Wine.)
+	child := exec.Command("ping", "-n", "30", "127.0.0.1")
+	if err := child.Start(); err != nil {
+		t.Fatalf("spawn ping: %v", err)
+	}
+	defer child.Process.Kill()
+	pid := child.Process.Pid
+	// Target is alive (tasklist row) and is not sing-box (CIM
+	// unmatched in the fake → wmic fixture says go.exe).
+	fake.On("tasklist /FI PID eq "+strconv.Itoa(pid)+" /FO CSV /NH",
+		`"ping.exe","`+strconv.Itoa(pid)+`","Console","1","10,000 K"`+"\n", nil)
+	fake.On("wmic process where ProcessId="+strconv.Itoa(pid)+" get ExecutablePath,CommandLine /format:csv",
+		"Node,CommandLine,ExecutablePath\nX,\"C:\\Windows\\System32\\PING.EXE -n 30 127.0.0.1\",C:\\Windows\\System32\\PING.EXE\n", nil)
+	err := stopCore([]string{"--pid", strconv.Itoa(pid)})
 	if err == nil {
 		t.Fatal("stop-core must refuse a live non-core pid")
 	}
@@ -61,7 +76,12 @@ func TestKillswitchValidationWindows(t *testing.T) {
 	}
 }
 
-const winPolicyFixture = "Domain Profile Settings:\n    Firewall Policy                                   BlockInbound,AllowOutbound\n"
+const winPolicyFixture = "Domain Profile Settings:\n" +
+	"    Firewall Policy                                   BlockInbound,AllowOutbound\n" +
+	"Private Profile Settings:\n" +
+	"    Firewall Policy                                   AllowInbound,BlockOutbound\n" +
+	"Public Profile Settings:\n" +
+	"    Firewall Policy                                   BlockInbound,AllowOutbound\n"
 
 func TestKillswitchOnOffWindows(t *testing.T) {
 	fake := withFakeRunner(t)
@@ -85,14 +105,19 @@ func TestKillswitchOnOffWindows(t *testing.T) {
 	if err := killswitch(true, []string{"--tun", "connective0", "--state", state}); err != nil {
 		t.Fatalf("killswitch-on: %v", err)
 	}
-	if raw, err := os.ReadFile(state); err != nil || !strings.Contains(string(raw), "BlockInbound,AllowOutbound") {
-		t.Fatalf("policy snapshot wrong: %q %v", raw, err)
+	if raw, err := os.ReadFile(state); err != nil ||
+		!strings.Contains(string(raw), "domain=BlockInbound,AllowOutbound") ||
+		!strings.Contains(string(raw), "private=AllowInbound,BlockOutbound") {
+		t.Fatalf("per-profile snapshot wrong: %q %v", raw, err)
 	}
 
-	// OFF restores the snapshot and deletes only owned rules.
+	// OFF restores each profile's snapshot policy, then deletes only
+	// owned rules.
 	fake.On("netsh advfirewall firewall show rule name=all",
 		"Rule Name:                            Connective Allow 127.0.0.0/8\n\nRule Name:                            Windows Defender\n", nil)
-	fake.On("netsh advfirewall set allprofiles firewallpolicy BlockInbound,AllowOutbound", "Ok.\n", nil)
+	fake.On("netsh advfirewall set domainprofile firewallpolicy BlockInbound,AllowOutbound", "Ok.\n", nil)
+	fake.On("netsh advfirewall set privateprofile firewallpolicy AllowInbound,BlockOutbound", "Ok.\n", nil)
+	fake.On("netsh advfirewall set publicprofile firewallpolicy BlockInbound,AllowOutbound", "Ok.\n", nil)
 	if err := killswitch(false, []string{"--state", state}); err != nil {
 		t.Fatalf("killswitch-off: %v", err)
 	}
@@ -108,7 +133,10 @@ func TestTunCleanupWindows(t *testing.T) {
 	if err := tunCleanup([]string{"--if", "Ethernet0"}); err == nil {
 		t.Fatal("foreign interface must be refused")
 	}
-	fake.On("netsh interface show interface name=connective0",
+	// tunCleanup passes name="connective0" (strconvQuote): fixture key
+	// must match exactly or FakeRunner errors and the absent-path
+	// passes for the wrong reason.
+	fake.On("netsh interface show interface name=\"connective0\"",
 		"There is no such interface.\n", nil)
 	if err := tunCleanup([]string{"--if", "connective0"}); err != nil {
 		t.Fatalf("absent own interface must succeed: %v", err)

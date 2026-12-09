@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -110,7 +111,14 @@ func (in *Installer) Assemble(ctx context.Context, target string, stagedArtifact
 		}
 		curTree, cerr := os.Readlink(filepath.Join(baseRoot, "current"))
 		if cerr != nil {
-			return "", fmt.Errorf("update: delta needs a current install: %w", cerr)
+			// Windows installs address trees via current.txt (the
+			// symlink is best-effort there): fall back to the
+			// pointer file instead of refusing the delta.
+			if ver := ReadCurrentTxt(baseRoot); ver != "" {
+				curTree = filepath.Join("versions", ver)
+			} else {
+				return "", fmt.Errorf("update: delta needs a current install: %w", cerr)
+			}
 		}
 		if !filepath.IsAbs(curTree) {
 			curTree = filepath.Join(baseRoot, curTree)
@@ -203,22 +211,36 @@ func (in *Installer) Activate(target string) (string, error) {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("update: version %s not assembled", target)
 	}
+	// On Windows the symlink is best-effort decoration: directory
+	// symlink creation needs SeCreateSymbolicLinkPrivilege, and
+	// current.txt is the authoritative pointer (written by the
+	// updater apply path). A symlink failure there must not fail an
+	// otherwise-valid update whose pointer already flipped.
+	tolerate := runtime.GOOS == "windows"
 	var prev string
 	if cur, err := os.Readlink(in.currentLink()); err == nil {
 		prev = filepath.Base(cur)
 		_ = os.Remove(in.prevLink())
-		if err := os.Symlink(cur, in.prevLink()); err != nil {
+		if err := os.Symlink(cur, in.prevLink()); err != nil && !tolerate {
 			return "", fmt.Errorf("update: anchor rollback: %w", err)
 		}
+	} else if v := ReadCurrentTxt(in.Root); v != "" {
+		prev = v
 	}
 	next := filepath.Join("versions", target)
 	tmp := filepath.Join(in.Root, ".current.tmp")
 	_ = os.Remove(tmp)
 	if err := os.Symlink(next, tmp); err != nil {
+		if tolerate {
+			return prev, nil
+		}
 		return "", err
 	}
 	if err := replaceLink(tmp, in.currentLink()); err != nil {
 		os.Remove(tmp)
+		if tolerate {
+			return prev, nil
+		}
 		return "", fmt.Errorf("update: activate: %w", err)
 	}
 	return prev, nil
@@ -238,6 +260,12 @@ func (in *Installer) Rollback() (string, error) {
 	if err := replaceLink(tmp, in.currentLink()); err != nil {
 		os.Remove(tmp)
 		return "", fmt.Errorf("update: rollback: %w", err)
+	}
+	// Keep the Windows pointer in lockstep: current.txt naming the
+	// rolled-back-from version while the symlink/tree is the old one
+	// is exactly the divergence rollback exists to prevent.
+	if runtime.GOOS == "windows" {
+		_ = WriteCurrentTxt(in.Root, filepath.Base(prev))
 	}
 	return filepath.Base(prev), nil
 }

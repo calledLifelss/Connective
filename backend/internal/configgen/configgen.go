@@ -12,6 +12,7 @@ package configgen
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -417,11 +418,18 @@ func routeConfig(mode Mode, final string, splitMode string, splitApps []string) 
 
 // cleanSplitApps normalizes process names for the core: trimmed,
 // non-empty, capped (defense in depth — settings already normalizes).
+// On Windows the stored canonical IDs are extension-less (the apps
+// picker strips .exe), but sing-box's Windows process matcher
+// compares against image names like "firefox.exe" — emit the .exe
+// form there or per-app rules silently never match on Windows.
 func cleanSplitApps(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, s := range in {
 		if s = strings.TrimSpace(s); s == "" {
 			continue
+		}
+		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(s), ".exe") {
+			s += ".exe"
 		}
 		out = append(out, s)
 		if len(out) >= 200 {

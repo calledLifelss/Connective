@@ -20,8 +20,12 @@ func TestNetshManagerEnableDisable(t *testing.T) {
 		"Ok.\n", nil)
 	fake.On("netsh advfirewall set allprofiles firewallpolicy blockinbound,blockoutbound",
 		"Ok.\n", nil)
-	fake.On("netsh advfirewall set allprofiles firewallpolicy BlockInbound,AllowOutbound",
-		"Ok.\n", nil)
+	// Disable restores per profile (snapshot had no section headers,
+	// so the single parsed policy applies to all three).
+	for _, p := range []string{"domain", "private", "public"} {
+		fake.On("netsh advfirewall set "+p+"profile firewallpolicy BlockInbound,AllowOutbound",
+			"Ok.\n", nil)
+	}
 
 	mgr := &NetshManager{Runner: fake, Allows: []string{"203.0.113.7:443"}}
 	// Full script needs every add scripted; assert the model layer

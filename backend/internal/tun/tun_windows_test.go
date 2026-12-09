@@ -14,18 +14,35 @@ func TestWindowsExistsParsing(t *testing.T) {
 	fake := &platform.FakeRunner{}
 	mgr.runner = fake
 
-	fake.On("netsh interface show interface name=connective0",
-		"Admin State: Enabled\nState: Connected\n", nil)
+	// Exists reads the full interface table and requires the row to
+	// be admin-Enabled: a present-but-Disabled leftover must not
+	// verify as a working tunnel.
+	const table = "Admin State  State          Type             Interface Name\n" +
+		"Enabled        Connected      Dedicated        Ethernet\n"
+	fake.On("netsh interface show interface",
+		table+"Enabled        Connected      Dedicated        connective0\n", nil)
 	present, err := mgr.Exists()
 	if err != nil || !present {
-		t.Fatalf("present=%v err=%v", present, err)
+		t.Fatalf("enabled row must report present: %v %v", present, err)
 	}
 
-	fake.On("netsh interface show interface name=connective0",
-		"There is no such interface.\n", errors.New("exit status 1"))
+	fake.On("netsh interface show interface",
+		table+"Disabled       Disconnected   Dedicated        connective0\n", nil)
 	present, err = mgr.Exists()
 	if err != nil || present {
-		t.Fatalf("absent must report cleanly: %v %v", present, err)
+		t.Fatalf("disabled row must not verify: %v %v", present, err)
+	}
+
+	fake.On("netsh interface show interface", table, nil)
+	present, err = mgr.Exists()
+	if err != nil || present {
+		t.Fatalf("absent row must report cleanly: %v %v", present, err)
+	}
+
+	fake.On("netsh interface show interface", "", errors.New("exit status 1"))
+	present, err = mgr.Exists()
+	if err != nil || present {
+		t.Fatalf("netsh error must report absent cleanly: %v %v", present, err)
 	}
 
 	if mgr.Name() != "connective0" {

@@ -110,10 +110,22 @@ Future<void> _initDesktop(AppStore store) async {
     // the taskbar entry's Close) runs the real shutdown path instead of
     // destroying the window and orphaning the daemon.
     await windowManager.setPreventClose(true);
+    // launch_at_startup writes the Run value verbatim on Windows:
+    // the default install root (C:\Program Files\...) contains
+    // spaces, so the path must arrive pre-quoted or the entry
+    // truncates at the first space and never launches.
     launchAtStartup.setup(
       appName: 'connective',
-      appPath: Platform.resolvedExecutable,
+      appPath: Platform.isWindows
+          ? '"${Platform.resolvedExecutable}"'
+          : Platform.resolvedExecutable,
     );
+    // Re-point an existing registration at THIS version's exe on
+    // every launch: the versioned layout (versions\<ver>\...) makes
+    // last update's Run entry stale otherwise.
+    if (await launchAtStartup.isEnabled()) {
+      await launchAtStartup.enable();
+    }
   } catch (_) {
     // Headless/test environments: desktop integration is optional.
   }

@@ -455,6 +455,12 @@ class AppStore extends ChangeNotifier {
     attachEvents();
     await refreshAll();
     await loadUiState();
+    // Desktop only (Android boot never calls boot()): initialize the
+    // autostart toggle from the OS registration instead of always
+    // showing off — previously nothing called refreshLoginState(), so
+    // an enabled autostart rendered disabled and couldn't be turned
+    // off without toggling on first.
+    if (!Platform.isAndroid) await refreshLoginState();
     await refreshLogs();
     await refreshUpdateStatus();
   }
@@ -500,7 +506,14 @@ class AppStore extends ChangeNotifier {
             activeServerId = srv;
             _touchRecent(srv);
           }
-          if (!ConnectionStates.isBusy(connectionState)) lastError = null;
+          // Clear errors only on a successful connection. Clearing
+          // on every settle raced _guarded: the backend's final
+          // disconnected transition could arrive AFTER the connect
+          // call's error was stored, silently wiping the reason the
+          // connect failed (user saw a bare "disconnected").
+          if (ConnectionStates.isConnected(connectionState)) {
+            lastError = null;
+          }
           _announceTransition(prev, connectionState);
           notifyListeners();
         }
@@ -625,8 +638,11 @@ class AppStore extends ChangeNotifier {
       }
       // Elevation needed and no session password cached: hand off to
       // the password popup instead of an error banner. The popup's
-      // success path retries the original action.
-      if (e.toString().contains('elevation password required')) {
+      // success path retries the original action. Linux-only: on
+      // Windows elevation is per-action UAC in the daemon/helper and
+      // the marker must never open a (meaningless) password dialog.
+      if (!Platform.isWindows &&
+          e.toString().contains('elevation password required')) {
         authRequired = true;
         notifyListeners();
         return;
@@ -669,7 +685,8 @@ class AppStore extends ChangeNotifier {
       if (_isTransportError(e)) {
         _backendAlive = false;
       }
-      if (e.toString().contains('elevation password required')) {
+      if (!Platform.isWindows &&
+          e.toString().contains('elevation password required')) {
         authRequired = true;
         notifyListeners();
         return friendlyError(e);
@@ -860,17 +877,20 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> setLaunchOnLogin(bool v) async {
-    launchOnLogin = v;
-    notifyListeners();
+    // Reflect reality, not intent: flip state only after the OS
+    // registration succeeded, otherwise the toggle lies (previously
+    // it flipped first and swallowed every failure).
     try {
       if (v) {
         await LaunchAtStartup.instance.enable();
       } else {
         await LaunchAtStartup.instance.disable();
       }
-    } catch (_) {
-      // Headless/test environments: optional integration.
+      launchOnLogin = v;
+    } catch (e) {
+      lastError = friendlyError(e);
     }
+    notifyListeners();
   }
 
   Future<void> refreshLoginState() async {

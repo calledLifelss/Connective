@@ -215,6 +215,7 @@ void main() {
 
   testWidgets('sticky control stays available and connect returns to top',
       (tester) async {
+    if (skipIfHostTunPolluted(lab)) return;
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
     await seedLab(tester);

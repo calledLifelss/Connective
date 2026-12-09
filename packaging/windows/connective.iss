@@ -26,6 +26,10 @@ AppVerName={#MyAppName} {#AppVersion}
 AppPublisher=Connective
 AppPublisherURL=https://github.com/calledLifelss/Connective
 AppSupportURL=https://github.com/calledLifelss/Connective/issues
+; AF_UNIX sockets need Win10 1803+; wintun needs 1809+. Refuse older
+; systems at install time instead of failing mysteriously at runtime.
+MinVersion=10.0.17763
+LicenseFile=..\THIRD_PARTY_NOTICES.md
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=admin

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 )
@@ -41,17 +42,66 @@ func HelperRunnerOverride() []string {
 	return nil
 }
 
-// ElevateCommand builds the PowerShell elevation invocation for an
-// already-validated helper path and argument list. Single-quoted
-// arguments prevent injection; the helper itself re-validates.
-func ElevateCommand(helper string, args []string) (string, []string) {
-	var quoted []string
-	quoted = append(quoted, "'"+strings.ReplaceAll(helper, "'", "''")+"'")
-	for _, a := range args {
-		quoted = append(quoted, "'"+strings.ReplaceAll(a, "'", "''")+"'")
+// psQuote single-quotes one PowerShell argument (a PowerShell string
+// literal: embedded quotes are doubled, nothing else is escaped).
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// winQuote quotes one argument for a Windows command line using
+// CommandLineToArgvW rules. Start-Process joins -ArgumentList elements
+// with bare spaces WITHOUT re-quoting, so each element must be
+// pre-quoted or a path with spaces ("C:\Program Files\...") splits
+// into two argv entries. Same helper as internal/update's spawn path.
+func winQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\"") {
+		return s
 	}
-	ps := "Start-Process " + strings.Join(quoted, " ") + " -Verb RunAs -Wait"
-	return "powershell", []string{"-NoProfile", "-Command", ps}
+	var b strings.Builder
+	b.WriteByte('"')
+	var slashes int
+	flush := func(n int) { b.WriteString(strings.Repeat(`\`, n)) }
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			slashes++
+		case '"':
+			flush(slashes*2 + 1)
+			b.WriteByte('"')
+			slashes = 0
+		default:
+			flush(slashes)
+			slashes = 0
+			b.WriteByte(s[i])
+		}
+	}
+	flush(slashes * 2)
+	b.WriteByte('"')
+	return b.String()
+}
+
+// ElevateCommand builds the PowerShell elevation invocation for an
+// already-validated helper path and argument list.
+//
+// Binding rules that make this correct (Start-Process): -FilePath is
+// the only positional parameter — the helper path must be bound by
+// name; -ArgumentList must receive ONE pre-quoted (CommandLineToArgvW)
+// string because Start-Process joins elements with spaces without
+// re-quoting; and the child's exit code must be propagated explicitly
+// (exit $p.ExitCode) or powershell exits 0 even when the helper
+// failed — which previously made killswitch-on look successful while
+// nothing was applied (silent fail-open).
+func ElevateCommand(helper string, args []string) (string, []string) {
+	ps := fmt.Sprintf("$p = Start-Process -FilePath %s", psQuote(helper))
+	if len(args) > 0 {
+		quoted := make([]string, 0, len(args))
+		for _, a := range args {
+			quoted = append(quoted, winQuote(a))
+		}
+		ps += fmt.Sprintf(" -ArgumentList %s", psQuote(strings.Join(quoted, " ")))
+	}
+	ps += " -Verb RunAs -PassThru -WindowStyle Hidden; $p.WaitForExit(); exit $p.ExitCode"
+	return "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", ps}
 }
 
 // HelperExeName is the helper binary filename.

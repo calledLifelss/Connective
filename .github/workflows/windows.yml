@@ -12,13 +12,20 @@ on:
 permissions:
   contents: write # upload release assets on tags
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   SINGBOX_VERSION: 1.14.1
+  SINGBOX_SHA256: 5197f16d492d93202dc623622149a6ed040f8eca263128f91d603f2b901baa89
   WINTUN_VERSION: 0.14.1
+  WINTUN_SHA256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -32,7 +39,19 @@ jobs:
 
       - name: backend tests
         working-directory: backend
-        run: go test ./...
+        shell: pwsh
+        run: |
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
+
+      - name: backend vet + format
+        working-directory: backend
+        shell: pwsh
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
+          $bad = gofmt -l .
+          if ($bad) { throw "gofmt unformatted: $bad" }
 
       - name: build backend (also feeds the lab harness)
         working-directory: backend
@@ -40,6 +59,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path C:\dist | Out-Null
           go build -o C:\dist\connectived.exe ./cmd/connectived
+          if ($LASTEXITCODE -ne 0) { throw 'backend build failed' }
 
       - name: lab binaries (harness needs a real backend + core)
         shell: pwsh
@@ -49,6 +69,8 @@ jobs:
           $sbdir = "$HOME\.local\share\connective\lab-bin\sing-box-$env:SINGBOX_VERSION-windows-amd64"
           New-Item -ItemType Directory -Force -Path $sbdir | Out-Null
           Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v$env:SINGBOX_VERSION/sing-box-$env:SINGBOX_VERSION-windows-amd64.zip" -OutFile C:\sblab.zip
+          $hash = (Get-FileHash C:\sblab.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:SINGBOX_SHA256) { throw "sing-box zip sha256 mismatch: $hash" }
           Expand-Archive C:\sblab.zip -DestinationPath C:\sblab -Force
           Copy-Item "C:\sblab\sing-box-$env:SINGBOX_VERSION-windows-amd64\sing-box.exe" "$sbdir\sing-box.exe" -Force
           if (-not (Test-Path "$sbdir\sing-box.exe")) { throw "lab sing-box missing" }
@@ -62,10 +84,33 @@ jobs:
         working-directory: frontend
         env:
           CONNECTIVE_KEEP_LAB: '1'
+        shell: pwsh
         run: |
+          # Dart Directory.systemTemp follows TEMP/TMP: align with
+          # runner.temp so the lab-log artifact glob below matches
+          # (runner.temp is D:\a\_temp; default TEMP is elsewhere).
+          $env:TEMP = "${{ runner.temp }}"
+          $env:TMP = "${{ runner.temp }}"
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed' }
           flutter analyze --no-fatal-infos
-          flutter test
+          if ($LASTEXITCODE -ne 0) { throw 'flutter analyze failed' }
+          flutter test 2>&1 | Tee-Object -FilePath C:\flutter-test.log
+          $testCode = $LASTEXITCODE
+          # Surface WHICH tests failed in the step summary + annotations
+          # (raw logs are not API-readable; these are).
+          $log = Get-Content C:\flutter-test.log -Raw
+          $failed = [regex]::Matches($log, '(?m)^.*\[E\].*$') | ForEach-Object { $_.Value.Trim() }
+          $tail = ($log -split "`n" | Select-Object -Last 12) -join "`n"
+          $summary = @("# Frontend tests (windows) — exit $testCode", "")
+          if ($testCode -ne 0) {
+            $summary += "## Failures"
+            foreach ($f in $failed) { $summary += "- $f"; Write-Host "::error::$f" }
+            if (-not $failed) { $summary += "- (no [E] lines parsed; see raw log)" }
+            $summary += @("", "## Log tail", '```', $tail, '```')
+          }
+          ($summary -join "`n") | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if ($testCode -ne 0) { exit $testCode }
 
       - name: upload lab logs on failure
         if: failure()
@@ -75,26 +120,32 @@ jobs:
           path: |
             ${{ runner.temp }}\conntest*\daemon-stderr.log
             ${{ runner.temp }}\conntest*\sub.txt
+            C:\flutter-test.log
           if-no-files-found: warn
 
       - name: version
         id: ver
         shell: pwsh
         run: |
-          $ver = $env:GITHUB_REF_NAME -replace '^v',''
-          if ([string]::IsNullOrEmpty($ver)) { $ver = "0.0.0-dev" }
-          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-          # Flutter's VERSIONINFO parse (pub_semver) needs
-          # major.minor.patch: a 2-part tag like v6.0 throws in
-          # Version.parse and the exe silently falls back to 1.0.0.
-          # Pad for --build-name only — VER stays exact for the guard,
-          # stage tree paths and the installer.
-          $bn = ''
           if ($env:GITHUB_REF_NAME -like 'v*') {
-            $p = @($ver -split '\.')
-            while ($p.Count -lt 3) { $p += '0' }
-            $bn = ($p[0..2] -join '.')
+            $ver = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            # Branch/PR refs ("main", "123/merge") are NOT versions —
+            # they used to flow into stage paths and the installer
+            # name. Derive from pubspec instead.
+            $m = Select-String -Path frontend\pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)'
+            if (-not $m) { throw 'cannot derive version from pubspec.yaml' }
+            $ver = $m.Matches.Groups[1].Value
           }
+          if ($ver -notmatch '^[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$') { throw "malformed version: $ver" }
+          # Flutter VERSIONINFO needs major.minor.patch numerics:
+          # take the numeric core (prerelease suffix dropped) padded
+          # to 3 parts — never truncate a 4-part tail like beta.1 in
+          # a way that desyncs from the tree/installer version.
+          $coreParts = @(($ver -split '-')[0] -split '\.')
+          while ($coreParts.Count -lt 3) { $coreParts += '0' }
+          $bn = ($coreParts[0..2] -join '.')
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VER_BUILDNAME=$bn" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: version guard
@@ -102,40 +153,45 @@ jobs:
         run: |
           if ($env:GITHUB_REF_NAME -notlike 'v*') { exit 0 } # branches: no version to check
           # NB: Select-String -Quiet emits nothing on no-match (it is
-          # not $false), so piping into ForEach-Object never throws —
-          # evaluate the match as a boolean instead.
-          if (-not (Select-String -Path frontend\pubspec.yaml -Pattern "^version: $env:VER" -Quiet)) { throw "pubspec version mismatch" }
-          if (-not (Select-String -Path backend\internal\update\version.go -Pattern "CurrentVersion = `"$env:VER`"" -Quiet)) { throw "backend version mismatch" }
+          # not $false), so evaluate the match as a boolean.
+          if (-not (Select-String -Path frontend\pubspec.yaml -Pattern "^version: $([regex]::Escape($env:VER))" -Quiet)) { throw "pubspec version mismatch" }
+          if (-not (Select-String -Path backend\internal\update\version.go -Pattern "CurrentVersion = `"$([regex]::Escape($env:VER))`"" -Quiet)) { throw "backend version mismatch" }
 
       - name: build backend
         working-directory: backend
+        shell: pwsh
         run: |
           go build -o C:\dist\connectived.exe ./cmd/connectived
+          if ($LASTEXITCODE -ne 0) { throw 'connectived build failed' }
           go build -o C:\dist\connective-helper.exe ./cmd/connective-helper
+          if ($LASTEXITCODE -ne 0) { throw 'helper build failed' }
           go build -o C:\dist\connective-updater.exe ./cmd/connective-updater
+          if ($LASTEXITCODE -ne 0) { throw 'updater build failed' }
 
       - name: fetch sing-box + wintun
         shell: pwsh
         run: |
           $sb = "sing-box-$env:SINGBOX_VERSION-windows-amd64"
           Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v$env:SINGBOX_VERSION/$sb.zip" -OutFile C:\sb.zip
-          Expand-Archive C:\sb.zip -DestinationPath C:\sb
+          $hash = (Get-FileHash C:\sb.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:SINGBOX_SHA256) { throw "sing-box zip sha256 mismatch: $hash" }
+          Expand-Archive C:\sb.zip -DestinationPath C:\sb -Force
           Copy-Item "C:\sb\$sb\sing-box.exe" C:\dist\sing-box.exe
+          Copy-Item "C:\sb\$sb\LICENSE" C:\dist\LICENSE-sing-box.txt
           Unblock-File C:\dist\sing-box.exe
           Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-$env:WINTUN_VERSION.zip" -OutFile C:\wintun.zip
-          Expand-Archive C:\wintun.zip -DestinationPath C:\wintun
+          $whash = (Get-FileHash C:\wintun.zip -Algorithm SHA256).Hash.ToLower()
+          if ($whash -ne $env:WINTUN_SHA256) { throw "wintun zip sha256 mismatch: $whash" }
+          Expand-Archive C:\wintun.zip -DestinationPath C:\wintun -Force
           Copy-Item "C:\wintun\wintun\bin\amd64\wintun.dll" C:\dist\wintun.dll
           Copy-Item "C:\wintun\wintun\LICENSE.txt" C:\dist\wintun-LICENSE.txt
 
       - name: build flutter
         working-directory: frontend
+        shell: pwsh
         run: |
-          if ([string]::IsNullOrEmpty($env:VER_BUILDNAME)) {
-            # non-tag ref: let the pubspec version speak for itself
-            flutter build windows --release --build-number 1
-          } else {
-            flutter build windows --release --build-number 1 --build-name $env:VER_BUILDNAME
-          }
+          flutter build windows --release --build-number 1 --build-name $env:VER_BUILDNAME
+          if ($LASTEXITCODE -ne 0) { throw 'flutter build failed' }
 
       - name: stage versioned tree
         shell: pwsh
@@ -144,10 +200,16 @@ jobs:
           $tree = "$stage\versions\${{ env.VER }}"
           New-Item -ItemType Directory -Force -Path $tree | Out-Null
           Copy-Item frontend\build\windows\x64\runner\Release\* $tree -Recurse -Force
-          Copy-Item C:\dist\connectived.exe, C:\dist\connective-helper.exe, C:\dist\sing-box.exe, C:\dist\wintun.dll $tree -Force
+          Copy-Item C:\dist\connectived.exe, C:\dist\connective-helper.exe, C:\dist\sing-box.exe, C:\dist\wintun.dll, C:\dist\wintun-LICENSE.txt, C:\dist\LICENSE-sing-box.txt $tree -Force
           New-Item -ItemType Directory -Force -Path "$stage\updater" | Out-Null
           Copy-Item C:\dist\connective-updater.exe "$stage\updater\" -Force
           "${{ env.VER }}" | Out-File -FilePath "$stage\current.txt" -NoNewline -Encoding ascii
+          # Fail staging here, not in smoke: a missing helper used to
+          # compile and "pass" because nothing asserted the payload.
+          foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','sing-box.exe','wintun.dll','wintun-LICENSE.txt','LICENSE-sing-box.txt') {
+            if (-not (Test-Path "$tree\$f")) { throw "stage missing required file: $f" }
+          }
+          if (-not (Test-Path "$stage\updater\connective-updater.exe")) { throw 'stage missing updater' }
           Get-ChildItem $tree | Select-Object Name, Length | Format-Table | Out-String | Write-Host
 
       - name: installer (Inno Setup)
@@ -155,7 +217,9 @@ jobs:
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe still missing after install attempt" }
           & $iscc /DAppVersion="${{ env.VER }}" /DSourceDir="C:\stage" packaging\windows\connective.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
           Get-ChildItem packaging\windows\installer-out\ | Select-Object Name, Length | Format-Table | Out-String | Write-Host
 
       - name: smoke install + launch
@@ -163,24 +227,49 @@ jobs:
         timeout-minutes: 10
         run: |
           $setup = Get-ChildItem packaging\windows\installer-out\*-setup.exe | Select-Object -First 1
-          Write-Host "installing $($setup.FullName) ..."
-          Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES","/DIR=C:\ConnectiveCI" -Wait
+          if (-not $setup) { throw 'installer output missing' }
+          # Space in the install path ON PURPOSE: default {autopf}
+          # installs live under "Program Files" — quoting traps must
+          # fail here, not for users.
+          $dir = 'C:\Connective CI'
+          Write-Host "installing $($setup.FullName) -> $dir ..."
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES","/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
           Write-Host "installed."
-          $app = "C:\ConnectiveCI\versions\${{ env.VER }}\connective.exe"
-          if (-not (Test-Path $app)) { throw "installed app missing: $app" }
-          Write-Host "launching $app ..."
-          $p = Start-Process -FilePath $app -PassThru
-          Start-Sleep -Seconds 20
-          if ($p.HasExited) { throw "app exited during smoke launch" }
+          $tree = "$dir\versions\${{ env.VER }}"
+          foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','sing-box.exe','wintun.dll') {
+            if (-not (Test-Path "$tree\$f")) { throw "installed file missing: $f" }
+          }
+          if (-not (Test-Path "$dir\updater\connective-updater.exe")) { throw 'installed updater missing' }
+          $cur = (Get-Content "$dir\current.txt" -Raw).Trim()
+          if ($cur -ne "${{ env.VER }}") { throw "current.txt=$cur expected ${{ env.VER }}" }
+          Write-Host "launching $tree\connective.exe ..."
+          $launched = Start-Process -FilePath "$tree\connective.exe" -PassThru
+          Start-Sleep -Seconds 15
+          if ($launched.HasExited) { throw "app exited during smoke launch (code $($launched.ExitCode))" }
           Write-Host "app alive."
+          # A live window over a dead backend is NOT a pass: the
+          # daemon must be spawned and answering on its socket.
+          if (-not (Get-Process -Name 'connectived' -ErrorAction SilentlyContinue)) { throw 'connectived.exe not running after launch' }
+          $sock = Join-Path $env:LOCALAPPDATA 'Connective\connectived.sock'
+          if (-not (Test-Path $sock)) { throw "daemon socket missing: $sock" }
+          Write-Host "daemon alive, socket present: $sock"
           Get-Process -Name "connective*" | Select-Object Name, Id | Format-Table | Out-String | Write-Host
+          # Sentinel user data must survive a default uninstall.
+          $dataDir = Join-Path $env:LOCALAPPDATA 'Connective'
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+          'sentinel' | Out-File -FilePath (Join-Path $dataDir 'sentinel.txt') -NoNewline
           Stop-Process -Name "connective*" -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 3
           Write-Host "uninstalling ..."
-          $un = "C:\ConnectiveCI\unins000.exe"
-          if (Test-Path $un) { Start-Process -FilePath $un -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait }
+          $un = "$dir\unins000.exe"
+          if (-not (Test-Path $un)) { throw "uninstaller missing: $un" }
+          $up = Start-Process -FilePath $un -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($up.ExitCode -ne 0) { throw "uninstall exit code $($up.ExitCode)" }
           Write-Host "uninstalled."
-          if (Test-Path "C:\ConnectiveCI\versions") { throw "uninstall left the tree behind" }
+          if (Test-Path "$dir\versions") { throw "uninstall left the tree behind" }
+          if (-not (Test-Path (Join-Path $dataDir 'sentinel.txt'))) { throw 'uninstall removed user data (default must preserve)' }
+          Write-Host 'smoke ok: payload, daemon+socket, uninstall preserves user data.'
 
       - name: upload installer artifact
         uses: actions/upload-artifact@v4
@@ -197,8 +286,33 @@ jobs:
           New-Item -ItemType Directory -Force -Path C:\upd | Out-Null
           # Flat zip: files at root (see Installer.Assemble convention).
           Compress-Archive -Path "C:\stage\versions\${{ env.VER }}\*" -DestinationPath "C:\upd\full-${{ env.VER }}-windows-x64.zip" -Force
-          # Delta needs a published same-platform base; the first
-          # Windows prerelease ships full-only (documented).
+          if ($LASTEXITCODE -ne 0) { throw 'full artifact compression failed' }
+
+      - name: delta artifact (prereleases against latest stable)
+        if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Mirror of the Linux job: prereleases delta against the
+          # latest stable's same-platform full artifact. No stable
+          # windows asset yet = full-only (never fail the release).
+          $stable = gh release list --limit 50 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease == false)][0].tagName'
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($stable)) { Write-Host 'no stable base yet — full-only prerelease'; exit 0 }
+          $sver = $stable.TrimStart('v')
+          $asset = "full-$sver-windows-x64.zip"
+          $names = gh release view $stable --json assets --jq '.assets[].name'
+          if ($names -notcontains $asset) { Write-Host "stable $stable has no $asset — full-only prerelease"; exit 0 }
+          "STABLE_VER=$sver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force -Path C:\upd\base-dl, C:\upd\base | Out-Null
+          gh release download $stable --pattern $asset --dir C:\upd\base-dl
+          if ($LASTEXITCODE -ne 0) { throw 'stable base download failed' }
+          Expand-Archive "C:\upd\base-dl\$asset" -DestinationPath C:\upd\base -Force
+          Push-Location backend
+          go run ./cmd/update-tool delta --from C:\upd\base --to "C:\stage\versions\${{ env.VER }}" --out "C:\upd\delta-${{ env.VER }}-windows-x64.zip"
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw 'delta generation failed' }
 
       - name: manifest + sign + verify (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -207,19 +321,61 @@ jobs:
           UPDATE_KEY_ID: ${{ secrets.UPDATE_KEY_ID }}
         shell: pwsh
         run: |
-          if ([string]::IsNullOrEmpty($env:UPDATE_SIGNING_KEY)) { throw "missing UPDATE_SIGNING_KEY secret" }
-          $env:UPDATE_SIGNING_KEY | Out-File -FilePath C:\op.key -NoNewline -Encoding ascii
-          $ch = "stable"; if ("${{ env.VER }}" -match "-") { $ch = "beta" }
-          cd backend
-          go run ./cmd/update-tool manifest --version "${{ env.VER }}" --channel $ch `
-            --platform windows --arch x86_64 --min-version 0.2.0 `
-            --asset-base "https://github.com/calledLifelss/Connective/releases/download/${{ github.ref_name }}" `
-            --out C:\upd\update-manifest-windows.json "full:C:\upd\full-${{ env.VER }}-windows-x64.zip"
-          go run ./cmd/update-tool sign --manifest C:\upd\update-manifest-windows.json `
-            --private C:\op.key --key-id "$env:UPDATE_KEY_ID" --out C:\upd\update-manifest-windows.json
-          go run ./cmd/update-tool verify --manifest C:\upd\update-manifest-windows.json `
-            --keys ..\packaging\update-pubkeys.json
-          Remove-Item C:\op.key -Force
+          if ([string]::IsNullOrEmpty($env:UPDATE_SIGNING_KEY)) { throw 'missing UPDATE_SIGNING_KEY secret' }
+          if ([string]::IsNullOrEmpty($env:UPDATE_KEY_ID)) { throw 'missing UPDATE_KEY_ID secret' }
+          $keyFile = 'C:\op.key'
+          try {
+            $env:UPDATE_SIGNING_KEY | Out-File -FilePath $keyFile -NoNewline -Encoding ascii
+            icacls $keyFile /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+            $ch = "stable"; if ("${{ env.VER }}" -match "-") { $ch = "beta" }
+            $arts = @("full:C:\upd\full-${{ env.VER }}-windows-x64.zip")
+            $delta = "C:\upd\delta-${{ env.VER }}-windows-x64.zip"
+            if (Test-Path $delta) {
+              if ([string]::IsNullOrEmpty($env:STABLE_VER)) { throw 'delta exists but STABLE_VER unknown' }
+              $arts += "delta:$delta:$env:STABLE_VER"
+            }
+            # Release notes from docs/RELEASE_NOTES_v<VER>.md "What's new"
+            # bullets (parity with the Linux job) — blank update dialogs
+            # are a release defect.
+            $notesArgs = @()
+            $nf = "docs\RELEASE_NOTES_v${{ env.VER }}.md"
+            if (Test-Path $nf) {
+              $inNew = $false; $notes = @()
+              foreach ($line in Get-Content $nf) {
+                if ($line -match '^## ') { $inNew = ($line -match "What's new") }
+                elseif ($inNew -and $line.StartsWith('- ')) { $notes += $line.Substring(2).Trim() }
+              }
+              if ($notes.Count -gt 0) { $notesArgs = @('--notes', ($notes -join ';')) }
+              Write-Host "release notes: $($notes -join '; ')"
+            }
+            Push-Location backend
+            go run ./cmd/update-tool manifest --version "${{ env.VER }}" --channel $ch `
+              --platform windows --arch x86_64 --min-version 0.2.0 `
+              --asset-base "https://github.com/calledLifelss/Connective/releases/download/${{ github.ref_name }}" `
+              --out C:\upd\update-manifest-windows.json @notesArgs @arts
+            if ($LASTEXITCODE -ne 0) { throw 'manifest generation failed' }
+            go run ./cmd/update-tool sign --manifest C:\upd\update-manifest-windows.json `
+              --private $keyFile --key-id "$env:UPDATE_KEY_ID" --out C:\upd\update-manifest-windows.json
+            if ($LASTEXITCODE -ne 0) { throw 'manifest signing failed' }
+            go run ./cmd/update-tool verify --manifest C:\upd\update-manifest-windows.json `
+              --keys ..\packaging\update-pubkeys.json
+            if ($LASTEXITCODE -ne 0) { throw 'manifest verification failed' }
+            Pop-Location
+            # Re-verify artifact hashes and the .sig sidecar here:
+            # clients fail closed on mismatch, users must not be the
+            # ones to find out.
+            $man = Get-Content C:\upd\update-manifest-windows.json -Raw | ConvertFrom-Json
+            if ($man.manifest.version -ne "${{ env.VER }}") { throw "manifest version mismatch: $($man.manifest.version)" }
+            foreach ($a in $man.manifest.artifacts) {
+              $h = (Get-FileHash "C:\upd\$($a.filename)" -Algorithm SHA256).Hash.ToLower()
+              if ($h -ne $a.sha256) { throw "artifact hash mismatch: $($a.filename)" }
+            }
+            $sig = (Get-Content C:\upd\update-manifest-windows.json.sig -Raw).Trim()
+            if ($sig -ne ([string]$man.signature).Trim()) { throw '.sig sidecar does not match embedded signature' }
+            Write-Host 'artifact hashes + signature sidecar verified'
+          } finally {
+            if (Test-Path $keyFile) { Remove-Item $keyFile -Force }
+          }
 
       - name: upload to release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -228,16 +384,22 @@ jobs:
         shell: pwsh
         run: |
           # The Linux job creates the release; wait for it (bounded).
+          # NB: a failed native command does NOT throw in pwsh — the
+          # previous try/catch loop broke on iteration 1 regardless.
+          $ready = $false
           for ($i = 0; $i -lt 60; $i++) {
-            try { gh release view "${{ github.ref_name }}" --json tagName | Out-Null; break }
-            catch { Start-Sleep -Seconds 30 }
+            gh release view "${{ github.ref_name }}" --json tagName *> $null
+            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+            Start-Sleep -Seconds 30
           }
+          if (-not $ready) { throw 'release not created by linux job within 30m — refusing partial upload' }
           $files = @(
             (Get-ChildItem packaging\windows\installer-out\*-setup.exe).FullName,
             "C:\upd\full-${{ env.VER }}-windows-x64.zip",
             "C:\upd\update-manifest-windows.json",
             "C:\upd\update-manifest-windows.json.sig"
           )
-          $delta = Get-ChildItem C:\upd\*-windows-x64-delta*.zip -ErrorAction SilentlyContinue
+          $delta = Get-ChildItem "C:\upd\delta-${{ env.VER }}-windows-x64.zip" -ErrorAction SilentlyContinue
           if ($delta) { $files += $delta.FullName }
           gh release upload "${{ github.ref_name }}" $files --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'release upload failed' }

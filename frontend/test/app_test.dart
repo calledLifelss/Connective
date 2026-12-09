@@ -69,6 +69,7 @@ void main() {
   }
 
   testWidgets('dashboard shows backend state and connects', (tester) async {
+    if (skipIfHostTunPolluted(lab)) return;
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
 

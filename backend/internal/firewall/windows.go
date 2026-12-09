@@ -21,11 +21,20 @@ type NetshManager struct {
 	Runner platform.Runner
 	Allows []string
 	// RestorePolicy overrides the snapshot on Disable (the helper
-	// passes the persisted pre-lockdown value).
+	// passes the persisted pre-lockdown value; legacy single-value
+	// state files applied to all profiles).
 	RestorePolicy string
+	// RestorePolicies is the per-profile form (preferred): keys are
+	// domain/private/public. Written by ReadPolicies snapshots.
+	RestorePolicies map[string]string
 
-	prevPolicy string
+	prevPolicy   string
+	prevPolicies map[string]string
 }
+
+// profileNames are the netsh advfirewall profile selectors, in the
+// order they appear in `show allprofiles` output.
+var profileNames = []string{"domain", "private", "public"}
 
 // Compile-time proof it satisfies the shared Manager interface.
 var _ Manager = (*NetshManager)(nil)
@@ -38,14 +47,17 @@ func (m *NetshManager) runner() platform.Runner {
 }
 
 // Enable blocks all non-tunnel egress except owned allows, after
-// snapshotting the previous policy for Disable.
+// snapshotting the previous per-profile policies for Disable.
 func (m *NetshManager) Enable() error {
 	ctx := context.Background()
-	prev, err := ReadPolicy(m.runner())
+	pols, err := ReadPolicies(m.runner())
 	if err != nil {
 		return err
 	}
-	m.prevPolicy = prev
+	m.prevPolicies = pols
+	if p, ok := pols["domain"]; ok {
+		m.prevPolicy = p
+	}
 	rules, err := BuildAllowRules(m.Allows)
 	if err != nil {
 		return err
@@ -64,23 +76,46 @@ func (m *NetshManager) Enable() error {
 	return nil
 }
 
-// Disable restores the snapshot (or RestorePolicy) and deletes owned rules.
+// Disable restores the snapshot policies FIRST (per profile, so a
+// divergent pre-lockdown policy is not flattened), then deletes
+// owned rules. Order matters: restoring egress before rule cleanup
+// means a delete failure can never strand the machine under
+// blockoutbound with half its rules gone.
 func (m *NetshManager) Disable() error {
-	policy := m.prevPolicy
-	if m.RestorePolicy != "" {
-		policy = m.RestorePolicy
-	}
-	if policy == "" {
-		policy = DefaultOutbound
-	}
-	if err := DeleteOwned(m.runner()); err != nil {
-		return err
+	restore := map[string]string{}
+	switch {
+	case len(m.RestorePolicies) > 0:
+		restore = m.RestorePolicies
+	case m.RestorePolicy != "":
+		for _, p := range profileNames {
+			restore[p] = m.RestorePolicy
+		}
+	case len(m.prevPolicies) > 0:
+		restore = m.prevPolicies
+	case m.prevPolicy != "":
+		for _, p := range profileNames {
+			restore[p] = m.prevPolicy
+		}
+	default:
+		for _, p := range profileNames {
+			restore[p] = DefaultOutbound
+		}
 	}
 	ctx := context.Background()
-	if out, err := m.runner().Run(ctx, "netsh", "advfirewall", "set", "allprofiles", "firewallpolicy", policy); err != nil {
-		return fmt.Errorf("firewall: restore policy: %s: %w", oneLine(out), err)
+	var firstErr error
+	for _, p := range profileNames {
+		pol := restore[p]
+		if pol == "" {
+			continue
+		}
+		if out, err := m.runner().Run(ctx, "netsh", "advfirewall", "set", p+"profile", "firewallpolicy", pol); err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("firewall: restore %s policy: %s: %w", p, oneLine(out), err)
+		}
 	}
-	return nil
+	if err := DeleteOwned(m.runner()); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
 }
 
 // Enabled reports whether our lockdown is in force: block-outbound
@@ -107,29 +142,86 @@ func (m NetshManager) Enabled() (bool, error) {
 	return strings.Contains(rules, OwnedPrefix), nil
 }
 
-// ReadPolicy returns the current allprofiles firewall policy. Real
-// netsh output is whitespace-columnar ("Firewall Policy" +
-// spaces + value), but colon-separated variants are tolerated.
-func ReadPolicy(r platform.Runner) (string, error) {
+// parsePolicyValue extracts the comma-joined policy from a
+// "Firewall Policy" line (whitespace-columnar or colon-separated).
+func parsePolicyValue(line string) (string, bool) {
+	rest := strings.TrimPrefix(line, "Firewall Policy")
+	if i := strings.Index(rest, ":"); i >= 0 {
+		rest = rest[i+1:]
+	}
+	p := strings.ReplaceAll(strings.TrimSpace(rest), " ", "")
+	if p != "" && strings.Contains(p, ",") {
+		return p, true
+	}
+	return "", false
+}
+
+// ReadPolicies returns the current per-profile firewall policies
+// (domain/private/public). Section headers are matched
+// case-insensitively ("Domain Profile Settings:" and localized
+// equivalents share the leading profile token in most locales);
+// output without recognizable sections degrades to the first
+// policy applied to all profiles (the previous behavior).
+func ReadPolicies(r platform.Runner) (map[string]string, error) {
 	ctx := context.Background()
 	out, err := r.Run(ctx, "netsh", "advfirewall", "show", "allprofiles")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "Firewall Policy") {
+	pols := map[string]string{}
+	current := ""
+	var fallback string
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		lower := strings.ToLower(line)
+		matched := false
+		for _, p := range profileNames {
+			if strings.HasPrefix(lower, p) && strings.Contains(lower, "profile") {
+				current = p
+				matched = true
+				break
+			}
+		}
+		if matched {
 			continue
 		}
-		rest := strings.TrimPrefix(line, "Firewall Policy")
-		if i := strings.Index(rest, ":"); i >= 0 {
-			rest = rest[i+1:]
-		}
-		if p := strings.ReplaceAll(strings.TrimSpace(rest), " ", ""); p != "" {
-			// Sanity: a policy is comma-joined inbound/outbound halves.
-			if strings.Contains(p, ",") {
-				return p, nil
+		if strings.HasPrefix(line, "Firewall Policy") {
+			if v, ok := parsePolicyValue(line); ok {
+				if fallback == "" {
+					fallback = v
+				}
+				if current != "" {
+					if _, exists := pols[current]; !exists {
+						pols[current] = v
+					}
+				}
 			}
+		}
+	}
+	if len(pols) == 0 {
+		if fallback == "" {
+			return nil, fmt.Errorf("firewall: could not parse policy")
+		}
+		for _, p := range profileNames {
+			pols[p] = fallback
+		}
+	}
+	return pols, nil
+}
+
+// ReadPolicy returns the current (domain-profile) firewall policy.
+// Kept for callers that need a single value; prefer ReadPolicies.
+func ReadPolicy(r platform.Runner) (string, error) {
+	pols, err := ReadPolicies(r)
+	if err != nil {
+		return "", err
+	}
+	if v, ok := pols["domain"]; ok {
+		return v, nil
+	}
+	for _, p := range profileNames {
+		if v, ok := pols[p]; ok {
+			return v, nil
 		}
 	}
 	return "", fmt.Errorf("firewall: could not parse policy")

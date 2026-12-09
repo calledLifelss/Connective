@@ -42,28 +42,104 @@ class BackendLauncher {
     return '$a$sep$b';
   }
 
+  /// First line of a `current.txt` version pointer, trimmed; null when
+  /// empty. Pure — unit-tested.
+  static String? parseCurrentVersion(String content) {
+    final v = content.trim().split('\n').first.trim();
+    return v.isEmpty ? null : v;
+  }
+
+  /// Installed-layout resolution via `<root>/current.txt`: the exe runs
+  /// from `<root>/versions/<ver>/connective.exe`, so the pointer is two
+  /// levels up and the daemon sits in `versions/<ver>/` next to it.
+  /// Falls back to a flat layout (`current.txt` beside the exe). Returns
+  /// the daemon path only when it exists.
+  static String? _backendViaCurrentTxt(String exeDir) {
+    final candidates = <String>[
+      '$exeDir${Platform.pathSeparator}current.txt',
+      '$exeDir${Platform.pathSeparator}..${Platform.pathSeparator}..${Platform.pathSeparator}current.txt',
+    ];
+    for (final pointer in candidates) {
+      try {
+        final f = File(pointer);
+        if (!f.existsSync()) continue;
+        final ver = parseCurrentVersion(f.readAsStringSync());
+        if (ver == null) continue;
+        // Root = the directory holding versions/: pointer's grandparent
+        // for the two-levels-up layout, exeDir for the flat layout.
+        final root = pointer.contains('..')
+            ? File(exeDir).parent.parent.path
+            : exeDir;
+        for (final name in ['connectived.exe', 'connectived']) {
+          final cand =
+              '$root${Platform.pathSeparator}versions${Platform.pathSeparator}$ver${Platform.pathSeparator}$name';
+          if (File(cand).existsSync()) return cand;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   /// Backend binary resolution: explicit path, sibling of the Flutter
-  /// executable (bundled layout), then PATH.
+  /// executable (bundled layout), installed-layout `current.txt`, then
+  /// PATH.
   static String? resolveBackend([String? explicit]) {
     if (explicit != null && explicit.isNotEmpty) {
       final f = File(explicit);
       if (f.existsSync()) return f.path;
     }
     try {
-      final exeDir =
-          File(Platform.resolvedExecutable).parent.path;
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
       for (final name in ['connectived', 'connectived.exe']) {
         final f = File('$exeDir/$name');
         if (f.existsSync()) return f.path;
       }
+      final viaPointer = _backendViaCurrentTxt(exeDir);
+      if (viaPointer != null) return viaPointer;
     } catch (_) {}
     try {
       final which = Process.runSync(
           Platform.isWindows ? 'where' : 'which', ['connectived']);
-      final out = (which.stdout as String).trim().split('\n').first;
-      if (which.exitCode == 0 && out.isNotEmpty) return out;
+      if (which.exitCode == 0) {
+        // `where` emits CRLF lines; trim each candidate.
+        for (final line in (which.stdout as String).split('\n')) {
+          final out = line.trim();
+          if (out.isNotEmpty) return out;
+        }
+      }
     } catch (_) {}
     return null;
+  }
+
+  /// True when `tasklist` CSV output names connectived for the queried
+  /// PID. The no-match output ("INFO: No tasks...") returns false.
+  /// Pure — unit-tested.
+  static bool tasklistNamesConnectived(String out) {
+    for (final line in out.split('\n')) {
+      final t = line.trim().toLowerCase();
+      if (t.startsWith('"connectived')) return true;
+    }
+    return false;
+  }
+
+  /// Windows identity check for a pid-file PID: `tasklist` must report
+  /// the image as connectived.exe. Without this, PID reuse after a
+  /// crash would let `forceStop` hard-kill an unrelated process
+  /// (Windows `killPid` is TerminateProcess — no signal grace).
+  static bool _pidIsConnectivedWindows(int pid) {
+    try {
+      final r = Process.runSync('tasklist', [
+        '/FI',
+        'PID eq $pid',
+        '/FO',
+        'CSV',
+        '/NH',
+      ]);
+      if (r.exitCode != 0) return false;
+      return tasklistNamesConnectived(r.stdout as String);
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<bool> socketAlive(String path) async {
@@ -88,9 +164,14 @@ class BackendLauncher {
       if (!f.existsSync()) return null;
       final pid = int.tryParse(f.readAsStringSync().trim());
       if (pid == null || pid <= 0) return null;
-      // Guard against pid reuse: on Linux confirm the target really is
-      // connectived before signalling it.
-      if (!Platform.isWindows) {
+      // Guard against pid reuse: confirm the target really is
+      // connectived before signalling it. This matters most on
+      // Windows, where killPid is TerminateProcess with no grace —
+      // a stale pid file + PID reuse would otherwise hard-kill an
+      // unrelated process on the normal crash-recovery path.
+      if (Platform.isWindows) {
+        if (!_pidIsConnectivedWindows(pid)) return null;
+      } else {
         try {
           final cmd = File('/proc/$pid/cmdline').readAsStringSync();
           if (!cmd.contains('connectived')) return null;
@@ -105,8 +186,11 @@ class BackendLauncher {
   }
 
   /// Force-stop the daemon that answers [socketPath]: SIGTERM, wait for
-  /// the socket to close, then SIGKILL. Never touches a process that is
-  /// not connectived.
+  /// the socket to close, then SIGKILL (Windows: killPid is
+  /// TerminateProcess immediately — identity was already verified in
+  /// [_readDaemonPid], and graceful shutdown is the caller's IPC
+  /// daemon.shutdown attempt before this fallback). Never touches a
+  /// process that is not connectived.
   Future<void> forceStop() async {
     final pid = _readDaemonPid();
     final sock = socketPath();
@@ -200,9 +284,25 @@ class BackendLauncher {
     final c = _child;
     _child = null;
     if (c == null) return;
+    if (Platform.isWindows) {
+      // killPid/kill on Windows is TerminateProcess (the signal
+      // argument is ignored by Dart) and exitCode throws StateError
+      // for detachedWithStdio children — so terminate and poll the
+      // socket instead of awaiting exitCode. Graceful shutdown is
+      // the IPC daemon.shutdown path in main's _quit, which runs
+      // before this fallback.
+      try {
+        c.kill();
+      } catch (_) {}
+      final sock = socketPath();
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (!await socketAlive(sock)) return;
+      }
+      return;
+    }
     try {
-      // kill() without args is portable (SIGTERM on POSIX, terminate
-      // on Windows); explicit signals throw on Windows.
+      // kill() without args sends SIGTERM on POSIX.
       c.kill();
       await c.exitCode.timeout(const Duration(seconds: 3),
           onTimeout: () {

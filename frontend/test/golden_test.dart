@@ -110,6 +110,7 @@ void main() {
           .isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
 
   testWidgets('golden dashboard connected', (t) async {
+    if (skipIfHostTunPolluted(lab)) return;
     // Hermetic like the disconnected golden: the foreign-TUN banner reflects
     // live host state, so keep it empty for a deterministic capture.
     store.foreignTun = [];

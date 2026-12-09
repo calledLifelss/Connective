@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 /// Desktop notifications (§23): connected, unexpected disconnect,
@@ -9,16 +11,29 @@ class Notifier {
       FlutterLocalNotificationsPlugin();
   static bool _ready = false;
 
+  static final String _exePath = Platform.resolvedExecutable;
+
   /// Initialize once at startup. Never throws.
   static Future<void> init() async {
     try {
-      const settings = InitializationSettings(
-        linux: LinuxInitializationSettings(
+      final settings = InitializationSettings(
+        linux: const LinuxInitializationSettings(
             defaultActionName: 'Open Connective'),
         // Android: status transitions (connect/failover). The VPN
         // foreground notification itself is owned by the VpnService.
-        android: AndroidInitializationSettings(
+        android: const AndroidInitializationSettings(
             '@mipmap/ic_launcher'),
+        // Windows: REQUIRED — without windows settings the plugin
+        // throws ArgumentError on initialize and notifications were
+        // silently dead (the failure was swallowed into _ready=false).
+        // guid is a fixed activation GUID for this app; the plugin
+        // registers the AUMID (appUserModelId) for toast display.
+        windows: WindowsInitializationSettings(
+          appName: 'Connective',
+          appUserModelId: 'calledLifelss.Connective.Desktop',
+          guid: '0CA625BD-A143-4F59-8C06-ADEC3D96B62D',
+          iconPath: _exePath,
+        ),
       );
       await _plugin.initialize(settings: settings);
       _ready = true;
@@ -41,6 +56,7 @@ class Notifier {
             'Status',
             importance: Importance.low,
           ),
+          windows: WindowsNotificationDetails(),
         ),
       );
     } catch (_) {}

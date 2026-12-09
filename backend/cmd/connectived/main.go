@@ -161,6 +161,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Windows AF_UNIX paths live in the ~108-byte sockaddr_un limit:
+	// a long profile path or CONNECTIVE_DATA_DIR override would fail
+	// Listen with a cryptic error. Name the fix instead.
+	if len(sockPath) > 100 {
+		return fmt.Errorf("socket path too long for this platform (%d bytes): %s — set CONNECTIVE_DATA_DIR to a shorter path", len(sockPath), sockPath)
+	}
+	// Single instance: a live daemon answering the socket means we
+	// are a duplicate — never steal its endpoint (unconditional
+	// Remove used to let two daemons race over socket/pid/applied
+	// state). A stale socket file refuses the dial and is removed.
+	if c, derr := net.DialTimeout("unix", sockPath, 300*time.Millisecond); derr == nil {
+		c.Close()
+		return fmt.Errorf("connectived already running (socket %s answers); refusing to start a second instance", sockPath)
+	}
 	os.Remove(sockPath)
 	l, err := net.Listen("unix", sockPath)
 	if err != nil {
@@ -396,6 +410,13 @@ func (d *Daemon) Connect(serverID string) error {
 		return fmt.Errorf("busy: %s", st)
 	}
 	err := d.connectLocked(serverID, "user")
+	if err != nil {
+		// Persist the reason: the IPC error reaches the UI
+		// transiently, but the Logs tab reads this ring buffer —
+		// a silent disconnect with no logged cause is
+		// undiagnosable for the user (and support).
+		d.log.Error("connect failed: %v", err)
+	}
 	if err != nil && d.machine.State() == connection.StError {
 		// The error is returned to the caller; the machine must not be
 		// left wedged in "error" after a failed user connect.
@@ -693,9 +714,38 @@ func (d *Daemon) stopCore() {
 		return
 	}
 	pid := d.coreMgr.Pid()
+	// Windows elevated path: the tracked PID is the PowerShell
+	// wrapper; the real (elevated) core is the helper-reported PID
+	// in core.pid. Killing only the wrapper would orphan the core
+	// holding the TUN — stop-core the reported PID too (the helper
+	// cmdline-verifies it before killing).
+	corePid := d.corePidFromPidfile()
+	os.Remove(d.corePidPath()) // consumed; helper rewrites it per launch
 	_ = d.coreMgr.Stop()
 	d.coreMgr = nil
 	d.ensureCoreGone(pid)
+	if corePid > 0 && corePid != pid {
+		d.ensureCoreGone(corePid)
+	}
+}
+
+// corePidPath is where the elevated helper reports the real core PID
+// (Windows run-core --pidfile). Absent on Linux (Exec keeps PID
+// identity) and in proxy-only mode (no helper involved).
+func (d *Daemon) corePidPath() string {
+	return filepath.Join(d.dataDir, "core.pid")
+}
+
+func (d *Daemon) corePidFromPidfile() int {
+	raw, err := os.ReadFile(d.corePidPath())
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
 }
 
 // ensureCoreGone finishes a core that outlived the unprivileged stop:
@@ -816,6 +866,16 @@ func (d *Daemon) reconcileApplied() {
 	d.mu.Unlock()
 	d.log.Warn("stale system state from previous run (killSwitch=%v tun=%v), cleaning up",
 		st.KillSwitch, st.Tun)
+	// A crashed daemon can leave the elevated core itself running
+	// (Windows has no PDEATHSIG): end it FIRST (pidfile PID from the
+	// previous session, cmdline-verified by the helper), before
+	// touching firewall/TUN state underneath it.
+	if corePid := d.corePidFromPidfile(); corePid > 0 {
+		if err := d.runHelper("stop-core", "--pid", fmt.Sprint(corePid)); err != nil {
+			d.log.Error("startup stale-core cleanup pid %d: %v (will retry next boot)", corePid, err)
+		}
+		os.Remove(d.corePidPath())
+	}
 	if st.KillSwitch {
 		if err := d.runHelper("killswitch-off", "--state", filepath.Join(d.dataDir, "killswitch.state")); err != nil {
 			d.log.Error("startup kill switch cleanup: %v (will retry next boot)", err)
@@ -961,7 +1021,15 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 // password on Linux, UAC on Windows).
 func (d *Daemon) elevatedCoreCommand(cfgPath string) (bin string, args []string, stdin io.Reader, via string, err error) {
 	sb, _ := d.singBoxPath()
-	coreArgs := []string{"run-core", "--", sb, "run", "-c", cfgPath}
+	coreArgs := []string{"run-core"}
+	// Windows helper stays parent of the core (no Exec equivalent)
+	// and reports the real core PID here so stopCore can end it via
+	// the helper instead of orphaning it behind the wrapper PID.
+	// Linux helper Execs and needs no pidfile.
+	if platform.IsWindows() {
+		coreArgs = append(coreArgs, "--pidfile", d.corePidPath())
+	}
+	coreArgs = append(coreArgs, "--", sb, "run", "-c", cfgPath)
 	bin, full, stdin, err := d.helperCommand(coreArgs)
 	if err != nil {
 		return "", nil, nil, "", err

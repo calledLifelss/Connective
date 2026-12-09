@@ -18,7 +18,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -115,21 +114,10 @@ func Snapshot() (string, error) {
 	return strings.Join(parts, ";") + "||" + routes, nil
 }
 
-func defaultRoutes() (string, error) {
-	raw, err := os.ReadFile("/proc/net/route")
-	if err != nil {
-		return "", err
-	}
-	var def []string
-	for _, line := range strings.Split(string(raw), "\n")[1:] {
-		f := strings.Fields(line)
-		if len(f) >= 3 && f[1] == "00000000" {
-			def = append(def, f[0]+"="+f[2])
-		}
-	}
-	sort.Strings(def)
-	return strings.Join(def, ","), nil
-}
+// defaultRoutes is platform-specific (monitor_unix.go reads
+// /proc/net/route; monitor_windows.go parses `route print -4`).
+// It feeds change detection only: the exact string format differs
+// per platform, but any default-route change must alter it.
 
 // Watcher polls Snapshot and calls OnChange whenever it differs.
 // Confirm sets how many consecutive differing polls are required before

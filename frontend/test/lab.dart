@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +6,20 @@ import 'package:flutter_test/flutter_test.dart';
 /// Shared live-backend harness: loopback sing-box servers + real
 /// connectived, proxy-only (no privileges, no system changes).
 /// Nothing is mocked; ports are unique per run.
+///
+/// Tests that connect must guard with
+/// `if (skipIfHostTunPolluted(lab)) return;` first: a dev host
+/// running the real app (connective0 up) makes proxy-only connects
+/// fail routing verification by design. Returns true when skipped
+/// (markTestSkipped alone does not abort execution in plain test()).
+bool skipIfHostTunPolluted(Lab lab) {
+  if (!lab.hostTunPolluted) return false;
+  markTestSkipped(
+      'host has a live connective0 TUN (real Connective running?) — '
+      'proxy-only lab connect cannot pass routing verification here');
+  return true;
+}
+
 class Lab {
   late Directory dir;
   late String sock;
@@ -35,6 +48,27 @@ class Lab {
     return Platform.environment['HOME'] ??
         Platform.environment['USERPROFILE'] ??
         Directory.systemTemp.path;
+  }
+
+  /// True when the HOST already has our TUN adapter up (a real
+  /// Connective install running on this dev machine). Connect tests
+  /// run proxy-only, and the daemon's routing verification then
+  /// (correctly) refuses: "egress unexpectedly via TUN connective0".
+  /// Such a host cannot run connect tests — skip with a reason
+  /// instead of failing cryptically. CI runners never have it.
+  bool get hostTunPolluted {
+    try {
+      if (Platform.isWindows) {
+        final r =
+            Process.runSync('netsh', ['interface', 'show', 'interface']);
+        return (r.stdout as String).toLowerCase().contains('connective0');
+      }
+      // Directory, not File: /sys/class/net/<if> is a symlink to a
+      // directory, and File.existsSync() returns false for it.
+      return Directory('/sys/class/net/connective0').existsSync();
+    } catch (_) {
+      return false;
+    }
   }
 
   String get labBin => '$home/.local/share/connective/lab-bin';
