@@ -1,0 +1,12 @@
+# Force LF checkout on every platform: gofmt's Windows CI check fails
+# spuriously when autocrlf converts sources to CRLF (gofmt wants LF),
+# and shell/Go tooling assumes LF. Binaries/images unaffected.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.rpm binary
+*.iso binary
+*.rar binary
+*.zip binary
+*.ico binary
