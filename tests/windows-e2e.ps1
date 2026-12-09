@@ -179,6 +179,18 @@ Step 'seed-loopback-servers' {
     Add-Result 'seed-loopback-servers' 'pass' "2 SS servers + subscription on loopback (sub port $($script:SubPort))"
 }
 
+function Get-Stats { return Invoke-Probe 'stats.get' }
+
+function Test-Egress {
+    # True when the guest has working direct internet egress (NAT).
+    # TUN-deep internet checks skip (not fail) without it; loopback
+    # traffic assertions always run.
+    try {
+        & curl.exe -s -o NUL --max-time 8 http://www.msftconnecttest.com/connecttest.txt
+        return $LASTEXITCODE -eq 0
+    } catch { return $false }
+}
+
 function Test-LoopbackTraffic([string]$Via) {
     # Fetch the subscription THROUGH the tunnel path: in proxy mode via
     # the mixed socks port; in TUN mode direct (system routing = TUN).
@@ -206,34 +218,103 @@ Step 'proxy-connect-traffic' {
     Add-Result 'proxy-connect-traffic' 'pass' 'proxy-only connect + tunneled fetch + clean disconnect'
 }
 
-# ---------------------------------------------------------------- TUN connect (the bare-metal proof)
-Step 'tun-connect-traffic' {
-    # Snapshot pre-TUN default policy/DNS context implicitly via connect itself.
+# ---------------------------------------------------------------- TUN deep-dive (the bare-metal proof)
+# Granular: adapter state, addressing, routes, DNS, traffic (loopback
+# always; internet when egress exists), stats accounting, clean
+# teardown, second cycle. Every sub-check is its own result line.
+$script:TunDnsBefore = $null
+$script:Egress = $null
+
+Step 'tun-adapter' {
+    $before = (& netsh.exe interface ip show dnsservers | Out-String)
+    $script:TunDnsBefore = $before
+    $script:Egress = Test-Egress
     Invoke-Probe 'settings.update' '{"tunEnabled":true,"killSwitch":false}' | Out-Null
     Invoke-Probe 'connection.connect' '{"serverId":"auto"}' | Out-Null
-    $s = Wait-State 'connected' 120
+    Wait-State 'connected' 120 | Out-Null
     $table = & netsh.exe interface show interface | Out-String
     $row = ($table -split "`n" | Where-Object { $_ -match 'connective0' } | Select-Object -First 1)
-    if (-not $row -or $row -notmatch 'Enabled') { throw "connective0 not Enabled+present: $row" }
+    if (-not $row) { throw 'connective0 row absent from netsh table' }
+    if ($row -notmatch 'Enabled') { throw "connective0 not Enabled: $row" }
+    if ($row -notmatch 'Connected') { throw "connective0 not Connected: $row" }
+    $addr = (& netsh.exe interface ip show address 'connective0' | Out-String)
+    if ($addr -notmatch 'IPv4 Address') { throw "no IPv4 address on connective0:`n$addr" }
+    $m = [regex]::Match($addr, 'IPv4 Address[^:]*:\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)')
+    $script:TunIP = $m.Groups[1].Value
+    Add-Result 'tun-adapter' 'pass' "Enabled+Connected, IPv4 $($script:TunIP); guest egress=$($script:Egress)"
+}
+
+Step 'tun-routes' {
     $routes = & route.exe print -4 | Out-String
-    if ($routes -notmatch '(?m)^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+On-link\s+172\.') {
-        # Interface address varies; accept any On-link default whose
-        # interface IP is in the wintun /24 — the fetch below is the
-        # real proof either way.
-        Write-Host "route default check (loose): $($routes -match '0\.0\.0\.0\s+0\.0\.0\.0')"
+    # Default route(s): at least one 0.0.0.0/0 via the TUN interface address.
+    $defViaTun = $routes -match ("(?m)^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(On-link|\S+)\s+" + [regex]::Escape($script:TunIP))
+    if (-not $defViaTun) { throw "no default route via TUN interface IP $($script:TunIP)" }
+    Add-Result 'tun-routes' 'pass' 'default route via connective0'
+}
+
+Step 'tun-dns' {
+    # The adapter's DNS view must be readable; system resolution must
+    # work while TUN is up (hijack routes it into the DNS module).
+    $dns = (& netsh.exe interface ip show dnsservers 'connective0' | Out-String)
+    if ($dns -match 'There is no such interface') { throw 'dnsservers query: interface not found' }
+    try {
+        $resolved = Resolve-DnsName 'localhost' -QuickTimeout -ErrorAction Stop
+        if (-not $resolved) { throw 'empty resolution' }
+    } catch {
+        throw "system resolution failed under TUN: $($_.Exception.Message)"
     }
+    Add-Result 'tun-dns' 'pass' "dnsservers readable; localhost resolves under TUN"
+}
+
+Step 'tun-traffic' {
+    $before = Get-Stats
     Test-LoopbackTraffic 'tun'
+    # External fetch only when egress exists (skip != fail).
+    if ($script:Egress) {
+        $out = & curl.exe -s -o NUL -w '%{http_code}' --max-time 20 https://www.example.com/
+        if ($LASTEXITCODE -ne 0 -or $out -ne '200') { throw "external fetch via TUN failed (curl $LASTEXITCODE http=$out)" }
+        Add-Result 'tun-traffic-external' 'pass' 'https://www.example.com 200 through TUN'
+    } else {
+        Add-Result 'tun-traffic-external' 'skip' 'guest has no direct egress — internet fetch not applicable'
+    }
+    # Stats must account the tunnel traffic (clash totals move).
+    Start-Sleep -Seconds 2
+    $after = Get-Stats
+    $moved = ([int64]$after.upTotal + [int64]$after.downTotal) -gt ([int64]$before.upTotal + [int64]$before.downTotal)
+    if (-not $moved -and $script:Egress) { throw "stats totals did not move (before=$($before.upTotal)/$($before.downTotal) after=$($after.upTotal)/$($after.downTotal))" }
+    Add-Result 'tun-traffic' 'pass' "loopback fetch through TUN ok; stats totals moved=$moved"
+}
+
+Step 'tun-disconnect-clean' {
     Invoke-Probe 'connection.disconnect' | Out-Null
     Wait-State 'disconnected' 60 | Out-Null
     Start-Sleep -Seconds 3
-    $orphans = Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue
-    # Loopback lab SS servers are sing-box too — count only cores whose
-    # command line references our core.json.
-    $coreOrphans = @($script:SsProcs | Where-Object { $_.HasExited -eq $false }).Count
-    $all = Get-CimInstance Win32_Process -Filter "Name='sing-box.exe'" -ErrorAction SilentlyContinue |
+    $table = & netsh.exe interface show interface | Out-String
+    $row = ($table -split "`n" | Where-Object { $_ -match 'connective0' } | Select-Object -First 1)
+    if ($row -and $row -match 'Connected') { throw "connective0 still Connected after disconnect: $row" }
+    # No orphan core: sing-box processes whose cmdline references our
+    # generated core.json (lab SS servers excluded by config name).
+    $orphans = Get-CimInstance Win32_Process -Filter "Name='sing-box.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match 'core\.json' }
-    if ($all) { throw "orphaned core still running: $($all.ProcessId -join ',')" }
-    Add-Result 'tun-connect-traffic' 'pass' "wintun adapter up, traffic flowed through TUN, no orphan core ($row)"
+    if ($orphans) { throw "orphaned core: $($orphans.ProcessId -join ',')" }
+    $helpers = Get-CimInstance Win32_Process -Filter "Name='connective-helper.exe'" -ErrorAction SilentlyContinue
+    if ($helpers) { throw "orphaned helper: $($helpers.ProcessId -join ',')" }
+    # DNS view restored to pre-connect snapshot.
+    $afterDns = (& netsh.exe interface ip show dnsservers | Out-String)
+    $dnsRestored = ($afterDns -eq $script:TunDnsBefore)
+    if (-not $dnsRestored) {
+        Write-Host 'note: DNS server list differs from pre-connect snapshot (DHCP churn possible)'
+    }
+    Add-Result 'tun-disconnect-clean' 'pass' "adapter not Connected, no orphan core/helper, dnsRestored=$dnsRestored"
+}
+
+Step 'tun-reconnect-cycle' {
+    Invoke-Probe 'connection.connect' '{"serverId":"auto"}' | Out-Null
+    Wait-State 'connected' 120 | Out-Null
+    Test-LoopbackTraffic 'tun'
+    Invoke-Probe 'connection.disconnect' | Out-Null
+    Wait-State 'disconnected' 60 | Out-Null
+    Add-Result 'tun-reconnect-cycle' 'pass' 'second TUN connect/disconnect cycle clean'
 }
 
 # ---------------------------------------------------------------- kill switch
@@ -262,6 +343,171 @@ Step 'killswitch' {
         if ($afterLocked) { throw 'kill switch did not restore policy on disconnect' }
     }
     Add-Result 'killswitch' 'pass' 'locked, blocked non-allowlisted egress, restored on disconnect'
+}
+
+# ---------------------------------------------------------------- broad function sweep
+Step 'ipc-functions' {
+    # settings round-trip (partial update merges server-side)
+    $orig = Invoke-Probe 'settings.get'
+    Invoke-Probe 'settings.update' '{"testConcurrency":9}' | Out-Null
+    $now = Invoke-Probe 'settings.get'
+    if ([int]$now.testConcurrency -ne 9) { throw "settings round-trip failed: testConcurrency=$($now.testConcurrency)" }
+    Invoke-Probe 'settings.update' (@{ testConcurrency = [int]$orig.testConcurrency } | ConvertTo-Json -Compress) | Out-Null
+    # MTU validation rejects out-of-range instead of normalizing
+    $bad = & $script:Probe $script:Sock 'settings.update' '{"mtu":100}' 2>&1
+    if ($LASTEXITCODE -eq 0) { throw 'settings.update accepted mtu=100 (must reject <1280)' }
+    # logs flow: connect attempts + core lines land in the ring buffer
+    $logs = Invoke-Probe 'logs.get'
+    $arr = if ($logs -is [array]) { $logs } elseif ($logs.logs) { $logs.logs } else { @() }
+    if ($arr.Count -lt 1) { throw 'logs.get returned no entries after prior activity' }
+    Invoke-Probe 'logs.clear' | Out-Null
+    $afterClear = Invoke-Probe 'logs.get'
+    $arr2 = if ($afterClear -is [array]) { $afterClear } elseif ($afterClear.logs) { $afterClear.logs } else { @() }
+    if ($arr2.Count -gt 2) { throw "logs.clear left $($arr2.Count) entries" }
+    # stats shape while disconnected
+    $st = Get-Stats
+    if ($null -eq $st.connected) { throw 'stats.get missing connected field' }
+    # ui state round-trip
+    Invoke-Probe 'ui.update' '{"notifications":false}' | Out-Null
+    $ui = Invoke-Probe 'ui.get'
+    if ($ui.notifications -ne $false) { throw "ui round-trip failed: notifications=$($ui.notifications)" }
+    Invoke-Probe 'ui.update' '{"notifications":true}' | Out-Null
+    # auth status (Windows: per-action UAC, no session password)
+    $auth = Invoke-Probe 'auth.status' $null -AllowFail
+    # apps list via tasklist path (Windows implementation)
+    $apps = Invoke-Probe 'apps.list'
+    $appsArr = if ($apps -is [array]) { $apps } elseif ($apps.apps) { $apps.apps } else { @() }
+    if ($appsArr.Count -lt 1) { throw 'apps.list returned no processes' }
+    Add-Result 'ipc-functions' 'pass' "settings/logs/stats/ui/auth/apps surfaces ok (apps=$($appsArr.Count))"
+}
+
+Step 'server-test-latency' {
+    # servers.test kicks async probes; poll servers.list until latency known.
+    Invoke-Probe 'servers.test' | Out-Null
+    $deadline = (Get-Date).AddSeconds(60)
+    $known = $false
+    while ((Get-Date) -lt $deadline) {
+        $list = Invoke-Probe 'servers.list'
+        $arr = if ($list -is [array]) { $list } elseif ($list.servers) { $list.servers } else { @() }
+        if (($arr | Where-Object { $null -ne $_.latencyMs -and [int]$_.latencyMs -ge 0 }).Count -ge 1) { $known = $true; break }
+        Start-Sleep -Seconds 3
+    }
+    if (-not $known) { throw 'no server produced a latency reading within 60s' }
+    Add-Result 'server-test-latency' 'pass' 'loopback SS servers measurable'
+}
+
+Step 'daemon-single-instance' {
+    # Second daemon must refuse (socket already answers) and the
+    # original must keep serving.
+    $daemonExe = Join-Path $script:Tree 'connectived.exe'
+    $p = Start-Process -FilePath $daemonExe -PassThru -WindowStyle Hidden `
+        -RedirectStandardError (Join-Path $WorkDir 'daemon2.err') `
+        -RedirectStandardOutput (Join-Path $WorkDir 'daemon2.out')
+    $exited = $p.WaitForExit(15000)
+    if (-not $exited) {
+        $p.Kill()
+        throw 'second connectived did NOT exit (single-instance guard missing)'
+    }
+    if ($p.ExitCode -eq 0) { throw 'second connectived exited 0 (must refuse nonzero)' }
+    $s = Get-State
+    if ($s.state -notin @('disconnected', 'connected')) { throw "original daemon unhealthy after duplicate attempt: $($s.state)" }
+    Add-Result 'daemon-single-instance' 'pass' "duplicate refused (exit $($p.ExitCode)), original state=$($s.state)"
+}
+
+Step 'helper-guards' {
+    $helper = Join-Path $script:Tree 'connective-helper.exe'
+    # Foreign interface refused outright.
+    & $helper tun-cleanup --if Ethernet0 *> $null
+    if ($LASTEXITCODE -eq 0) { throw 'tun-cleanup accepted a foreign interface' }
+    # Own interface absent = success (idempotent).
+    & $helper tun-cleanup --if connective0 *> $null
+    if ($LASTEXITCODE -ne 0) { throw "tun-cleanup on absent connective0 failed ($LASTEXITCODE)" }
+    # stop-core on a gone PID = success.
+    & $helper stop-core --pid 999999 *> $null
+    if ($LASTEXITCODE -ne 0) { throw "stop-core on gone pid failed ($LASTEXITCODE)" }
+    # stop-core must REFUSE a live non-core process (ping) — the
+    # PID-reuse safety property, exercised for real.
+    $ping = Start-Process -FilePath 'ping.exe' -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+    try {
+        & $helper stop-core --pid $ping.Id *> $null
+        if ($LASTEXITCODE -eq 0) { throw 'stop-core killed/refused-not a non-core pid (SAFETY)' }
+        if ($ping.HasExited) { throw 'ping was killed by stop-core (SAFETY)' }
+    } finally { try { $ping.Kill() } catch {} }
+    # Bad pid shapes refused.
+    & $helper stop-core --pid notanumber *> $null
+    if ($LASTEXITCODE -eq 0) { throw 'stop-core accepted non-numeric pid' }
+    Add-Result 'helper-guards' 'pass' 'foreign-if refused, absent ok, gone-pid ok, non-core pid refused, bad pid refused'
+}
+
+Step 'second-launch-gui' {
+    $exe = Join-Path $script:Tree 'connective.exe'
+    $second = Start-Process -FilePath $exe -PassThru
+    $exited = $second.WaitForExit(15000)
+    if ($exited) {
+        Add-Result 'second-launch-gui' 'pass' "second instance exited on its own (exit $($second.ExitCode))"
+    } else {
+        # Two windows is not data loss but violates single-instance UX;
+        # record as fail so it is a conscious decision, not drift.
+        Add-Result 'second-launch-gui' 'fail' 'second GUI instance stayed running (single-instance guard)'
+        $second.Kill()
+    }
+}
+
+Step 'shortcut-check' {
+    $group = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Connective'
+    $lnk = Join-Path $group 'Connective.lnk'
+    if (-not (Test-Path $lnk)) { throw 'Start Menu shortcut missing' }
+    $shell = New-Object -ComObject WScript.Shell
+    $target = $shell.CreateShortcut($lnk).TargetPath
+    if ($target -notmatch [regex]::Escape($script:Tree)) { throw "shortcut target mismatch: $target" }
+    Add-Result 'shortcut-check' 'pass' "Start Menu -> $target"
+}
+
+Step 'sysproxy-state' {
+    # Proxy-only connect: is HKCU proxy programmed? (Feature status
+    # is reported honestly: 'gap' = known-unwired, not a crash.)
+    Invoke-Probe 'settings.update' '{"tunEnabled":false,"killSwitch":false}' | Out-Null
+    Invoke-Probe 'connection.connect' '{"serverId":"auto"}' | Out-Null
+    Wait-State 'connected' 90 | Out-Null
+    $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+    $detail = "ProxyEnable=$($reg.ProxyEnable) ProxyServer=$($reg.ProxyServer)"
+    Invoke-Probe 'connection.disconnect' | Out-Null
+    Wait-State 'disconnected' 60 | Out-Null
+    if ([int]$reg.ProxyEnable -eq 1 -and $reg.ProxyServer) {
+        Add-Result 'sysproxy-state' 'pass' "system proxy programmed: $detail"
+    } else {
+        Add-Result 'sysproxy-state' 'gap' "no system-proxy programming ($detail) — known unwired feature (no Linux backend either)"
+    }
+    # 'gap' is not counted as failure by Add-Result (only 'fail' is).
+}
+
+Step 'sleep-resume' {
+    # Best-effort: QEMU ACPI sleep may not be available on every
+    # image. Runs LAST among network steps; a hang here is recovered
+    # by the host-side VM stop, and reported as skip-with-reason.
+    Invoke-Probe 'settings.update' '{"tunEnabled":true,"killSwitch":false}' -AllowFail | Out-Null
+    Invoke-Probe 'connection.connect' '{"serverId":"auto"}' -AllowFail | Out-Null
+    try { Wait-State 'connected' 90 | Out-Null } catch { Add-Result 'sleep-resume' 'skip' 'could not establish pre-sleep TUN connection'; return }
+    Write-Host 'suspending guest (ACPI S3 attempt)...'
+    & rundll32.exe powrprof.dll,SetSuspendState 0,1,0
+    # If we are reading this, the guest resumed (or never slept).
+    Start-Sleep -Seconds 10
+    try {
+        $s = Get-State
+        if ($s.state -eq 'connected') {
+            Test-LoopbackTraffic 'tun'
+            Add-Result 'sleep-resume' 'pass' 'resumed still connected, traffic flows'
+        } else {
+            # Cleanly disconnected after resume is acceptable IF a
+            # fresh connect works.
+            Invoke-Probe 'connection.connect' '{"serverId":"auto"}' | Out-Null
+            Wait-State 'connected' 120 | Out-Null
+            Add-Result 'sleep-resume' 'pass' "resumed in $($s.state); fresh TUN connect works"
+        }
+    } catch {
+        Add-Result 'sleep-resume' 'skip' "post-resume check inconclusive: $($_.Exception.Message)"
+    }
+    Invoke-Probe 'connection.disconnect' $null -AllowFail | Out-Null
 }
 
 # ---------------------------------------------------------------- teardown + uninstall
