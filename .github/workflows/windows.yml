@@ -123,13 +123,22 @@ jobs:
 
       - name: upload lab logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        shell: pwsh
+        run: |
+          # upload-artifact rejects paths outside the workspace
+          # (rootDirectory check) — stage copies inside it first.
+          New-Item -ItemType Directory -Force -Path lab-logs | Out-Null
+          if (Test-Path C:\flutter-test.log) { Copy-Item C:\flutter-test.log lab-logs\ -Force }
+          Get-ChildItem "${{ runner.temp }}\conntest*" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item (Join-Path $_.FullName 'daemon-stderr.log') 'lab-logs\' -Force -ErrorAction SilentlyContinue
+            Copy-Item (Join-Path $_.FullName 'sub.txt') 'lab-logs\' -Force -ErrorAction SilentlyContinue
+          }
+          Write-Host "::error::diagnostics probe: if this annotation is API-visible, ::error:: works"
+      - uses: actions/upload-artifact@v4
+        if: failure()
         with:
           name: windows-lab-logs
-          path: |
-            ${{ runner.temp }}\conntest*\daemon-stderr.log
-            ${{ runner.temp }}\conntest*\sub.txt
-            C:\flutter-test.log
+          path: lab-logs/
           if-no-files-found: warn
 
       - name: version
