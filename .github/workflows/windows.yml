@@ -33,9 +33,22 @@ jobs:
         with:
           go-version: '1.26'
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+      # NOTE: subosito/flutter-action@v2 started exiting 127 on
+      # windows-latest (3 consecutive runs) — download the pinned
+      # stable SDK directly instead (deterministic, no action magic).
+      - name: install flutter (pinned download)
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json
+          $entry = $rel.releases | Where-Object { $_.hash -eq $rel.current_release.stable } | Select-Object -First 1
+          if (-not $entry) { throw 'stable flutter release not found in manifest' }
+          $url = "https://storage.googleapis.com/flutter_infra_release/releases/$($entry.archive)"
+          Write-Host "flutter $($entry.version) from $url"
+          Invoke-WebRequest $url -OutFile C:\flutter.zip
+          Expand-Archive C:\flutter.zip -DestinationPath C:\ -Force
+          "C:\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          & C:\flutter\bin\flutter.bat --version
+          if ($LASTEXITCODE -ne 0) { throw 'flutter --version failed' }
 
       - name: backend tests
         working-directory: backend
