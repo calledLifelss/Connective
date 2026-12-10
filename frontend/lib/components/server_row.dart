@@ -4,14 +4,13 @@ import '../models/connection_state.dart';
 import '../models/server.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
-import '../utils/country.dart';
 import '../widgets/common.dart';
 import '../widgets/honey.dart' show HoneyDialog;
 import 'server_dialogs.dart';
 
-/// One server row: favorite, flag, selection radio, name + protocol,
-/// latency and health. Expanding the row reveals technical details and
-/// the existing server actions.
+/// One server row: [radio] [name verbatim] ... [latency] [health dot]
+/// [favorite on hover] [chevron]. No drawn flag asset — the stored
+/// name carries its own flag emoji. Expanding reveals details/actions.
 class ServerRow extends StatefulWidget {
   final AppStore store;
   final Server server;
@@ -34,8 +33,6 @@ class _ServerRowState extends State<ServerRow> {
   Server get server => widget.server;
 
   static const double _rowHeight = 52;
-  static const double _radioSize = 18;
-  static const double _radioDot = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -49,19 +46,24 @@ class _ServerRowState extends State<ServerRow> {
             ConnectionStates.isConnected(store.connectionState);
         final isSelected =
             !store.autoMode && store.selectedServerId == server.id;
-        final code = countryCodeOf(
-            country: server.country, displayName: server.rawName);
 
-        final background = isActive
-            ? t.successTint
-            : isSelected
-                ? t.accentTint
-                : _hover
-                    ? t.surfaceHover
-                    : ConnectiveTheme.transparent;
+        // Subscription quota/expiry entries look like servers in the
+        // stored list but are not places: muted, non-selectable rows.
+        if (server.isInfoEntry) return _InfoRow(server: server);
+
+        // Selected (or currently connected): inset accentTint box,
+        // 4px from the card edge, 10px radius, 1px accent border.
+        // Green is reserved for health, never for selection.
+        final highlighted = isSelected || isActive;
+        final background = highlighted
+            ? t.accentTint
+            : _hover
+                ? t.surfaceHover
+                : ConnectiveTheme.transparent;
+        final showStar = _hover || server.favorite;
 
         return CFocusRing(
-          radius: ConnectiveTheme.rSm,
+          radius: ConnectiveTheme.rMd,
           onActivate: () => store.toggleServer(server.id),
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
@@ -74,38 +76,34 @@ class _ServerRowState extends State<ServerRow> {
                 duration:
                     ConnectiveMotion.dur(context, ConnectiveMotion.selection),
                 curve: ConnectiveMotion.standard,
-                color: background,
+                margin: highlighted
+                    ? const EdgeInsets.all(ConnectiveTheme.s4)
+                    : EdgeInsets.zero,
+                decoration: BoxDecoration(
+                  color: background,
+                  borderRadius: highlighted
+                      ? BorderRadius.circular(ConnectiveTheme.rMd)
+                      : BorderRadius.zero,
+                  border: Border.all(
+                    color: highlighted
+                        ? t.accentBorder
+                        : ConnectiveTheme.transparent,
+                    width: ConnectiveTheme.borderWidth,
+                  ),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ConstrainedBox(
-                      constraints:
-                          const BoxConstraints(minHeight: _rowHeight),
+                      constraints: const BoxConstraints(minHeight: _rowHeight),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: ConnectiveTheme.s16,
                           vertical: ConnectiveTheme.s6,
                         ),
-                        child: LayoutBuilder(builder: (context, box) {
-                          final compact =
-                              box.maxWidth < ConnectiveTheme.compactRowWidth;
-                          return Row(
+                        child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            CIconButton(
-                              icon: server.favorite
-                                  ? Icons.star_rounded
-                                  : Icons.star_border_rounded,
-                              tooltip: server.favorite
-                                  ? 'Remove from favorites'
-                                  : 'Mark as favorite',
-                              iconColor:
-                                  server.favorite ? t.favorite : t.textTertiary,
-                              onPressed: () => store.toggleFavorite(server.id),
-                            ),
-                            const SizedBox(width: ConnectiveTheme.s4),
-                            CFlag(countryCode: code),
-                            const SizedBox(width: ConnectiveTheme.s12),
                             _SelectionRadio(
                               selected: isSelected,
                               onTap: () => isSelected
@@ -118,26 +116,14 @@ class _ServerRowState extends State<ServerRow> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Row(
-                                    children: [
-                                      Flexible(
-                                        child: ServerNameText(
-                                          server.rawName,
-                                          style: t.rowTitle.copyWith(
-                                            color: t.textPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                      if (isActive) ...[
-                                        const SizedBox(
-                                            width: ConnectiveTheme.s8),
-                                        const _ConnectedChip(),
-                                      ] else if (isSelected) ...[
-                                        const SizedBox(
-                                            width: ConnectiveTheme.s8),
-                                        const CTag(label: 'SELECTED'),
-                                      ],
-                                    ],
+                                  // Full stored name verbatim (flag
+                                  // emoji/⭐/♾️ included, never
+                                  // truncated); no drawn flag asset.
+                                  ServerNameText(
+                                    server.rawName,
+                                    style: t.rowTitle.copyWith(
+                                      color: t.textPrimary,
+                                    ),
                                   ),
                                   const SizedBox(height: ConnectiveTheme.s2),
                                   Text(
@@ -157,13 +143,34 @@ class _ServerRowState extends State<ServerRow> {
                               testing: testing,
                             ),
                             const SizedBox(width: ConnectiveTheme.s8),
-                            if (!compact) ...[
-                              Tooltip(
-                                message: 'Health: ${server.health}',
-                                child: _HealthTag(health: server.health),
+                            _HealthDot(health: server.health),
+                            const SizedBox(width: ConnectiveTheme.s4),
+                            // Favorite lives in the right cluster and
+                            // appears on hover (or stays when favorited);
+                            // its 32px slot is always reserved so rows
+                            // never shift.
+                            AnimatedOpacity(
+                              opacity: showStar ? 1 : 0,
+                              duration: ConnectiveMotion.dur(
+                                  context, ConnectiveMotion.hover),
+                              curve: ConnectiveMotion.standard,
+                              child: IgnorePointer(
+                                ignoring: !showStar,
+                                child: CIconButton(
+                                  icon: server.favorite
+                                      ? Icons.star_rounded
+                                      : Icons.star_border_rounded,
+                                  tooltip: server.favorite
+                                      ? 'Remove from favorites'
+                                      : 'Mark as favorite',
+                                  iconColor: server.favorite
+                                      ? t.favorite
+                                      : t.textTertiary,
+                                  onPressed: () =>
+                                      store.toggleFavorite(server.id),
+                                ),
                               ),
-                              const SizedBox(width: ConnectiveTheme.s4),
-                            ],
+                            ),
                             AnimatedRotation(
                               turns: expanded ? 0.5 : 0,
                               duration: ConnectiveMotion.dur(
@@ -171,18 +178,17 @@ class _ServerRowState extends State<ServerRow> {
                               curve: ConnectiveMotion.standard,
                               child: Icon(
                                 Icons.expand_more_rounded,
-                                size: 18,
+                                size: ConnectiveTheme.s18,
                                 color: t.textTertiary,
                               ),
                             ),
                           ],
-                          );
-                        }),
+                        ),
                       ),
                     ),
                     AnimatedSize(
-                      duration:
-                          ConnectiveMotion.dur(context, ConnectiveMotion.expand),
+                      duration: ConnectiveMotion.dur(
+                          context, ConnectiveMotion.expand),
                       curve: ConnectiveMotion.standard,
                       alignment: Alignment.topCenter,
                       child: expanded
@@ -219,7 +225,7 @@ class _ServerRowState extends State<ServerRow> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Divider(height: 1, color: t.divider),
+          Divider(height: ConnectiveTheme.borderWidth, color: t.divider),
           const SizedBox(height: ConnectiveTheme.s8),
           for (final row in server.detailRows())
             Padding(
@@ -228,7 +234,7 @@ class _ServerRowState extends State<ServerRow> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 104,
+                    width: ConnectiveTheme.detailLabelWidth,
                     child: Text(
                       row.key,
                       style: t.caption.copyWith(color: t.textTertiary),
@@ -261,7 +267,9 @@ class _ServerRowState extends State<ServerRow> {
               CButton(
                 label: isSelected ? 'Selected' : 'Select',
                 icon: Icons.check_rounded,
-                variant: isSelected ? CButtonVariant.secondary : CButtonVariant.secondary,
+                variant: isSelected
+                    ? CButtonVariant.secondary
+                    : CButtonVariant.secondary,
                 onPressed:
                     isSelected ? null : () => store.selectServer(server.id),
               ),
@@ -288,7 +296,7 @@ class _ServerRowState extends State<ServerRow> {
                     side: BorderSide(color: t.border),
                   ),
                   icon: Icon(Icons.more_horiz_rounded,
-                      size: 18, color: t.textSecondary),
+                      size: ConnectiveTheme.s18, color: t.textSecondary),
                   itemBuilder: (context) => [
                     _menuItem(t, 'duplicate', 'Duplicate'),
                     _menuItem(t, 'export', 'Copy share link'),
@@ -307,7 +315,7 @@ class _ServerRowState extends State<ServerRow> {
       ConnectiveTheme t, String value, String label) {
     return PopupMenuItem<String>(
       value: value,
-      height: 36,
+      height: ConnectiveTheme.s36,
       child: Text(label, style: t.body),
     );
   }
@@ -349,8 +357,7 @@ class _ServerRowState extends State<ServerRow> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('"',
-                        style: t.body.copyWith(color: t.textSecondary)),
+                    Text('"', style: t.body.copyWith(color: t.textSecondary)),
                     Flexible(
                       child: ServerNameText(
                         server.rawName,
@@ -392,8 +399,8 @@ class _SelectionRadio extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: SizedBox(
-              width: _ServerRowState._radioSize,
-              height: _ServerRowState._radioSize,
+              width: ConnectiveTheme.radioSize,
+              height: ConnectiveTheme.radioSize,
               child: AnimatedContainer(
                 duration:
                     ConnectiveMotion.dur(context, ConnectiveMotion.selection),
@@ -402,17 +409,18 @@ class _SelectionRadio extends StatelessWidget {
                   shape: BoxShape.circle,
                   border: Border.all(
                     color: selected ? t.accent : t.switchOff,
-                    width: 1.5,
+                    width: ConnectiveTheme.strokeHairline,
                   ),
                 ),
                 alignment: Alignment.center,
-                child: AnimatedScale(
-                  scale: selected ? 1 : 0,
-                  duration: ConnectiveMotion.dur(context, ConnectiveMotion.radio),
-                  curve: ConnectiveMotion.enter,
+                child: AnimatedOpacity(
+                  opacity: selected ? 1 : 0,
+                  duration:
+                      ConnectiveMotion.dur(context, ConnectiveMotion.radio),
+                  curve: ConnectiveMotion.standard,
                   child: Container(
-                    width: _ServerRowState._radioDot,
-                    height: _ServerRowState._radioDot,
+                    width: ConnectiveTheme.radioDot,
+                    height: ConnectiveTheme.radioDot,
                     decoration: BoxDecoration(
                       color: t.accent,
                       shape: BoxShape.circle,
@@ -428,45 +436,38 @@ class _SelectionRadio extends StatelessWidget {
   }
 }
 
-class _ConnectedChip extends StatelessWidget {
-  const _ConnectedChip();
+/// Muted, non-selectable row for subscription info entries ("25 Days -
+/// 17.77GB"): no radio, no star, no status dot, smaller secondary text.
+/// Visually distinct from real servers at a glance.
+class _InfoRow extends StatelessWidget {
+  final Server server;
+
+  const _InfoRow({required this.server});
 
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: 1),
-      duration:
-          ConnectiveMotion.dur(context, ConnectiveMotion.connectedChip),
-      curve: ConnectiveMotion.enter,
-      builder: (context, v, child) => Opacity(
-        opacity: v.clamp(0.0, 1.0),
-        child: Transform.scale(
-          scale: ConnectiveMotion.connectedChipScale +
-              (1 - ConnectiveMotion.connectedChipScale) * v,
-          child: child,
-        ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ConnectiveTheme.s16,
+        vertical: ConnectiveTheme.s8,
       ),
-      child: Container(
-        height: 22,
-        padding: const EdgeInsets.symmetric(
-          horizontal: ConnectiveTheme.s8,
-        ),
-        decoration: BoxDecoration(
-          color: t.successTint,
-          borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.check, size: 12, color: t.success),
-            const SizedBox(width: ConnectiveTheme.s4),
-            Text(
-              'Connected',
-              style: t.chipText.copyWith(color: t.success),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.info_outline_rounded,
+            size: ConnectiveTheme.s14,
+            color: t.textTertiary,
+          ),
+          const SizedBox(width: ConnectiveTheme.s8),
+          Expanded(
+            child: ServerNameText(
+              server.rawName,
+              style: t.caption.copyWith(color: t.textSecondary),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -483,39 +484,37 @@ class _Latency extends StatelessWidget {
     final t = ConnectiveTheme.of(context);
     if (testing) {
       return SizedBox(
-        width: 64,
+        width: ConnectiveTheme.latencyWidth,
         child: Align(
           alignment: Alignment.centerRight,
           child: SizedBox(
             width: ConnectiveTheme.s12,
             height: ConnectiveTheme.s12,
             child: CircularProgressIndicator(
-              strokeWidth: 1.5,
+              strokeWidth: ConnectiveTheme.strokeHairline,
               color: t.textTertiary,
             ),
           ),
         ),
       );
     }
-    final unhealthy = server.health == 'unhealthy';
-    final untested = server.latencyMs < 0;
-    final text = unhealthy || untested ? '—' : server.latencyLabel;
-    final color = unhealthy
-        ? t.danger
-        : untested
-            ? t.textTertiary
-            : _latencyColor(t, server.latencyMs);
+    // Offline and untested are identical: "n/a" in textTertiary.
+    final unavailable = server.health == 'unhealthy' || server.latencyMs < 0;
+    final text = unavailable ? 'n/a' : server.latencyLabel;
+    final color =
+        unavailable ? t.textTertiary : _latencyColor(t, server.latencyMs);
     return Tooltip(
-      message: untested ? 'Not tested yet' : 'Latency: ${server.latencyMs} ms',
+      message: server.latencyMs < 0
+          ? 'Not tested yet'
+          : 'Latency: ${server.latencyMs} ms',
       child: SizedBox(
-        width: 64,
+        width: ConnectiveTheme.latencyWidth,
         child: Text(
           text,
           textAlign: TextAlign.right,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: t.caption.copyWith(
-            fontSize: ConnectiveTheme.fs12,
             fontFeatures: const [FontFeature.tabularFigures()],
             color: color,
           ),
@@ -526,15 +525,16 @@ class _Latency extends StatelessWidget {
 
   static Color _latencyColor(ConnectiveTheme t, int ms) {
     if (ms < 150) return t.success;
-    if (ms <= 400) return t.warning;
+    if (ms <= 300) return t.warning;
     return t.danger;
   }
 }
 
-class _HealthTag extends StatelessWidget {
+/// 8px health dot coloured by state; the word is the tooltip only.
+class _HealthDot extends StatelessWidget {
   final String health;
 
-  const _HealthTag({required this.health});
+  const _HealthDot({required this.health});
 
   @override
   Widget build(BuildContext context) {
@@ -559,31 +559,9 @@ class _HealthTag extends StatelessWidget {
         label = 'Unknown';
         break;
     }
-    return Container(
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s6),
-      decoration: BoxDecoration(
-        color: t.neutralChip,
-        borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 5,
-            height: 5,
-            decoration: BoxDecoration(color: tone, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: ConnectiveTheme.s4),
-          Text(
-            label,
-            style: t.caption.copyWith(
-              fontSize: ConnectiveTheme.fs10_5,
-              color: t.textSecondary,
-            ),
-          ),
-        ],
-      ),
+    return Tooltip(
+      message: label,
+      child: CStatusDot(color: tone),
     );
   }
 }
@@ -600,6 +578,8 @@ class StatusDot extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(label,
         style: TextStyle(
-            color: color, fontSize: ConnectiveTheme.fs11, fontWeight: FontWeight.w500));
+            color: color,
+            fontSize: ConnectiveTheme.fs11,
+            fontWeight: FontWeight.w500));
   }
 }

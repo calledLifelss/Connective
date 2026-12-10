@@ -80,8 +80,8 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 36,
-                height: 36,
+                width: ConnectiveTheme.s36,
+                height: ConnectiveTheme.s36,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: t.neutralChip,
@@ -174,12 +174,20 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                     _menuItem(t, 'edit', 'Edit subscription'),
                     _menuItem(t, 'delete', 'Delete subscription'),
                   ],
-                  child: SizedBox(
+                  child: Container(
                     width: ConnectiveTheme.s32,
                     height: ConnectiveTheme.s32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+                      border: Border.all(
+                        color: t.border,
+                        width: ConnectiveTheme.borderWidth,
+                      ),
+                    ),
                     child: Icon(
                       Icons.more_horiz_rounded,
-                      size: 18,
+                      size: ConnectiveTheme.s18,
                       color: t.textSecondary,
                     ),
                   ),
@@ -229,14 +237,14 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
       ConnectiveTheme t, String value, String label) {
     return PopupMenuItem<String>(
       value: value,
-      height: 36,
+      height: ConnectiveTheme.s36,
       child: Text(label, style: t.body),
     );
   }
 }
 
 /// Quota summary: usage line above a 4px progress bar. The fill is
-/// accent normally, warning above 90%, danger over quota.
+/// accent normally, warning above 80% usage, danger above 95%.
 class TrafficBar extends StatelessWidget {
   final TrafficInfo traffic;
 
@@ -250,11 +258,10 @@ class TrafficBar extends StatelessWidget {
     if (usage.isEmpty && !hasBar) return const SizedBox.shrink();
 
     final fraction = traffic.usedFraction.clamp(0.0, 1.0);
-    final over = hasBar && traffic.usedBytes >= traffic.total;
-    final near = fraction > 0.9;
+    final over = fraction > 0.95;
     final fill = over
         ? t.danger
-        : near
+        : fraction > 0.80
             ? t.warning
             : t.accent;
 
@@ -275,23 +282,17 @@ class TrafficBar extends StatelessWidget {
         if (hasBar) ...[
           const SizedBox(height: ConnectiveTheme.s4),
           SizedBox(
-            height: 4,
+            height: ConnectiveTheme.s4,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  ColoredBox(color: t.neutralChip),
-                  TweenAnimationBuilder<double>(
-                    tween: Tween<double>(begin: 0, end: fraction),
-                    duration: ConnectiveMotion.dur(
-                        context, ConnectiveMotion.quota),
-                    curve: ConnectiveMotion.standard,
-                    builder: (context, v, _) => FractionallySizedBox(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: v.clamp(0.0, 1.0),
-                      child: ColoredBox(color: fill),
-                    ),
+                  ColoredBox(color: t.border),
+                  FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: fraction,
+                    child: ColoredBox(color: fill),
                   ),
                 ],
               ),
@@ -341,8 +342,9 @@ class SubscriptionCard extends StatelessWidget {
   }
 }
 
-/// Expanded card body: rows fade in 160ms after a 40ms delay while the
-/// parent [AnimatedSize] reveals them over 200ms.
+/// Expanded card body: rows revealed by the parent [AnimatedSize]
+/// (160ms) alone. Rows carry their own inset highlight (4px from the
+/// card edge), so no extra left padding is added here.
 class _CardServerList extends StatelessWidget {
   final AppStore store;
   final List<Server> servers;
@@ -354,40 +356,22 @@ class _CardServerList extends StatelessWidget {
     final t = ConnectiveTheme.of(context);
     final divider = Padding(
       padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s16),
-      child: Container(height: 1, color: t.divider),
+      child: Container(height: ConnectiveTheme.borderWidth, color: t.divider),
     );
     final rows = <Widget>[];
     for (var i = 0; i < servers.length; i++) {
       if (i == 0) rows.add(divider);
-      rows.add(Padding(
-        padding: const EdgeInsets.only(left: ConnectiveTheme.s16),
-        child: ServerRow(
-          key: ValueKey(servers[i].id),
-          store: store,
-          server: servers[i],
-        ),
+      rows.add(ServerRow(
+        key: ValueKey(servers[i].id),
+        store: store,
+        server: servers[i],
       ));
       if (i < servers.length - 1) rows.add(divider);
     }
-    final total =
-        ConnectiveMotion.expandChildren + ConnectiveMotion.expandDelay;
-    final delay = ConnectiveMotion.expandDelay.inMilliseconds /
-        total.inMilliseconds;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: ConnectiveMotion.dur(context, total),
-      curve: Interval(
-        delay.clamp(0.0, 1.0),
-        1,
-        curve: ConnectiveMotion.standard,
-      ),
-      builder: (context, v, child) =>
-          Opacity(opacity: v.clamp(0.0, 1.0), child: child),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: rows,
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
     );
   }
 }
@@ -469,6 +453,7 @@ class _RefreshButtonState extends State<_RefreshButton>
     final spinning = widget.updating || _rotating;
     if (!spinning) {
       return CIconButton(
+        ghost: true,
         icon: Icons.refresh_rounded,
         tooltip: 'Refresh subscription',
         onPressed: widget.onPressed,
@@ -482,7 +467,7 @@ class _RefreshButtonState extends State<_RefreshButton>
           turns: _c,
           child: Icon(
             Icons.refresh_rounded,
-            size: 18,
+            size: ConnectiveTheme.s18,
             color: t.textTertiary,
           ),
         ),
@@ -524,9 +509,8 @@ Future<void> subscriptionMenu(
                     child: const Text('Delete')),
               ],
               child: Text('"${sub.name}" and its servers will be removed.',
-                  style: ConnectiveTheme.of(c)
-                      .body
-                      .copyWith(height: 1.5, color: ConnectiveTheme.of(c).textSecondary)),
+                  style: ConnectiveTheme.of(c).body.copyWith(
+                      height: 1.5, color: ConnectiveTheme.of(c).textSecondary)),
             ),
           ) ??
           false;
@@ -820,7 +804,8 @@ class _DialogSaveButtonState extends State<_DialogSaveButton> {
           shape: WidgetStateProperty.all(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
-              side: const BorderSide(color: ConnectiveTheme.transparent, width: 1),
+              side: const BorderSide(
+                  color: ConnectiveTheme.transparent, width: 1),
             ),
           ),
           textStyle: WidgetStateProperty.all(t.buttonText),

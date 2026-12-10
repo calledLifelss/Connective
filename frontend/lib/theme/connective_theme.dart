@@ -329,6 +329,8 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double statusDotSize = 8;
   static const double logLevelWidth = 52;
   static const double logRowPadV = 6;
+  static const double radioSize = 18;
+  static const double radioDot = 8;
   static const double detailLabelWidth = 96;
   static const int maxServerNameLines = 2;
 

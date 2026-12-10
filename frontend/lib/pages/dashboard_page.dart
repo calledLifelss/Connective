@@ -10,7 +10,6 @@ import '../models/server.dart';
 import '../models/stats.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
-import '../utils/country.dart';
 import '../widgets/common.dart';
 
 /// Home: the everyday connection experience.
@@ -29,8 +28,7 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage>
-    with SingleTickerProviderStateMixin {
+class _DashboardPageState extends State<DashboardPage> {
   final ScrollController _scroll = ScrollController();
   final TextEditingController _search = TextEditingController();
   final List<double> _downHist = [];
@@ -39,14 +37,10 @@ class _DashboardPageState extends State<DashboardPage>
   /// Sample times aligned with the rate histories: the graph's axis
   /// and hover readout label real moments, never a derived offset.
   final List<DateTime> _times = [];
-  late final AnimationController _entrance;
-  bool _entranceStarted = false;
   bool _showCompact = false;
   String _query = '';
 
   static const double _compactThreshold = 260;
-  static const double _contentMaxWidth = ConnectiveTheme.contentMaxWidth;
-  static const double _pagePadH = ConnectiveTheme.pagePadH;
 
   /// Last stats object sampled into the graph history. Sampling is
   /// driven by a store listener on stats-object identity — previously
@@ -61,11 +55,6 @@ class _DashboardPageState extends State<DashboardPage>
     _scroll.addListener(_onScroll);
     widget.store.addListener(_sampleFromStore);
     _sampleFromStore(); // seed the first point, as the first build did
-    _entrance = AnimationController(
-      vsync: this,
-      duration: ConnectiveMotion.listEntrance,
-      value: 0,
-    );
   }
 
   void _sampleFromStore() {
@@ -81,28 +70,7 @@ class _DashboardPageState extends State<DashboardPage>
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _search.dispose();
-    _entrance.dispose();
     super.dispose();
-  }
-
-  void _startEntranceIfNeeded(AppStore store) {
-    if (_entranceStarted) return;
-    if (store.servers.isEmpty && store.localServers.isEmpty) return;
-    _entranceStarted = true;
-    if (ConnectiveMotion.reduced(context)) {
-      _entrance.value = 1;
-    } else {
-      _entrance.forward(from: 0);
-    }
-  }
-
-  Widget _stagger(int index, Widget child) {
-    if (index >= 10) return child;
-    return CStaggeredItem(
-      animation: _entrance,
-      index: index,
-      child: child,
-    );
   }
 
   void _onScroll() {
@@ -117,32 +85,23 @@ class _DashboardPageState extends State<DashboardPage>
   Future<void> _connect() async {
     await widget.store.toggleConnection();
     if (!mounted || !_scroll.hasClients) return;
-    await _scroll.animateTo(
-      0,
-      duration: ConnectiveMotion.dur(context, ConnectiveMotion.scroll),
-      curve: ConnectiveMotion.scrollCurve,
-    );
+    _scroll.jumpTo(0);
   }
 
-  Future<void> _backToTop() async {
+  void _backToTop() {
     if (!mounted || !_scroll.hasClients) return;
-    await _scroll.animateTo(
-      0,
-      duration: ConnectiveMotion.dur(context, ConnectiveMotion.scroll),
-      curve: ConnectiveMotion.scrollCurve,
-    );
+    _scroll.jumpTo(0);
   }
 
+  /// One full-width section inside the shared page scaffold; only the
+  /// vertical gap varies (24 between groups, 12/8 for follow-ups).
+  /// Horizontal framing (24px padding, 840 column) lives in
+  /// [CPageScaffold] and must not be repeated here.
   SliverToBoxAdapter _section(Widget child, {double top = 24}) {
     return SliverToBoxAdapter(
       child: Padding(
-        padding: EdgeInsets.fromLTRB(_pagePadH, top, _pagePadH, 0),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _contentMaxWidth),
-            child: child,
-          ),
-        ),
+        padding: EdgeInsets.only(top: top),
+        child: child,
       ),
     );
   }
@@ -153,33 +112,28 @@ class _DashboardPageState extends State<DashboardPage>
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
-        _startEntranceIfNeeded(store);
         final conflict = store.settings.tunEnabled &&
             store.foreignTun.isNotEmpty &&
             !ConnectionStates.isConnected(store.connectionState);
-        return Column(
-          children: [
-            // Fades/slides once when the scroll threshold is crossed; it is
-            // never driven by the live scroll offset. The Align collapse
-            // keeps the bar out of the layout while it is hidden.
-            AnimatedSize(
-              duration:
-                  ConnectiveMotion.dur(context, ConnectiveMotion.stickyBar),
-              curve: ConnectiveMotion.standard,
-              alignment: Alignment.topCenter,
-              clipBehavior: Clip.hardEdge,
-              child: ClipRect(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  heightFactor: _showCompact ? 1 : 0,
-                  child: AnimatedOpacity(
-                    opacity: _showCompact ? 1 : 0,
-                    duration: ConnectiveMotion.dur(
-                        context, ConnectiveMotion.stickyBar),
-                    curve: ConnectiveMotion.standard,
-                    child: AnimatedSlide(
-                      offset:
-                          _showCompact ? Offset.zero : const Offset(0, -6 / 44),
+        return CPageScaffold(
+          title: 'Connection',
+          child: Column(
+            children: [
+              // Fades/slides once when the scroll threshold is crossed; it is
+              // never driven by the live scroll offset. The Align collapse
+              // keeps the bar out of the layout while it is hidden.
+              AnimatedSize(
+                duration:
+                    ConnectiveMotion.dur(context, ConnectiveMotion.stickyBar),
+                curve: ConnectiveMotion.standard,
+                alignment: Alignment.topCenter,
+                clipBehavior: Clip.hardEdge,
+                child: ClipRect(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: _showCompact ? 1 : 0,
+                    child: AnimatedOpacity(
+                      opacity: _showCompact ? 1 : 0,
                       duration: ConnectiveMotion.dur(
                           context, ConnectiveMotion.stickyBar),
                       curve: ConnectiveMotion.standard,
@@ -193,54 +147,47 @@ class _DashboardPageState extends State<DashboardPage>
                   ),
                 ),
               ),
-            ),
-            Expanded(
-              child: CustomScrollView(
-                key: const Key('dash-scroll'),
-                controller: _scroll,
-                // Generous cache so toolbar controls stay mounted
-                // alongside the connection card on desktop viewports
-                // (avoids lazy-build pop-in while scrolling; still lazy
-                // for very long server lists).
-                scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
-                slivers: [
-                  _section(
-                    Text(
-                      'Connection',
-                      style: ConnectiveTheme.of(context).pageTitle,
+              Expanded(
+                child: CustomScrollView(
+                  key: const Key('dash-scroll'),
+                  controller: _scroll,
+                  // Generous cache so toolbar controls stay mounted
+                  // alongside the connection card on desktop viewports
+                  // (avoids lazy-build pop-in while scrolling; still lazy
+                  // for very long server lists).
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
+                  slivers: [
+                    ..._notices(store, conflict: conflict),
+                    if (store.updateAvailable)
+                      _section(UpdateBanner(store: store),
+                          top: ConnectiveTheme.s12),
+                    _section(
+                      _ConnectionCard(
+                        key: const Key('dash-connection-expanded'),
+                        store: store,
+                        onConnect: _connect,
+                        downHist: _downHist,
+                        upHist: _upHist,
+                        times: _times,
+                      ),
+                      top: conflict ? 16 : 24,
                     ),
-                    top: ConnectiveTheme.s20,
-                  ),
-                  ..._notices(store, conflict: conflict),
-                  if (store.updateAvailable)
-                    _section(UpdateBanner(store: store),
-                        top: ConnectiveTheme.s12),
-                  _section(
-                    _ConnectionCard(
-                      key: const Key('dash-connection-expanded'),
-                      store: store,
-                      onConnect: _connect,
-                      downHist: _downHist,
-                      upHist: _upHist,
-                      times: _times,
+                    _section(
+                      _ServersToolbar(
+                        store: store,
+                        controller: _search,
+                        onQuery: (q) => setState(() => _query = q),
+                      ),
+                      top: ConnectiveTheme.s24,
                     ),
-                    top: conflict ? 16 : 24,
-                  ),
-                  _section(
-                    _ServersToolbar(
-                      store: store,
-                      controller: _search,
-                      onQuery: (q) => setState(() => _query = q),
-                    ),
-                    top: ConnectiveTheme.s24,
-                  ),
-                  ..._body(store),
-                  const SliverToBoxAdapter(
-                      child: SizedBox(height: ConnectiveTheme.s24)),
-                ],
+                    ..._body(store),
+                    const SliverToBoxAdapter(
+                        child: SizedBox(height: ConnectiveTheme.s24)),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -350,16 +297,13 @@ class _DashboardPageState extends State<DashboardPage>
               child: KeyedSubtree(
                 key: ValueKey('filter-${store.serverFilter}|$_query'),
                 child: CGroup(children: [
-                  for (var i = 0; i < results.length; i++)
-                    _stagger(
-                      i,
-                      ServerRow(
-                        key: ValueKey('dash-${results[i].id}'),
-                        store: store,
-                        server: results[i],
-                        subscriptionName:
-                            store.subscriptionName(results[i].subscriptionId),
-                      ),
+                  for (final server in results)
+                    ServerRow(
+                      key: ValueKey('dash-${server.id}'),
+                      store: store,
+                      server: server,
+                      subscriptionName:
+                          store.subscriptionName(server.subscriptionId),
                     ),
                 ]),
               ),
@@ -377,7 +321,7 @@ class _DashboardPageState extends State<DashboardPage>
       ),
       if (store.subscriptions.isNotEmpty)
         _section(
-          _SubscriptionGroups(store: store, entrance: _entrance),
+          _SubscriptionGroups(store: store),
           top: ConnectiveTheme.s24,
         ),
       if (locals.isNotEmpty)
@@ -388,14 +332,11 @@ class _DashboardPageState extends State<DashboardPage>
               const _SectionLabel('Local servers'),
               const SizedBox(height: ConnectiveTheme.s8),
               CGroup(children: [
-                for (var i = 0; i < locals.length; i++)
-                  _stagger(
-                    i,
-                    ServerRow(
-                      key: ValueKey('dash-${locals[i].id}'),
-                      store: store,
-                      server: locals[i],
-                    ),
+                for (final server in locals)
+                  ServerRow(
+                    key: ValueKey('dash-${server.id}'),
+                    store: store,
+                    server: server,
                   ),
               ]),
             ],
@@ -447,7 +388,7 @@ class _DashboardPageState extends State<DashboardPage>
 class _CompactBar extends StatelessWidget {
   final AppStore store;
   final Future<void> Function() onConnect;
-  final Future<void> Function() onTop;
+  final VoidCallback onTop;
 
   const _CompactBar(
       {super.key,
@@ -464,12 +405,8 @@ class _CompactBar extends StatelessWidget {
         final state = store.connectionState;
         final connected = ConnectionStates.isConnected(state);
         final busy = ConnectionStates.isBusy(state);
-        final flagServer =
+        final shownServer =
             connected ? store.activeServer : store.selectedServer;
-        final flagCode = flagServer == null
-            ? null
-            : countryCodeOf(
-                country: flagServer.country, displayName: flagServer.rawName);
         return Container(
           constraints:
               const BoxConstraints(minHeight: ConnectiveTheme.minTouchTarget),
@@ -477,88 +414,78 @@ class _CompactBar extends StatelessWidget {
             color: t.surface,
             border: Border(bottom: BorderSide(color: t.border)),
           ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                  maxWidth: ConnectiveTheme.contentMaxWidth),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: _DashboardPageState._pagePadH,
-                    vertical: ConnectiveTheme.s4),
-                child: Row(
-                  children: [
-                    _StateDot(state: state, size: ConnectiveTheme.s8),
-                    const SizedBox(width: ConnectiveTheme.s8),
-                    CStatusSwap(
-                      child: Text(
-                        ConnectionStates.label(state),
-                        key: ValueKey(
-                            'compact-${ConnectionStates.label(state)}'),
-                        maxLines: 1,
-                        style: t.body.copyWith(
-                          fontSize: ConnectiveTheme.fs13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: ConnectiveTheme.s4),
+            child: Row(
+              children: [
+                _StateDot(state: state, size: ConnectiveTheme.s8),
+                const SizedBox(width: ConnectiveTheme.s8),
+                CStatusSwap(
+                  child: Text(
+                    ConnectionStates.label(state),
+                    key: ValueKey('compact-${ConnectionStates.label(state)}'),
+                    maxLines: 1,
+                    style: t.body.copyWith(
+                      fontSize: ConnectiveTheme.fs13,
+                      fontWeight: FontWeight.w500,
                     ),
-                    if (connected && flagServer != null) ...[
-                      const SizedBox(width: ConnectiveTheme.s8),
-                      CFlag(countryCode: flagCode),
-                      const SizedBox(width: ConnectiveTheme.s8),
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: ServerNameText(
-                                flagServer.rawName,
-                                style: t.body.copyWith(color: t.textSecondary),
+                  ),
+                ),
+                if (connected && shownServer != null) ...[
+                  const SizedBox(width: ConnectiveTheme.s8),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: ServerNameText(
+                            shownServer.rawName,
+                            style: t.body.copyWith(color: t.textSecondary),
+                          ),
+                        ),
+                        if (shownServer.latencyMs >= 0) ...[
+                          const SizedBox(width: ConnectiveTheme.s4),
+                          Flexible(
+                            child: Text(
+                              '· ${shownServer.latencyLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.body.copyWith(
+                                color: t.textSecondary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
                               ),
                             ),
-                            if (flagServer.latencyMs >= 0) ...[
-                              const SizedBox(width: ConnectiveTheme.s4),
-                              Flexible(
-                                child: Text(
-                                  '· ${flagServer.latencyLabel}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.body.copyWith(
-                                    color: t.textSecondary,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures()
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ] else
-                      const Spacer(),
-                    CIconButton(
-                      icon: Icons.arrow_upward_rounded,
-                      tooltip: 'Back to status',
-                      onPressed: onTop,
-                    ),
-                    const SizedBox(width: ConnectiveTheme.s8),
-                    connected
-                        ? CButton(
-                            key: const Key('dash-compact-connect'),
-                            label: 'Disconnect',
-                            icon: Icons.link_off,
-                            onPressed: busy ? null : onConnect,
-                          )
-                        : CButton(
-                            key: const Key('dash-compact-connect'),
-                            label: 'Connect',
-                            icon: Icons.bolt_rounded,
-                            variant: CButtonVariant.primary,
-                            loading: busy,
-                            onPressed: busy ? null : onConnect,
                           ),
-                  ],
+                        ],
+                      ],
+                    ),
+                  ),
+                ] else
+                  const Spacer(),
+                CIconButton(
+                  ghost: true,
+                  icon: Icons.arrow_upward_rounded,
+                  tooltip: 'Back to status',
+                  onPressed: onTop,
                 ),
-              ),
+                const SizedBox(width: ConnectiveTheme.s8),
+                connected
+                    ? CButton(
+                        key: const Key('dash-compact-connect'),
+                        label: 'Disconnect',
+                        icon: Icons.link_off,
+                        onPressed: busy ? null : onConnect,
+                      )
+                    : CButton(
+                        key: const Key('dash-compact-connect'),
+                        label: 'Connect',
+                        icon: Icons.bolt_rounded,
+                        variant: CButtonVariant.primary,
+                        loading: busy,
+                        onPressed: busy ? null : onConnect,
+                      ),
+              ],
             ),
           ),
         );
@@ -611,30 +538,11 @@ class _StatusSection extends StatelessWidget {
     final t = ConnectiveTheme.of(context);
     final state = store.connectionState;
     final connected = ConnectionStates.isConnected(state);
-    final secured = connected && state != ConnectionStates.degraded;
     final busy = ConnectionStates.isBusy(state);
     final failed = state == ConnectionStates.error;
     final daemonDown = !store.backendAlive;
-    final selected = store.selectedServer;
     final shown = connected ? store.activeServer : store.connectTarget;
     final lat = shown != null && shown.latencyMs >= 0 ? shown.latencyLabel : '';
-
-    final (String chipLabel, CStatusTone chipTone) = daemonDown
-        ? ('Daemon offline', CStatusTone.danger)
-        : connected
-            ? secured
-                ? ('Protected', CStatusTone.success)
-                : ('Not protected', CStatusTone.warning)
-            : busy
-                ? (
-                    state == ConnectionStates.disconnecting
-                        ? 'Disconnecting'
-                        : 'Connecting',
-                    CStatusTone.neutral,
-                  )
-                : failed
-                    ? (_failureChipText(store), CStatusTone.danger)
-                    : ('Not protected', CStatusTone.warning);
 
     final statusTitle = daemonDown
         ? 'Daemon not running'
@@ -642,59 +550,36 @@ class _StatusSection extends StatelessWidget {
             ? 'Connection failed'
             : ConnectionStates.label(state);
 
+    // Deliberately spare: status dot + state title, server name
+    // (verbatim, flag emoji included — no drawn flag beside it),
+    // protocol caption, latency. No "Protected" pill and no
+    // SELECTED/Manual chip here; that state lives only in the Server
+    // selection segment below.
     final identity = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _ConnectionOrb(
-          state: state,
-          busy: busy,
+        Padding(
+          padding: const EdgeInsets.only(top: ConnectiveTheme.s4),
+          child: _StateDot(state: state, size: ConnectiveTheme.s10),
         ),
-        const SizedBox(width: ConnectiveTheme.s16),
+        const SizedBox(width: ConnectiveTheme.s12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: ConnectiveTheme.s8,
-                runSpacing: ConnectiveTheme.s4,
-                children: [
-                  CStatusSwap(
-                    child: Text(
-                      statusTitle,
-                      key: ValueKey('status-$statusTitle'),
-                      style: t.statusTitle,
-                    ),
-                  ),
-                  CStatusSwap(
-                    child: CStatusChip(
-                      key: ValueKey('chip-$chipLabel'),
-                      label: chipLabel,
-                      tone: chipTone,
-                    ),
-                  ),
-                ],
+              CStatusSwap(
+                child: Text(
+                  statusTitle,
+                  key: ValueKey('status-$statusTitle'),
+                  style: t.statusTitle,
+                ),
               ),
               const SizedBox(height: ConnectiveTheme.s4),
               if (shown != null)
                 _HeroServerLine(server: shown, latencySuffix: lat)
-              else if (store.autoMode)
-                Row(
-                  children: [
-                    Icon(Icons.autorenew,
-                        size: ConnectiveTheme.s14, color: t.textSecondary),
-                    const SizedBox(width: ConnectiveTheme.s6),
-                    Expanded(
-                      child: Text(
-                        'AUTO — best server is picked automatically',
-                        style: t.caption.copyWith(color: t.textSecondary),
-                      ),
-                    ),
-                  ],
-                )
               else
                 Text(
-                  'Manual — selection unavailable',
+                  store.autoMode ? 'No server available' : 'No server selected',
                   style: t.caption.copyWith(color: t.textSecondary),
                 ),
               if (shown != null) ...[
@@ -704,8 +589,6 @@ class _StatusSection extends StatelessWidget {
                   style: t.caption.copyWith(color: t.textTertiary),
                 ),
               ],
-              const SizedBox(height: ConnectiveTheme.s4),
-              _ModeCaption(store: store),
             ],
           ),
         ),
@@ -721,7 +604,7 @@ class _StatusSection extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.all(ConnectiveTheme.s20),
+      padding: const EdgeInsets.all(ConnectiveTheme.s16),
       child: LayoutBuilder(builder: (context, box) {
         final stacked = box.maxWidth < 540;
         return Column(
@@ -740,32 +623,6 @@ class _StatusSection extends StatelessWidget {
                   action,
                 ],
               ),
-            if (connected &&
-                selected != null &&
-                selected.id != store.activeServerId) ...[
-              const SizedBox(height: ConnectiveTheme.s12),
-              Row(
-                children: [
-                  Text(
-                    'Selected: ',
-                    style: t.caption.copyWith(color: t.textSecondary),
-                  ),
-                  Flexible(
-                    child: ServerNameText(
-                      selected.rawName,
-                      style: t.caption.copyWith(color: t.textSecondary),
-                    ),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  CButton(
-                    label: 'Switch',
-                    variant: CButtonVariant.text,
-                    onPressed:
-                        busy ? null : () => store.connectToServer(selected.id),
-                  ),
-                ],
-              ),
-            ],
             if (!connected && busy) ...[
               const SizedBox(height: ConnectiveTheme.s8),
               Text(
@@ -835,84 +692,6 @@ class _ConnectionActionColumn extends StatelessWidget {
   }
 }
 
-class _ConnectionOrb extends StatelessWidget {
-  final String state;
-  final bool busy;
-
-  const _ConnectionOrb({
-    required this.state,
-    required this.busy,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    final connected = ConnectionStates.isConnected(state);
-    final danger = state == ConnectionStates.error;
-    final base = danger
-        ? t.danger
-        : connected
-            ? t.success
-            : t.textTertiary;
-    final ring = busy ? t.accent : base;
-    final icon = danger
-        ? Icons.warning_amber_rounded
-        : connected
-            ? Icons.power_settings_new_rounded
-            : Icons.power_settings_new_rounded;
-    return SizedBox(
-      width: ConnectiveTheme.orbOuter,
-      height: ConnectiveTheme.orbOuter,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: ConnectiveTheme.orbOuter,
-            height: ConnectiveTheme.orbOuter,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: ring.withValues(
-                  alpha: busy
-                      ? ConnectiveTheme.orbRingAlphaBusy
-                      : ConnectiveTheme.orbRingAlphaIdle,
-                ),
-                width: ConnectiveTheme.strokeThick,
-              ),
-            ),
-          ),
-          Container(
-            width: ConnectiveTheme.orbInner,
-            height: ConnectiveTheme.orbInner,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: base.withValues(
-                alpha: connected || danger
-                    ? ConnectiveTheme.orbFillAlphaActive
-                    : ConnectiveTheme.orbFillAlphaIdle,
-              ),
-            ),
-            child: Icon(
-              icon,
-              size: ConnectiveTheme.orbIconSize,
-              color: base,
-            ),
-          ),
-          if (busy)
-            const Positioned.fill(
-              child: Padding(
-                padding: EdgeInsets.all(ConnectiveTheme.s6),
-                child: CircularProgressIndicator(
-                  strokeWidth: ConnectiveTheme.strokeThick,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 class _HeroServerLine extends StatelessWidget {
   final Server server;
   final String latencySuffix;
@@ -922,16 +701,11 @@ class _HeroServerLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
-    final code =
-        countryCodeOf(country: server.country, displayName: server.rawName);
+    // The stored name verbatim (its own flag emoji, if any, is the one
+    // flag shown — no drawn flag asset beside it).
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: ConnectiveTheme.s2),
-          child: CFlag(countryCode: code),
-        ),
-        const SizedBox(width: ConnectiveTheme.s8),
         Expanded(
           child: ServerNameText(
             server.rawName,
@@ -959,47 +733,6 @@ class _HeroServerLine extends StatelessWidget {
   }
 }
 
-/// Quiet selection caption: never restates the server facts, only the
-/// mode. Keeps the legacy "SELECTED" / "Use Auto" / "AUTO" strings
-/// the tests and users rely on.
-class _ModeCaption extends StatelessWidget {
-  final AppStore store;
-  const _ModeCaption({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    if (store.autoMode) {
-      return Row(
-        children: [
-          Icon(Icons.autorenew,
-              size: ConnectiveTheme.fs13, color: t.textTertiary),
-          const SizedBox(width: ConnectiveTheme.s6),
-          Expanded(
-            child: Text(
-              'via AUTO selection',
-              style: t.caption.copyWith(color: t.textTertiary),
-            ),
-          ),
-        ],
-      );
-    }
-    return Row(
-      children: [
-        const CTag(label: 'SELECTED'),
-        const SizedBox(width: ConnectiveTheme.s6),
-        Expanded(
-          child: Text(
-            'Manual selection',
-            overflow: TextOverflow.ellipsis,
-            style: t.caption.copyWith(color: t.textTertiary),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// Live traffic: a section label, a live indicator and four stat cells
 /// divided by vertical hairlines.
 class _LiveTrafficSection extends StatelessWidget {
@@ -1018,18 +751,17 @@ class _LiveTrafficSection extends StatelessWidget {
       _TrafficCell(
         label: 'Down',
         icon: Icons.arrow_downward_rounded,
+        // Tinted with the chart's down-line colour (no legend needed).
+        iconColor: t.chartDown,
         value: connected ? ConnectiveTheme.rate(s.downRate) : '—',
         semantic: 'download rate',
-        tweenValue: connected ? s.downRate.toDouble() : null,
-        tweenFormat: (v) => ConnectiveTheme.rate(v.round()),
       ),
       _TrafficCell(
         label: 'Up',
         icon: Icons.arrow_upward_rounded,
+        iconColor: t.chartUp,
         value: connected ? ConnectiveTheme.rate(s.upRate) : '—',
         semantic: 'upload rate',
-        tweenValue: connected ? s.upRate.toDouble() : null,
-        tweenFormat: (v) => ConnectiveTheme.rate(v.round()),
       ),
       _TrafficCell(
         label: 'Session',
@@ -1087,21 +819,16 @@ class _LiveTrafficSection extends StatelessWidget {
 class _TrafficCell extends StatelessWidget {
   final String label;
   final IconData icon;
+  final Color? iconColor;
   final String value;
   final String semantic;
-
-  /// When set, the value eases from its previous number to this one over
-  /// [ConnectiveMotion.statTween]. Session/time pass null and tick instantly.
-  final double? tweenValue;
-  final String Function(double)? tweenFormat;
 
   const _TrafficCell({
     required this.label,
     required this.icon,
+    this.iconColor,
     required this.value,
     required this.semantic,
-    this.tweenValue,
-    this.tweenFormat,
   });
 
   @override
@@ -1110,24 +837,6 @@ class _TrafficCell extends StatelessWidget {
     final style = t.statValue.copyWith(
       color: value == '—' ? t.textTertiary : t.textPrimary,
     );
-    final Widget valueWidget = tweenValue != null && tweenFormat != null
-        ? TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: tweenValue, end: tweenValue),
-            duration: ConnectiveMotion.dur(context, ConnectiveMotion.statTween),
-            curve: ConnectiveMotion.statCurve,
-            builder: (context, v, _) => Text(
-              tweenFormat!(v),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: style,
-            ),
-          )
-        : Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          );
     return Semantics(
       label: '$label $semantic',
       child: Padding(
@@ -1142,7 +851,8 @@ class _TrafficCell extends StatelessWidget {
             Row(
               children: [
                 Icon(icon,
-                    size: _LiveTrafficSection._iconSize, color: t.textTertiary),
+                    size: _LiveTrafficSection._iconSize,
+                    color: iconColor ?? t.textTertiary),
                 const SizedBox(width: ConnectiveTheme.s6),
                 Expanded(
                   child: Text(
@@ -1155,7 +865,13 @@ class _TrafficCell extends StatelessWidget {
               ],
             ),
             const SizedBox(height: ConnectiveTheme.s4),
-            valueWidget,
+            // Plain text: stats are never count-animated.
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
           ],
         ),
       ),
@@ -1174,14 +890,7 @@ class _LiveDot extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: ConnectiveTheme.dotSize,
-          height: ConnectiveTheme.dotSize,
-          decoration: BoxDecoration(
-            color: t.success,
-            shape: BoxShape.circle,
-          ),
-        ),
+        CStatusDot(color: t.success, size: ConnectiveTheme.dotSize),
         const SizedBox(width: ConnectiveTheme.s6),
         Text(
           'Live',
@@ -1237,14 +946,11 @@ class _TunSection extends StatelessWidget {
               ),
             ),
             const SizedBox(width: ConnectiveTheme.s4),
-            Transform.scale(
-              scale: 0.74,
-              child: CSwitch(
-                key: const Key('dash-tun-toggle'),
-                value: tun,
-                onChanged: (v) => store
-                    .updateSettings(store.settings.copyWith(tunEnabled: v)),
-              ),
+            CSwitch(
+              key: const Key('dash-tun-toggle'),
+              value: tun,
+              onChanged: (v) =>
+                  store.updateSettings(store.settings.copyWith(tunEnabled: v)),
             ),
           ],
         ),
@@ -1315,18 +1021,21 @@ class _ServersToolbar extends StatelessWidget {
               onPressed: () => showSubscriptionDialog(context, store, null),
             ),
             CIconButton(
+              ghost: true,
               key: const Key('dash-add-server'),
               icon: Icons.dns_outlined,
               tooltip: 'Add server',
               onPressed: () => showServerEditor(context, store, null),
             ),
             CIconButton(
+              ghost: true,
               key: const Key('dash-import-server'),
               icon: Icons.link_rounded,
               tooltip: 'Import from link',
               onPressed: () => showImportDialog(context, store),
             ),
             CIconButton(
+              ghost: true,
               key: const Key('dash-update-all'),
               icon: Icons.sync_rounded,
               tooltip: 'Update all subscriptions',
@@ -1520,51 +1229,47 @@ class _ServerSearchFieldState extends State<_ServerSearchField> {
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
-    return CFocusFrame(
-      focused: _focused,
-      radius: ConnectiveTheme.rMd,
-      child: AnimatedContainer(
-        duration: ConnectiveMotion.dur(context, ConnectiveMotion.fast),
-        curve: ConnectiveMotion.standard,
-        height: ConnectiveTheme.s32,
-        padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12),
-        decoration: BoxDecoration(
-          color: t.surface,
-          borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
-          border: Border.all(
-            color: _focused ? t.accent : t.border,
-            width: _focused ? 1.5 : 1,
-          ),
+    return AnimatedContainer(
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.fast),
+      curve: ConnectiveMotion.standard,
+      height: ConnectiveTheme.s36,
+      padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12),
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+        border: Border.all(
+          color: _focused ? t.accent : t.border,
+          width: _focused ? 1.5 : 1,
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(Icons.search_rounded,
-                size: ConnectiveTheme.s16, color: t.textTertiary),
-            const SizedBox(width: ConnectiveTheme.s8),
-            Expanded(
-              child: TextField(
-                controller: widget.controller,
-                focusNode: _focusNode,
-                onChanged: widget.onChanged,
-                cursorColor: t.accent,
-                style: t.body.copyWith(
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(Icons.search_rounded,
+              size: ConnectiveTheme.s16, color: t.textTertiary),
+          const SizedBox(width: ConnectiveTheme.s8),
+          Expanded(
+            child: TextField(
+              controller: widget.controller,
+              focusNode: _focusNode,
+              onChanged: widget.onChanged,
+              cursorColor: t.accent,
+              style: t.body.copyWith(
+                fontSize: ConnectiveTheme.fs13,
+                color: t.textPrimary,
+              ),
+              decoration: InputDecoration(
+                isCollapsed: true,
+                border: InputBorder.none,
+                hintText: 'Search servers…',
+                hintStyle: t.body.copyWith(
                   fontSize: ConnectiveTheme.fs13,
-                  color: t.textPrimary,
-                ),
-                decoration: InputDecoration(
-                  isCollapsed: true,
-                  border: InputBorder.none,
-                  hintText: 'Search servers…',
-                  hintStyle: t.body.copyWith(
-                    fontSize: ConnectiveTheme.fs13,
-                    color: t.textTertiary,
-                  ),
+                  color: t.textTertiary,
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1652,9 +1357,8 @@ class _ServerSelectionCard extends StatelessWidget {
 
 class _SubscriptionGroups extends StatelessWidget {
   final AppStore store;
-  final Animation<double> entrance;
 
-  const _SubscriptionGroups({required this.store, required this.entrance});
+  const _SubscriptionGroups({required this.store});
 
   @override
   Widget build(BuildContext context) {
@@ -1665,10 +1369,8 @@ class _SubscriptionGroups extends StatelessWidget {
       final servers = expanded
           ? store.applyServerView(store.serversOf(sub.id))
           : const <Server>[];
-      groups.add(CStaggeredItem(
-        animation: entrance,
-        index: i,
-        child: Column(
+      groups.add(
+        Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SubscriptionHeader(
@@ -1688,14 +1390,14 @@ class _SubscriptionGroups extends StatelessWidget {
             ),
           ],
         ),
-      ));
+      );
     }
     return CGroup(children: groups);
   }
 }
 
-/// Expanded subscription body: rows fade in 160ms after a 40ms delay while
-/// the parent [AnimatedSize] reveals them over 200ms.
+/// Expanded subscription body: revealed by the parent [AnimatedSize]
+/// (160ms) alone — no extra delayed fade.
 class _SubscriptionServerList extends StatelessWidget {
   final AppStore store;
   final List<Server> servers;
@@ -1712,35 +1414,17 @@ class _SubscriptionServerList extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < servers.length; i++) {
       if (i == 0) rows.add(divider);
-      rows.add(Padding(
-        padding: const EdgeInsets.only(left: ConnectiveTheme.s16),
-        child: ServerRow(
-          key: ValueKey('dash-${servers[i].id}'),
-          store: store,
-          server: servers[i],
-        ),
+      rows.add(ServerRow(
+        key: ValueKey('dash-${servers[i].id}'),
+        store: store,
+        server: servers[i],
       ));
       if (i < servers.length - 1) rows.add(divider);
     }
-    final total =
-        ConnectiveMotion.expandChildren + ConnectiveMotion.expandDelay;
-    final delay =
-        ConnectiveMotion.expandDelay.inMilliseconds / total.inMilliseconds;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: ConnectiveMotion.dur(context, total),
-      curve: Interval(
-        delay.clamp(0.0, 1.0),
-        1,
-        curve: ConnectiveMotion.standard,
-      ),
-      builder: (context, v, child) =>
-          Opacity(opacity: v.clamp(0.0, 1.0), child: child),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: rows,
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
     );
   }
 }
@@ -1860,16 +1544,6 @@ class _Notice extends StatelessWidget {
   }
 }
 
-/// Short label for the failed-state chip. The daemon reports no separate
-/// failure reason through the state event, so the last surfaced error is the
-/// closest thing to "the failure text"; fall back to a plain "Failed" and
-/// keep the chip compact.
-String _failureChipText(AppStore store) {
-  final error = store.lastError?.trim() ?? '';
-  if (error.isEmpty) return 'Failed';
-  return error.length > 48 ? '${error.substring(0, 47)}…' : error;
-}
-
 class _SelectionHelp extends StatelessWidget {
   final AppStore store;
 
@@ -1912,20 +1586,18 @@ class _StateDot extends StatelessWidget {
     final Color c;
     if (ConnectionStates.isConnected(state)) {
       c = state == ConnectionStates.degraded ? t.warning : t.success;
-    } else if (ConnectionStates.isBusy(state)) {
-      c = t.textTertiary;
     } else if (state == ConnectionStates.error) {
       c = t.danger;
     } else {
       c = t.textTertiary;
     }
-    return Semantics(
+    return CStatusDot(
+      color: c,
+      size: size,
+      // The one allowed pulse: only while connecting (never steady,
+      // never looping forever — stops as soon as the state settles).
+      pulse: ConnectionStates.isBusy(state),
       label: 'State: ${ConnectionStates.label(state)}',
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-      ),
     );
   }
 }

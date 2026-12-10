@@ -65,8 +65,7 @@ class Server {
   /// names carry meaningful markers (⭐ for special servers, ♾️ for
   /// unlimited plans, flag emoji) that the user relies on. Render it with
   /// `ServerNameText`, which wraps and applies bidi/emoji font handling.
-  String get rawName =>
-      customName.isNotEmpty ? customName : displayName;
+  String get rawName => customName.isNotEmpty ? customName : displayName;
 
   /// The subscription remark in full, falling back to the stored name and
   /// then the endpoint host only when the remark is empty.
@@ -86,6 +85,21 @@ class Server {
   }
 
   String get latencyLabel => latencyMs < 0 ? 'n/a' : '$latencyMs ms';
+
+  /// True for subscription "info" entries that providers splice into the
+  /// server list — e.g. "25 Days - 17.77GB" or "♾️ 28 Days - 18.29GB".
+  /// These are real parsed links whose remark is quota/expiry text, not
+  /// a place. The UI renders them as muted, non-selectable info rows;
+  /// parsing and storage are unchanged. Narrow pattern on purpose: a
+  /// duration followed (after any separator) by a data size.
+  bool get isInfoEntry {
+    final match = RegExp(
+      r'^\W*\d{1,4}\s*(?:day|days|hour|hours|month|months|year|years)\b'
+      r'[^0-9]*\d+(?:\.\d+)?\s*(?:GB|MB|TB|KB)\b',
+      caseSensitive: false,
+    ).firstMatch(rawName.trim());
+    return match != null;
+  }
 
   /// Copy with selective overrides (used for favorite toggling etc.).
   Server copyWith({
@@ -222,7 +236,11 @@ class Server {
     add('SNI', sni);
     add('Fingerprint', fingerprint);
     add('Flow', flow);
-    add('Reality key', publicKey.isNotEmpty ? '${publicKey.substring(0, publicKey.length.clamp(0, 12))}…' : '');
+    add(
+        'Reality key',
+        publicKey.isNotEmpty
+            ? '${publicKey.substring(0, publicKey.length.clamp(0, 12))}…'
+            : '');
     add('Short ID', shortId);
     add('Path', path);
     add('Host', host);
