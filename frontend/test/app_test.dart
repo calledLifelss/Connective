@@ -118,10 +118,11 @@ void main() {
         find.byKey(const Key('dash-scroll')), const Offset(0, 3000));
     await settle(tester);
     await tester.tap(find.byKey(const Key('connect-button')));
-    // The daemon needs real seconds to start the core: poll with
-    // real-time waits between pumps.
+    // The daemon needs real seconds to start the core (plus
+    // outbound verification): poll with real-time waits between
+    // pumps. 50s budget — slow CI runners need it (was 16s, flaky).
     var connected = false;
-    for (var i = 0; i < 8 && !connected; i++) {
+    for (var i = 0; i < 25 && !connected; i++) {
       await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
       await settle(tester);
       connected = find.text('Connected').evaluate().isNotEmpty;

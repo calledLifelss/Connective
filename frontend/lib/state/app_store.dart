@@ -720,11 +720,10 @@ class AppStore extends ChangeNotifier {
       }
       // Elevation needed and no session password cached: hand off to
       // the password popup instead of an error banner. The popup's
-      // success path retries the original action. Linux-only: on
-      // Windows elevation is per-action UAC in the daemon/helper and
-      // the marker must never open a (meaningless) password dialog.
-      if (!Platform.isWindows &&
-          e.toString().contains('elevation password required')) {
+      // success path retries the original action. (The daemon only
+      // emits this marker on the Linux sudo-session flow; Windows
+      // elevation is per-action UAC and never produces it.)
+      if (e.toString().contains('elevation password required')) {
         authRequired = true;
         notifyListeners();
         return;
@@ -769,8 +768,7 @@ class AppStore extends ChangeNotifier {
       if (_isTransportError(e)) {
         _backendDied();
       }
-      if (!Platform.isWindows &&
-          e.toString().contains('elevation password required')) {
+      if (e.toString().contains('elevation password required')) {
         authRequired = true;
         notifyListeners();
         return friendlyError(e);
@@ -1106,8 +1104,7 @@ class AppStore extends ChangeNotifier {
         // Elevation failures must reach the password popup, not the
         // generic failure log below (which swallowed the marker and
         // left the user with no way to unlock this operation).
-        if (!Platform.isWindows &&
-            e.toString().contains('elevation password required')) {
+        if (e.toString().contains('elevation password required')) {
           authRequired = true;
           notifyListeners();
         } else {

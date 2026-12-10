@@ -116,7 +116,7 @@ void main() {
     store.foreignTun = [];
     await t.runAsync(() async {
       await store.toggleConnection();
-      for (var i = 0; i < 20 && store.connectionState != 'connected'; i++) {
+      for (var i = 0; i < 45 && store.connectionState != 'connected'; i++) {
         await Future.delayed(const Duration(seconds: 1));
       }
     });

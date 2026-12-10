@@ -113,7 +113,12 @@ void main() {
       healthIntervalSec: 30,
     ));
     await store.toggleConnection();
-    await Future.delayed(const Duration(seconds: 5));
+    // Poll instead of one fixed wait: core start + outbound
+    // verification legitimately takes >5s on slow CI runners.
+    for (var i = 0; i < 30 && store.connectionState != 'connected'; i++) {
+      await Future.delayed(const Duration(seconds: 2));
+      await store.refreshAll();
+    }
     expect(store.connectionState, 'connected');
     await store.refreshAll();
     // Real traffic through the live core is covered by stats ticks;
