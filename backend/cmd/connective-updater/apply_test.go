@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,13 +18,13 @@ func applyTree(t *testing.T, root, v string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"connective", "connectived", "sing-box"} {
+	for _, n := range []string{"connective", "connectived", "connective-helper", "connective-updater", "sing-box"} {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if isWindows() {
-		for _, n := range []string{"connective.exe", "connectived.exe", "sing-box.exe", "wintun.dll"} {
+		for _, n := range []string{"connective.exe", "connectived.exe", "connective-helper.exe", "connective-updater.exe", "sing-box.exe", "wintun.dll"} {
 			if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -31,8 +32,18 @@ func applyTree(t *testing.T, root, v string) {
 	}
 }
 
+// stubSmoke replaces the production daemon smoke check; err is what
+// the stub reports (nil = healthy new tree).
+func stubSmoke(t *testing.T, err error) {
+	t.Helper()
+	old := smokeCheck
+	smokeCheck = func(string, string) error { return err }
+	t.Cleanup(func() { smokeCheck = old })
+}
+
 // Full apply: no app running → activate + result ok + pointer flipped.
 func TestApplyActivatesAndReports(t *testing.T) {
+	stubSmoke(t, nil)
 	oldWait := waitExit
 	waitExit = func([]string, time.Duration) error { return nil }
 	defer func() { waitExit = oldWait }()
@@ -67,6 +78,7 @@ func TestApplyActivatesAndReports(t *testing.T) {
 // Staged promotion: the updater copies the daemon-staged tree into
 // the install root before activation (the daemon cannot write there).
 func TestApplyPromotesStaged(t *testing.T) {
+	stubSmoke(t, nil)
 	oldWait := waitExit
 	waitExit = func([]string, time.Duration) error { return nil }
 	defer func() { waitExit = oldWait }()
@@ -101,6 +113,7 @@ func TestApplyPromotesStaged(t *testing.T) {
 
 // Missing tree must fail with a failed result (never a silent hang).
 func TestApplyMissingTreeFails(t *testing.T) {
+	stubSmoke(t, nil)
 	oldWait := waitExit
 	waitExit = func([]string, time.Duration) error { return nil }
 	defer func() { waitExit = oldWait }()
@@ -126,6 +139,47 @@ func TestApplyMissingTreeFails(t *testing.T) {
 		t.Fatalf("result = %s", string(raw))
 	}
 }
+
+// A new tree that fails the health smoke must roll back to the
+// previous version and report failure — never a success announcement
+// for a build that cannot start.
+func TestApplySmokeFailureRollsBack(t *testing.T) {
+	stubSmoke(t, errSmokeBoom)
+	oldWait := waitExit
+	waitExit = func([]string, time.Duration) error { return nil }
+	defer func() { waitExit = oldWait }()
+	root := t.TempDir()
+	applyTree(t, root, "1.0.0")
+	applyTree(t, root, "9.9.9")
+	in := &update.Installer{Root: root}
+	if _, err := in.Activate("1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	res := filepath.Join(t.TempDir(), "result.json")
+	err := run([]string{"apply", "--install-root", root, "--version", "9.9.9",
+		"--result-file", res, "--wait-timeout", "5s"})
+	if err == nil {
+		t.Fatal("expected health-check failure")
+	}
+	if got := in.Current(); got != "1.0.0" {
+		t.Fatalf("current after smoke rollback = %q, want 1.0.0", got)
+	}
+	raw, rerr := os.ReadFile(res)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	var r struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.OK {
+		t.Fatalf("failed health check must not report ok: %s", string(raw))
+	}
+}
+
+var errSmokeBoom = errors.New("smoke: new connectived exited early")
 
 // waitForNames honors scripted aliveness and times out honestly.
 func TestWaitForNames(t *testing.T) {

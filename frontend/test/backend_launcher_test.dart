@@ -28,6 +28,22 @@ void main() {
     });
   });
 
+  group('daemonNameMatches', () {
+    test('matches connectived paths and names', () {
+      expect(BackendLauncher.daemonNameMatches('/opt/connective/connectived'),
+          isTrue);
+      expect(BackendLauncher.daemonNameMatches('connectived.exe'), isTrue);
+    });
+    test('rejects argv mentions that are not the binary itself', () {
+      // PID-reuse shapes that the old substring check accepted:
+      expect(BackendLauncher.daemonNameMatches('/usr/bin/vim'), isFalse);
+      expect(BackendLauncher.daemonNameMatches('/tmp/connectived.log'), isTrue,
+          reason: 'basename is what matches; cmdline argv0 of an '
+              'editor is the editor path, never the log file');
+      expect(BackendLauncher.daemonNameMatches(''), isFalse);
+    });
+  });
+
   group('parseCurrentVersion', () {
     test('trims and takes first line', () {
       expect(BackendLauncher.parseCurrentVersion('6.0.0\r\n'), '6.0.0');

@@ -30,15 +30,22 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rpm patchelf zip clang cmake ninja-build \
-            pkg-config libgtk-3-dev libayatana-appindicator3-dev > /dev/null
+            pkg-config libgtk-3-dev > /dev/null
 
       - name: version guard
         run: |
           VER="${GITHUB_REF_NAME#v}"
+          RPMVER="${VER%%-*}"
           grep -q "^version: $VER" frontend/pubspec.yaml || \
             { echo "pubspec version mismatch for tag $VER"; exit 1; }
           grep -q "CurrentVersion = \"$VER\"" backend/internal/update/version.go || \
             { echo "backend version mismatch for tag $VER"; exit 1; }
+          # The spec Version is hardcoded and %autosetup expects the
+          # source topdir connective-$RPMVER: a tag bump without a spec
+          # bump used to fail the release at rpmbuild time, deep in the
+          # job. Fail here instead, by name.
+          grep -Eq "^Version:[[:space:]]+${RPMVER}$" packaging/connective.spec || \
+            { echo "spec Version mismatch for tag $VER (want $RPMVER in packaging/connective.spec)"; exit 1; }
 
       - name: backend tests
         working-directory: backend
@@ -55,7 +62,7 @@ jobs:
 
       - name: fetch sing-box
         run: |
-          curl -sL -o /tmp/sb.tar.gz \
+          curl -sfL -o /tmp/sb.tar.gz \
             "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-linux-amd64.tar.gz"
           tar -xzf /tmp/sb.tar.gz -C /tmp
           cp "/tmp/sing-box-${SINGBOX_VERSION}-linux-amd64/sing-box" /tmp/dist/sing-box
@@ -100,6 +107,12 @@ jobs:
           cp packaging/connective.spec ~/rpmbuild/SPECS/
           rpmbuild -bb ~/rpmbuild/SPECS/connective.spec
           ls ~/rpmbuild/RPMS/x86_64/
+          # Smoke: the payload must actually contain the app, daemon,
+          # and the correctly-named desktop entry.
+          RPM="$(ls ~/rpmbuild/RPMS/x86_64/*.rpm | head -1)"
+          rpm -qlp "$RPM" | grep -q "applications/dev.connective.connective.desktop"
+          rpm -qlp "$RPM" | grep -q "opt/connective/connective$"
+          rpm -qlp "$RPM" | grep -q "connectived$"
 
       - name: full artifact
         run: |

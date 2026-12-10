@@ -249,16 +249,15 @@ func (s *Server) serveConn(nc net.Conn) {
 	defer s.wg.Done()
 	c := &conn{net: nc, send: make(chan Message, 256), done: make(chan struct{})}
 	s.mu.Lock()
-	if len(s.subs) > 0 {
-		s.mu.Unlock()
-		msg := Message{V: Version, Error: "already connected: another client is controlling this daemon"}
-		raw, _ := json.Marshal(msg)
-		raw = append(raw, '\n')
-		_ = nc.SetWriteDeadline(time.Now().Add(2 * time.Second))
-		_, _ = nc.Write(raw)
-		nc.Close()
-		return
-	}
+	// Multiple clients may be attached at once (the UI plus a short-lived
+	// probe/driver). Superseding the existing client here was load-bearing
+	// harm: any new connection — a duplicate-daemon probe, a health
+	// check, a scripted CLI call — closed the real UI's socket, and when
+	// the newcomer disconnected the daemon's last-client safety net then
+	// shut the whole daemon (and tunnel) down seconds later. Stale
+	// registrations still clear themselves: a dead client's writer fails
+	// and serveConn's cleanup unregisters it, and Broadcast drops any
+	// client whose send buffer fills.
 	s.subs[c] = struct{}{}
 	s.mu.Unlock()
 	s.notifyClients()

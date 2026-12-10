@@ -108,21 +108,43 @@ func (l *Logger) SetSink(fn func(Entry)) {
 	l.sink = fn
 }
 
+// appendLocked adds e to the ring, trimming from the front past max.
+// Caller must hold l.mu.
+func (l *Logger) appendLocked(e Entry) {
+	l.entries = append(l.entries, e)
+	l.total++
+	if len(l.entries) > l.max {
+		l.entries = l.entries[len(l.entries)-l.max:]
+	}
+}
+
 func (l *Logger) log(level Level, format string, args ...any) {
 	if level < l.level {
 		return
 	}
 	e := Entry{At: time.Now(), Level: level, Message: Redact(fmt.Sprintf(format, args...))}
 	l.mu.Lock()
-	l.entries = append(l.entries, e)
-	l.total++
-	if len(l.entries) > l.max {
-		l.entries = l.entries[len(l.entries)-l.max:]
-	}
+	l.appendLocked(e)
 	sink := l.sink
 	l.mu.Unlock()
 	if sink != nil {
 		sink(e)
+	}
+}
+
+// Seed loads pre-existing entries (e.g. the previous daemon run's
+// persisted log file) into the ring in order, respecting the ring bound
+// and the level floor. Seeded entries never reach the sink: they are
+// history, delivered by pull (logs.get), not replayed as live events.
+func (l *Logger) Seed(entries []Entry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, e := range entries {
+		if e.Level < l.level {
+			continue
+		}
+		e.Message = Redact(e.Message)
+		l.appendLocked(e)
 	}
 }
 

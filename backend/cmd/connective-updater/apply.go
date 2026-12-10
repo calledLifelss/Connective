@@ -25,9 +25,9 @@ func appNames() []string {
 // next start; content was hash-verified at download).
 func requiredTreeFiles() []string {
 	if isWindows() {
-		return []string{"connective.exe", "connectived.exe", "sing-box.exe", "wintun.dll"}
+		return []string{"connective.exe", "connectived.exe", "connective-helper.exe", "connective-updater.exe", "sing-box.exe", "wintun.dll"}
 	}
-	return []string{"connective", "connectived", "sing-box"}
+	return []string{"connective", "connectived", "connective-helper", "connective-updater", "sing-box"}
 }
 
 func runApply(fs *flag.FlagSet, args []string) error {
@@ -98,17 +98,31 @@ func runApply(fs *flag.FlagSet, args []string) error {
 		}
 	}
 	fmt.Printf("activated %s (previous %s)\n", *version, prev)
+
+	// 4. Health before reporting success: smoke-run the new tree's
+	// daemon (see smoke_unix.go). A tree that cannot start rolls back
+	// to the previous version HERE — after activation the broken build
+	// may never boot far enough to roll itself back, and a success
+	// result written before the check would announce "updated" for a
+	// dead install.
+	if err := smokeCheck(*root, *version); err != nil {
+		if _, rerr := in.Rollback(); rerr != nil {
+			return fail(fmt.Errorf("health check failed: %v (rollback also failed: %v)", err, rerr))
+		}
+		return fail(fmt.Errorf("health check failed, rolled back: %w", err))
+	}
+	// 5. Optional launch + health (tests/future). Production never
+	// launches the GUI from this privileged process (no elevated GUI,
+	// no display assumptions); the daemon smoke above is the gate.
+	if *launch != "" {
+		if err := launchAndCheck(in, *launch, *version); err != nil {
+			return fail(err)
+		}
+	}
 	if err := update.WriteResult(*resultFile, *version, true, "", prev); *resultFile != "" && err != nil {
 		return fmt.Errorf("report result: %w", err)
 	}
-
-	// 4. Optional launch + health (tests/future); production v1 lets
-	// the user start the app normally (no elevated GUI, no display
-	// assumptions from a privileged process).
-	if *launch == "" {
-		return nil
-	}
-	return launchAndCheck(in, *launch, *version)
+	return nil
 }
 
 // checkTree verifies the assembled version dir holds the required

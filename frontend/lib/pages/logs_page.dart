@@ -19,6 +19,35 @@ class LogsPage extends StatefulWidget {
 }
 
 class _LogsPageState extends State<LogsPage> {
+  // Rebuild only when log data actually changes. Listening to the whole
+  // store rebuilt (and re-created) every row on every stats tick (~1/s
+  // while connected) even though stats can't affect this page — a
+  // measurable share of the UI's idle CPU while the tunnel is up.
+  List<LogEntry>? _seenLogs;
+  int _seenLevel = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_onStoreChanged);
+    // Refresh on open: the store's boot-time snapshot goes stale the
+    // moment the daemon logs anything new (live event.log appends cover
+    // the desktop socket transport; this pull covers every transport
+    // and every revisit path that remounts the page).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.store.refreshLogs();
+    });
+  }
+
+  void _onStoreChanged() {
+    final logs = widget.store.logs;
+    final level = widget.store.logMinLevel;
+    if (identical(logs, _seenLogs) && level == _seenLevel) return;
+    _seenLogs = logs;
+    _seenLevel = level;
+    if (mounted) setState(() {});
+  }
+
   static const List<String> _levelLabels = <String>[
     'All',
     'Info+',
@@ -31,6 +60,7 @@ class _LogsPageState extends State<LogsPage> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_onStoreChanged);
     _filterController.dispose();
     super.dispose();
   }
@@ -38,124 +68,124 @@ class _LogsPageState extends State<LogsPage> {
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
-    return ListenableBuilder(
-      listenable: widget.store,
-      builder: (context, _) {
-        final store = widget.store;
-        final entries = store.visibleLogs
-            .where((e) =>
-                _filter.isEmpty ||
-                e.message.toLowerCase().contains(_filter.toLowerCase()))
-            .toList()
-            .reversed
-            .toList();
+    {
+      final store = widget.store;
+      final entries = store.visibleLogs
+          .where((e) =>
+              _filter.isEmpty ||
+              e.message.toLowerCase().contains(_filter.toLowerCase()))
+          .toList()
+          .reversed
+          .toList();
 
-        return Column(
-          children: [
-            Padding(
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              ConnectiveTheme.pagePadding,
+              ConnectiveTheme.s12,
+              ConnectiveTheme.pagePadding,
+              0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: CSearchField(
+                        key: const Key('android-log-filter'),
+                        controller: _filterController,
+                        hint: 'Filter logs',
+                        prefixIcon: Icons.search_rounded,
+                        onChanged: (v) => setState(() => _filter = v),
+                      ),
+                    ),
+                    const SizedBox(width: ConnectiveTheme.s8),
+                    _LevelDropdown(store: store, labels: _levelLabels),
+                    const SizedBox(width: ConnectiveTheme.s8),
+                    CIconButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: 'Refresh logs',
+                      onPressed: store.refreshLogs,
+                    ),
+                    const SizedBox(width: ConnectiveTheme.s4),
+                    CIconButton(
+                      icon: Icons.copy_rounded,
+                      tooltip: 'Copy visible',
+                      onPressed: () => _copy(entries),
+                    ),
+                    const SizedBox(width: ConnectiveTheme.s4),
+                    CIconButton(
+                      icon: Icons.delete_outline_rounded,
+                      tooltip: 'Clear',
+                      onPressed: store.clearLogs,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ConnectiveTheme.s8),
+                Text(
+                  'Secrets are redacted before they reach this view.',
+                  style: t.caption,
+                ),
+                const SizedBox(height: ConnectiveTheme.s12),
+                Row(
+                  children: [
+                    Container(
+                      width: ConnectiveTheme.dotSize,
+                      height: ConnectiveTheme.dotSize,
+                      decoration: BoxDecoration(
+                        color: t.success,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: ConnectiveTheme.s4),
+                    Text(
+                      'Live · ${entries.length} '
+                      '${entries.length == 1 ? 'entry' : 'entries'}',
+                      style: t.caption,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ConnectiveTheme.s8),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              key: const Key('logs-list'),
               padding: const EdgeInsets.fromLTRB(
                 ConnectiveTheme.pagePadding,
-                ConnectiveTheme.s12,
-                ConnectiveTheme.pagePadding,
                 0,
+                ConnectiveTheme.pagePadding,
+                ConnectiveTheme.pagePadding,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: CSearchField(
-                          key: const Key('android-log-filter'),
-                          controller: _filterController,
-                          hint: 'Filter logs',
-                          prefixIcon: Icons.search_rounded,
-                          onChanged: (v) =>
-                              setState(() => _filter = v),
-                        ),
-                      ),
-                      const SizedBox(width: ConnectiveTheme.s8),
-                      _LevelDropdown(store: store, labels: _levelLabels),
-                      const SizedBox(width: ConnectiveTheme.s8),
-                      CIconButton(
-                        icon: Icons.copy_rounded,
-                        tooltip: 'Copy visible',
-                        onPressed: () => _copy(entries),
-                      ),
-                      const SizedBox(width: ConnectiveTheme.s4),
-                      CIconButton(
-                        icon: Icons.delete_outline_rounded,
-                        tooltip: 'Clear',
-                        onPressed: store.clearLogs,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: ConnectiveTheme.s8),
-                  Text(
-                    'Secrets are redacted before they reach this view.',
-                    style: t.caption,
-                  ),
-                  const SizedBox(height: ConnectiveTheme.s12),
-                  Row(
-                    children: [
-                      Container(
-                        width: ConnectiveTheme.dotSize,
-                        height: ConnectiveTheme.dotSize,
-                        decoration: BoxDecoration(
-                          color: t.success,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: ConnectiveTheme.s4),
-                      Text(
-                        'Live · ${entries.length} '
-                        '${entries.length == 1 ? 'entry' : 'entries'}',
-                        style: t.caption,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: ConnectiveTheme.s8),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                key: const Key('logs-list'),
-                padding: const EdgeInsets.fromLTRB(
-                  ConnectiveTheme.pagePadding,
-                  0,
-                  ConnectiveTheme.pagePadding,
-                  ConnectiveTheme.pagePadding,
+              children: [
+                CGroup(
+                  children: entries.isEmpty
+                      ? [
+                          const _EmptyLogs(),
+                        ]
+                      : [
+                          for (final e in entries)
+                            _LogRow(
+                              key: ValueKey('${e.at.microsecondsSinceEpoch}-'
+                                  '${e.message}'),
+                              entry: e,
+                            ),
+                        ],
                 ),
-                children: [
-                  CGroup(
-                    children: entries.isEmpty
-                        ? [
-                            const _EmptyLogs(),
-                          ]
-                        : [
-                            for (final e in entries)
-                              _LogRow(
-                                key: ValueKey(
-                                    '${e.at.microsecondsSinceEpoch}-'
-                                    '${e.message}'),
-                                entry: e,
-                              ),
-                          ],
-                  ),
-                ],
-              ),
+              ],
             ),
-          ],
-        );
-      },
-    );
+          ),
+        ],
+      );
+    }
   }
 
   Future<void> _copy(List<LogEntry> entries) async {
     final text = entries
-        .map((e) =>
-            '${e.at.toIso8601String()} [${e.levelName}] ${e.message}')
+        .map((e) => '${e.at.toIso8601String()} [${e.levelName}] ${e.message}')
         .join('\n');
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
@@ -199,8 +229,7 @@ class _LevelDropdown extends StatelessWidget {
         ),
         decoration: BoxDecoration(
           color: t.surfaceMuted,
-          borderRadius:
-              BorderRadius.circular(ConnectiveTheme.radiusButton),
+          borderRadius: BorderRadius.circular(ConnectiveTheme.radiusButton),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

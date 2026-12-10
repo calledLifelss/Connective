@@ -215,6 +215,13 @@ func reconcileBoot(dataDir string) *bootSeed {
 	if err := readJSON(pendingPath(dataDir), &pend); err == nil && pend.Version != "" {
 		os.Remove(pendingPath(dataDir))
 	}
+	// An existing-but-unreadable/corrupt result (e.g. written root-owned
+	// 0600 by an older updater whose chown failed) must not leak and
+	// retry silently on every boot: the data dir is user-owned, so the
+	// unprivileged daemon can unlink it even when it cannot read it.
+	if _, err := os.Stat(resultPath(dataDir)); err == nil {
+		os.Remove(resultPath(dataDir))
+	}
 	return nil
 }
 

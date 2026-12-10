@@ -165,7 +165,12 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
   @override
   void initState() {
     super.initState();
+    _lastTheme = widget.store.settings.theme;
     widget.store.quitApp = _quit;
+    final launcher = widget.launcher;
+    if (launcher != null) {
+      widget.store.ensureBackend = () => launcher.ensure(null);
+    }
     widget.store.addListener(_onStoreChanged);
     windowManager.addListener(this);
     // A logout, `kill` or session teardown must take the tunnel down
@@ -199,7 +204,14 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
   /// privileged operation is blocked on authentication. The popup
   /// re-asks on a wrong password; on success the pending connect is
   /// retried automatically.
+  String _lastTheme = '';
+
   void _onStoreChanged() {
+    final theme = widget.store.settings.theme;
+    if (theme != _lastTheme) {
+      _lastTheme = theme;
+      if (mounted) setState(() {});
+    }
     if (!widget.store.authRequired || _authDialogOpen) return;
     _authDialogOpen = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -211,6 +223,12 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
         widget.store.dismissAuthPrompt();
       } finally {
         _authDialogOpen = false;
+        // A retried operation that fails elevation again sets
+        // authRequired while this dialog is still open (the listener
+        // above drops it because _authDialogOpen was true). Re-check
+        // now that we're closed, or the user is stranded disconnected
+        // with no prompt and no error.
+        if (mounted && widget.store.authRequired) _onStoreChanged();
       }
     });
   }
@@ -230,9 +248,11 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
       builder: (dialogContext) => _AuthDialog(store: store),
     );
     if (ok == true) {
-      // Password accepted and cached for the session: retry the
-      // connect that asked for elevation.
-      await store.toggleConnection();
+      // Password accepted and cached for the session: retry the exact
+      // operation that asked for elevation (toggles re-evaluate state;
+      // a server switch retries the switch, not a disconnect).
+      final retry = store.consumeAuthRetry() ?? store.toggleConnection;
+      await retry();
     } else {
       store.dismissAuthPrompt();
     }
@@ -246,6 +266,9 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
   Future<void> _quit() async {
     if (_closing) return;
     _closing = true;
+    // Closing our own socket looks exactly like a daemon drop: tell the
+    // store so its auto-reconnect doesn't fight the quit.
+    widget.store.quitInProgress = true;
     if (mounted) setState(() {});
     // Let the closing frame paint before any teardown work.
     await Future<void>.delayed(const Duration(milliseconds: 80));
@@ -302,55 +325,64 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.store,
-      builder: (context, _) {
-        final pages = [
-          DashboardPage(store: widget.store),
-          RoutingPage(store: widget.store),
-          SettingsPage(store: widget.store),
-          LogsPage(store: widget.store),
-        ];
-        return MaterialApp(
-          navigatorKey: _navigatorKey,
-          title: 'Connective',
-          theme: ConnectiveTheme.buildLightTheme(),
-          darkTheme: ConnectiveTheme.buildDarkTheme(),
-          themeMode: _themeMode(widget.store.settings.theme),
-          themeAnimationDuration: ConnectiveMotion.themeSwitch,
-          themeAnimationCurve: ConnectiveMotion.standard,
-          debugShowCheckedModeBanner: false,
-          home: Focus(
-            autofocus: true,
-            child: CallbackShortcuts(
-              bindings: {
-                const SingleActivator(LogicalKeyboardKey.keyQ, control: true):
-                    _quit,
-              },
-              child: Stack(
-                children: [
-                  Scaffold(
-                    body: Row(
-                      children: [
-                        _Sidebar(
-                          store: widget.store,
-                          index: _index,
-                          onSelect: (i) => setState(() => _index = i),
-                        ),
-                        Expanded(
-                          child: _ScreenSwitcher(index: _index, pages: pages),
-                        ),
-                      ],
-                    ),
+    // No store-wide ListenableBuilder here: it rebuilt the ENTIRE app
+    // tree (all mounted pages, visible or Offstage) on every store
+    // notification — including the ~1/s stats ticks of a connected
+    // session. Pages subscribe to the store themselves; this shell
+    // rebuilds only for navigation, theme, and closing state (theme
+    // changes arrive via _onStoreChanged -> setState).
+    {
+      final pages = [
+        DashboardPage(store: widget.store),
+        RoutingPage(store: widget.store),
+        SettingsPage(store: widget.store),
+        LogsPage(store: widget.store),
+      ];
+      return MaterialApp(
+        navigatorKey: _navigatorKey,
+        title: 'Connective',
+        theme: ConnectiveTheme.buildLightTheme(),
+        darkTheme: ConnectiveTheme.buildDarkTheme(),
+        themeMode: _themeMode(widget.store.settings.theme),
+        themeAnimationDuration: ConnectiveMotion.themeSwitch,
+        themeAnimationCurve: ConnectiveMotion.standard,
+        debugShowCheckedModeBanner: false,
+        home: Focus(
+          autofocus: true,
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyQ, control: true):
+                  _quit,
+            },
+            child: Stack(
+              children: [
+                Scaffold(
+                  body: Row(
+                    children: [
+                      _Sidebar(
+                        store: widget.store,
+                        index: _index,
+                        onSelect: (i) {
+                          setState(() => _index = i);
+                          // Pages stay mounted once visited (scroll/focus
+                          // survive), so LogsPage.initState won't re-fire
+                          // on revisit — pull fresh logs on every entry.
+                          if (i == 3) widget.store.refreshLogs();
+                        },
+                      ),
+                      Expanded(
+                        child: _ScreenSwitcher(index: _index, pages: pages),
+                      ),
+                    ],
                   ),
-                  if (_closing) const _ClosingOverlay(),
-                ],
-              ),
+                ),
+                if (_closing) const _ClosingOverlay(),
+              ],
             ),
           ),
-        );
-      },
-    );
+        ),
+      );
+    }
   }
 }
 
@@ -544,6 +576,7 @@ class _AuthDialogState extends State<_AuthDialog> {
       final ok = await widget.store.provideAuthPassword(password);
       if (!mounted) return;
       if (ok) {
+        _controller.clear();
         Navigator.of(context).pop(true);
         return;
       }
@@ -609,6 +642,8 @@ class _AuthDialogState extends State<_AuthDialog> {
               TextField(
                 controller: _controller,
                 obscureText: _obscure,
+                enableSuggestions: false,
+                autocorrect: false,
                 autofocus: true,
                 enabled: !_busy,
                 onSubmitted: (_) => _submit(),
@@ -686,6 +721,16 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The sidebar reads live store state (status pill, update dot), so
+    // it subscribes itself now that the app shell no longer rebuilds
+    // the whole tree on every store notification.
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     return Container(
       width: ConnectiveTheme.sidebarWidth,
@@ -1136,6 +1181,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
         false;
     if (ok) {
       try {
+        widget.store.quitInProgress = true;
         await widget.bridge.closeApp();
       } catch (_) {}
     }

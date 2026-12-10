@@ -219,12 +219,22 @@ func (in *Installer) Activate(target string) (string, error) {
 	tolerate := runtime.GOOS == "windows"
 	var prev string
 	if cur, err := os.Readlink(in.currentLink()); err == nil {
-		prev = filepath.Base(cur)
-		_ = os.Remove(in.prevLink())
-		if err := os.Symlink(cur, in.prevLink()); err != nil && !tolerate {
-			return "", fmt.Errorf("update: anchor rollback: %w", err)
+		if filepath.Base(cur) == target {
+			// Same-version reinstall: anchoring `previous` at the
+			// target itself would make Rollback a no-op that still
+			// reports success. Keep whatever rollback anchor already
+			// exists (if any) and report it as the previous version.
+			if anchor, err := os.Readlink(in.prevLink()); err == nil {
+				prev = filepath.Base(anchor)
+			}
+		} else {
+			prev = filepath.Base(cur)
+			_ = os.Remove(in.prevLink())
+			if err := os.Symlink(cur, in.prevLink()); err != nil && !tolerate {
+				return "", fmt.Errorf("update: anchor rollback: %w", err)
+			}
 		}
-	} else if v := ReadCurrentTxt(in.Root); v != "" {
+	} else if v := ReadCurrentTxt(in.Root); v != "" && v != target {
 		prev = v
 	}
 	next := filepath.Join("versions", target)
@@ -243,7 +253,58 @@ func (in *Installer) Activate(target string) (string, error) {
 		}
 		return "", fmt.Errorf("update: activate: %w", err)
 	}
+	in.pruneVersions(target, prev)
 	return prev, nil
+}
+
+// pruneVersions removes superseded version trees after a successful
+// activation, keeping the new current and the rollback anchor. Without
+// it every update retains a full tree forever (~100+ MB each). Only
+// trees strictly older than the rollback anchor are removed — newer
+// assembled trees awaiting activation are never touched — and only
+// final-release-shaped names (digits and dots): prerelease trees and
+// manually-placed directories (backups) under versions/ are left
+// alone. With no anchor there is nothing provably superseded, so
+// nothing is pruned. Best-effort: failures never fail an
+// otherwise-good activation.
+func (in *Installer) pruneVersions(keepCurrent, keepPrev string) {
+	if keepPrev == "" {
+		return
+	}
+	anchor, err := ParseVersion(keepPrev)
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(in.versionsDir())
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == keepCurrent || name == keepPrev || !e.IsDir() || !looksLikeFinalVersion(name) {
+			continue
+		}
+		v, err := ParseVersion(name)
+		if err != nil || v.Compare(anchor) >= 0 {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(in.versionsDir(), name))
+	}
+}
+
+// looksLikeFinalVersion reports whether name is a plain dotted-numeric
+// version ("6.0", "6.0.1") with no prerelease suffix or other decoration.
+func looksLikeFinalVersion(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if (r < '0' || r > '9') && r != '.' {
+			return false
+		}
+	}
+	_, err := ParseVersion(name)
+	return err == nil
 }
 
 // Rollback re-points `current` at the anchored previous tree.
@@ -251,6 +312,9 @@ func (in *Installer) Rollback() (string, error) {
 	prev, err := os.Readlink(in.prevLink())
 	if err != nil {
 		return "", fmt.Errorf("update: nothing to roll back to: %w", err)
+	}
+	if cur, cerr := os.Readlink(in.currentLink()); cerr == nil && filepath.Clean(cur) == filepath.Clean(prev) {
+		return "", fmt.Errorf("update: rollback anchor is the current version (%s); nothing distinct to roll back to", filepath.Base(prev))
 	}
 	tmp := filepath.Join(in.Root, ".current.tmp")
 	_ = os.Remove(tmp)

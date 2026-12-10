@@ -45,6 +45,35 @@ func TestSinceAdvancesAcrossRingTrim(t *testing.T) {
 	}
 }
 
+func TestSeedLoadsHistoryBounded(t *testing.T) {
+	sunk := 0
+	l := New(INFO, 3)
+	l.SetSink(func(Entry) { sunk++ })
+	l.Seed([]Entry{
+		{Level: DEBUG, Message: "below-floor"},
+		{Level: INFO, Message: "hist-1"},
+		{Level: WARN, Message: "hist-2"},
+		{Level: ERROR, Message: "hist-3"},
+		{Level: INFO, Message: "hist-4"},
+	})
+	got := l.Recent(0, DEBUG)
+	if len(got) != 3 {
+		t.Fatalf("seeded ring = %d entries, want 3 (bound)", len(got))
+	}
+	if got[0].Message != "hist-2" || got[2].Message != "hist-4" {
+		t.Fatalf("seed order/bound wrong: %+v", got)
+	}
+	if sunk != 0 {
+		t.Fatalf("seeded history must not reach the live sink, got %d calls", sunk)
+	}
+	// Live entries append after the seeded history.
+	l.Info("live")
+	got = l.Recent(0, DEBUG)
+	if got[len(got)-1].Message != "live" || sunk != 1 {
+		t.Fatalf("live append after seed wrong: %+v sunk=%d", got, sunk)
+	}
+}
+
 func TestLevelsAndBuffer(t *testing.T) {
 	l := New(INFO, 3)
 	l.Debug("hidden")

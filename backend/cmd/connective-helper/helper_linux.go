@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,6 +30,13 @@ func runCore(args []string) error {
 	}
 	if len(argv) == 0 {
 		return fmt.Errorf("run-core: no core binary given")
+	}
+	// This helper runs elevated: only an absolute path to a sing-box
+	// binary may be exec'd — never a PATH-resolved lookalike. (The
+	// daemon passes the resolved, trust-checked core path; a direct
+	// invoker gets no PATH games from a root process.)
+	if !filepath.IsAbs(argv[0]) || !strings.Contains(filepath.Base(argv[0]), "sing-box") {
+		return fmt.Errorf("run-core: refusing non-sing-box or relative core path %q", argv[0])
 	}
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
@@ -84,6 +92,16 @@ func killswitch(on bool, args []string) error {
 	if tun == "" {
 		return fmt.Errorf("killswitch-on: --tun is required")
 	}
+	// The tun name is interpolated into a root-executed nft script:
+	// interface names are alphanumerics plus _ . - and under 16 bytes.
+	if len(tun) >= 16 {
+		return fmt.Errorf("killswitch-on: bad --tun %q (too long)", tun)
+	}
+	for _, r := range tun {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '.' && r != '-' {
+			return fmt.Errorf("killswitch-on: bad --tun %q (invalid character)", tun)
+		}
+	}
 	var rules []string
 	for _, a := range allows {
 		ip, port, ok := splitIPPort(a)
@@ -108,29 +126,52 @@ func killswitch(on bool, args []string) error {
 		if parsed.To4() == nil {
 			family = "ip6"
 		}
+		// Server-endpoint allows accept every state: the tunnel's own
+		// TCP connection is `established` after its handshake, and a
+		// `ct state new`-only rule would kill it. Scoping to the
+		// resolved server ip:port (never a blanket established accept)
+		// is what keeps pre-existing direct flows from leaking around
+		// the kill switch for the whole session.
 		rules = append(rules, fmt.Sprintf(
-			"add rule inet connective output %s daddr %s tcp dport %d ct state new accept", family, parsed.String(), pnum))
+			"add rule inet connective output %s daddr %s tcp dport %d accept", family, parsed.String(), pnum))
 		rules = append(rules, fmt.Sprintf(
 			"add rule inet connective output %s daddr %s udp dport %d accept", family, parsed.String(), pnum))
 	}
-	script := []string{
-		"add table inet connective",
-		"add chain inet connective output { type filter hook output priority 0; policy accept; }",
-		"add rule inet connective output ct state established,related accept",
+	// NOTE: no blanket `ct state established,related accept` here. That
+	// rule kept every flow established BEFORE the tunnel came up
+	// egressing directly on the physical interface indefinitely, while
+	// the UI claimed lockdown. Established traffic that must survive
+	// is covered by construction: TUN-device egress (oifname rule),
+	// the server-endpoint allows above, loopback and LAN destinations.
+	rules = append(rules,
 		"add rule inet connective output oifname \"lo\" accept",
-		"add rule inet connective output ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept",
-		"add rule inet connective output ip6 daddr { ::1, fe80::/10 } accept",
+		// LAN + link-local + CGNAT (Tailscale overlay range) + multicast:
+		// direct egress to these never reaches the public internet, and
+		// blocking them silently kills LAN services / overlay VPNs.
+		"add rule inet connective output ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 224.0.0.0/4 } accept",
+		"add rule inet connective output ip6 daddr { ::1, fe80::/10, fc00::/7, ff00::/8 } accept",
 		fmt.Sprintf("add rule inet connective output oifname \"%s\" accept", tun),
-	}
-	script = append(script, rules...)
-	script = append(script,
-		"add rule inet connective output udp dport 67 accept", // DHCP stays alive
+		"add rule inet connective output udp dport 67 accept",  // DHCPv4 stays alive
+		"add rule inet connective output udp dport 546 accept", // DHCPv6 client
 		"add rule inet connective output reject",
 	)
-	// Two-step apply: drop any previous table (ignoring absence), then
-	// build fresh. `nft -f` aborts on first error, so delete and create
-	// must not share a batch.
-	_ = exec.Command(nft, "delete", "table", "inet", "connective").Run()
+	// Atomic apply: one `nft -f` file is one transaction. On re-apply
+	// (table+chain exist) flush and rebuild the rules in that single
+	// transaction — the previous ruleset stays in force until the new
+	// one commits, so there is no fail-open window and a failed apply
+	// leaves the old lockdown intact. First apply creates table+chain
+	// in its own single transaction.
+	tableExists := exec.Command(nft, "list", "table", "inet", "connective").Run() == nil
+	var script []string
+	if tableExists {
+		script = append(script, "flush table inet connective")
+	} else {
+		script = append(script,
+			"add table inet connective",
+			"add chain inet connective output { type filter hook output priority 0; policy accept; }",
+		)
+	}
+	script = append(script, rules...)
 	cmd := exec.Command(nft, "-f", "-")
 	cmd.Stdin = strings.NewReader(strings.Join(script, "\n") + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -213,13 +254,28 @@ func stopCore(args []string) error {
 	return fmt.Errorf("stop-core: pid %d would not die", pid)
 }
 
-// looksLikeCore verifies pid's cmdline still references sing-box or the
-// connective core config before we may signal it (PID-reuse guard).
+// looksLikeCore verifies pid is still our sing-box core before we may
+// signal it (PID-reuse guard): argv[0]'s basename must be a sing-box
+// binary and the arguments must carry a `-c` config flag. A substring
+// test was not enough — `vim .../core.json` or `grep sing-box` in a
+// reused PID would previously qualify for a root SIGKILL.
 func looksLikeCore(pid int) bool {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
 		return false
 	}
-	cmd := string(raw)
-	return strings.Contains(cmd, "sing-box") || strings.Contains(cmd, "core.json")
+	fields := strings.FieldsFunc(string(raw), func(r rune) bool { return r == 0 })
+	// FieldsFunc drops empty trailing field; also handle NUL-joined raw.
+	if len(fields) == 0 {
+		fields = strings.Split(string(raw), "\x00")
+	}
+	if len(fields) == 0 || !strings.Contains(filepath.Base(fields[0]), "sing-box") {
+		return false
+	}
+	for _, f := range fields[1:] {
+		if f == "-c" || strings.HasPrefix(f, "-c=") {
+			return true
+		}
+	}
+	return false
 }

@@ -83,7 +83,7 @@ String friendlyError(Object e) {
   if (msg.contains('not connected to daemon') ||
       msg.contains('not connected to backend') ||
       msg.contains('daemon gone')) {
-    return 'Lost connection to the backend. Restart the app.';
+    return 'Lost connection to the backend. Retrying automatically…';
   }
   final short = msg.replaceFirst('Exception: ', '');
   return short.length > 220 ? '${short.substring(0, 220)}…' : short;
@@ -276,7 +276,11 @@ class AppStore extends ChangeNotifier {
 
   void _touchRecent(String id) {
     if (id.isEmpty) return;
-    final next = [id, for (final e in recentServerIds) if (e != id) e];
+    final next = [
+      id,
+      for (final e in recentServerIds)
+        if (e != id) e
+    ];
     if (next.length > 12) next.removeRange(12, next.length);
     recentServerIds = next;
   }
@@ -301,19 +305,15 @@ class AppStore extends ChangeNotifier {
     // latency order (recent), which is not what the chip promises.
     if (serverFilter == 'fastest') {
       out = out.where((s) => s.latencyMs >= 0).toList()
-        ..sort((a, b) =>
-            _latencyRank(a).compareTo(_latencyRank(b)));
+        ..sort((a, b) => _latencyRank(a).compareTo(_latencyRank(b)));
       return out.length > 20 ? out.sublist(0, 20) : out;
     }
     if (serverFilter == 'recent') {
       final order = {
-        for (var i = 0; i < recentServerIds.length; i++)
-          recentServerIds[i]: i
+        for (var i = 0; i < recentServerIds.length; i++) recentServerIds[i]: i
       };
-      final seen =
-          out.where((s) => order.containsKey(s.id)).toList();
-      seen.sort(
-          (a, b) => order[a.id]!.compareTo(order[b.id]!));
+      final seen = out.where((s) => order.containsKey(s.id)).toList();
+      seen.sort((a, b) => order[a.id]!.compareTo(order[b.id]!));
       return seen;
     }
     switch (serverFilter) {
@@ -328,9 +328,8 @@ class AppStore extends ChangeNotifier {
     }
     switch (serverSort) {
       case 'name':
-        out.sort((a, b) => a.displayName
-            .toLowerCase()
-            .compareTo(b.displayName.toLowerCase()));
+        out.sort((a, b) =>
+            a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
         break;
       case 'load':
         out.sort((a, b) {
@@ -340,15 +339,13 @@ class AppStore extends ChangeNotifier {
         });
         break;
       default: // latency
-        out.sort((a, b) =>
-            _latencyRank(a).compareTo(_latencyRank(b)));
+        out.sort((a, b) => _latencyRank(a).compareTo(_latencyRank(b)));
         break;
     }
     return out;
   }
 
-  static int _latencyRank(Server s) =>
-      s.latencyMs < 0 ? 1 << 30 : s.latencyMs;
+  static int _latencyRank(Server s) => s.latencyMs < 0 ? 1 << 30 : s.latencyMs;
 
   /// Toggle a server's favorite flag via the existing servers.update
   /// path (no new backend logic).
@@ -371,6 +368,58 @@ class AppStore extends ChangeNotifier {
   bool get backendAlive => _backendAlive;
   bool _backendAlive = false;
   String? _socketPath;
+
+  /// Set by the app shell when an intentional quit begins: suppresses
+  /// auto-reconnect (a closing client looks exactly like a dropped one).
+  bool quitInProgress = false;
+
+  Timer? _autoRetryTimer;
+  int _autoRetryAttempts = 0;
+
+  /// Backoff between automatic reconnect attempts after the backend
+  /// transport dies: 1s, 2s, 4s, 8s, then 15s steady-state. Pure —
+  /// unit-tested.
+  static Duration autoRetryDelay(int attempt) {
+    const delays = [1, 2, 4, 8, 15];
+    final i = attempt.clamp(0, delays.length - 1);
+    return Duration(seconds: delays[i]);
+  }
+
+  /// Funnel for every transport-death observation: mark dead and start
+  /// (or keep) the self-heal loop. A dead backend must fix itself —
+  /// reconnect respawns the daemon via [ensureBackend], so the user
+  /// never has to restart the app (the pre-fix behavior that stranded
+  /// long-running sessions on "Backend unavailable" forever).
+  void _backendDied() {
+    _backendAlive = false;
+    _scheduleAutoReconnect();
+  }
+
+  void _cancelAutoRetry() {
+    _autoRetryTimer?.cancel();
+    _autoRetryTimer = null;
+  }
+
+  void _scheduleAutoReconnect() {
+    if (_disposed || quitInProgress || _autoRetryTimer != null) return;
+    _autoRetryTimer = Timer(autoRetryDelay(_autoRetryAttempts), () {
+      _autoRetryTimer = null;
+      _attemptAutoReconnect();
+    });
+  }
+
+  Future<void> _attemptAutoReconnect() async {
+    if (_disposed || quitInProgress || _backendAlive) return;
+    _autoRetryAttempts++;
+    await _reconnectInner();
+    if (_disposed || quitInProgress || _backendAlive) {
+      if (_backendAlive) _autoRetryAttempts = 0;
+      return;
+    }
+    // Still dead: the failure path already scheduled the next attempt
+    // via _backendDied; this is the belt-and-braces re-arm.
+    _scheduleAutoReconnect();
+  }
 
   bool isExpandedSub(String id) => subscriptionExpanded[id] ?? true;
   bool isExpandedServer(String id) => expandedServers.contains(id);
@@ -476,9 +525,44 @@ class AppStore extends ChangeNotifier {
     });
   }
 
+  /// Set by the app shell (main.dart): respawn the daemon when it died
+  /// (launcher.ensure). Null in tests / Android, where reconnect simply
+  /// re-dials the known socket.
+  Future<bool> Function()? ensureBackend;
+
+  /// The operation to retry after a successful elevation unlock.
+  /// [_guarded] failures are generic (any privileged op can prompt);
+  /// retrying toggleConnection unconditionally turned a server switch
+  /// while connected into a disconnect. Set by the connect paths.
+  Future<void> Function()? _pendingAuthRetry;
+
+  Future<void> Function()? consumeAuthRetry() {
+    final retry = _pendingAuthRetry;
+    _pendingAuthRetry = null;
+    return retry;
+  }
+
   void attachEvents() {
     _events?.cancel();
-    _events = client.events.listen(applyEvent);
+    _events = client.events.listen(
+      applyEvent,
+      // A dead daemon must never leave a frozen "connected" UI: the
+      // transport signals death here (DaemonClient._drop addError), so
+      // idle screens flip to backend-dead immediately instead of only
+      // after the next user-triggered call fails.
+      onError: (Object _, StackTrace __) {
+        if (!_disposed) {
+          _backendDied();
+          notifyListeners();
+        }
+      },
+      onDone: () {
+        if (!_disposed) {
+          _backendDied();
+          notifyListeners();
+        }
+      },
+    );
   }
 
   void applyEvent(Map<String, dynamic> frame) {
@@ -537,8 +621,7 @@ class AppStore extends ChangeNotifier {
         }
       case 'event.stats':
         if (p is Map) {
-          stats =
-              TrafficStats.fromJson(Map<String, dynamic>.from(p));
+          stats = TrafficStats.fromJson(Map<String, dynamic>.from(p));
           notifyListeners();
         }
       case 'event.health':
@@ -547,10 +630,7 @@ class AppStore extends ChangeNotifier {
           final id = m['serverId'] as String? ?? '';
           servers = [
             for (final s in servers)
-              if (s.id != id)
-                s
-              else
-                _withHealth(s, m),
+              if (s.id != id) s else _withHealth(s, m),
           ];
           testingServers.remove(id);
           notifyListeners();
@@ -579,8 +659,8 @@ class AppStore extends ChangeNotifier {
           name.isEmpty ? 'VPN is active.' : 'Connected via $name.');
     } else if (next == ConnectionStates.degraded &&
         prev == ConnectionStates.connected) {
-      _notify('Connective: connection degraded',
-          'Looking for a better server…');
+      _notify(
+          'Connective: connection degraded', 'Looking for a better server…');
     } else if (next == ConnectionStates.switchingServer) {
       _notify('Connective: switching server',
           name.isEmpty ? 'Finding another server…' : 'Switching to $name…');
@@ -625,6 +705,8 @@ class AppStore extends ChangeNotifier {
       await fn();
       if (!_backendAlive) {
         _backendAlive = true;
+        _autoRetryAttempts = 0;
+        _cancelAutoRetry();
         notifyListeners();
       }
     } catch (e) {
@@ -634,7 +716,7 @@ class AppStore extends ChangeNotifier {
       // unavailable" banner, or every failed connect looks like a dead
       // backend (§7).
       if (_isTransportError(e)) {
-        _backendAlive = false;
+        _backendDied();
       }
       // Elevation needed and no session password cached: hand off to
       // the password popup instead of an error banner. The popup's
@@ -666,7 +748,7 @@ class AppStore extends ChangeNotifier {
     if (!client.isConnected) {
       await reconnect();
       if (!client.isConnected) {
-        const msg = 'Lost connection to the backend. Restart the app.';
+        const msg = 'Lost connection to the backend. Retrying automatically…';
         lastError = msg;
         notifyListeners();
         return msg;
@@ -676,6 +758,8 @@ class AppStore extends ChangeNotifier {
       await fn();
       if (!_backendAlive) {
         _backendAlive = true;
+        _autoRetryAttempts = 0;
+        _cancelAutoRetry();
         notifyListeners();
       }
       return null;
@@ -683,7 +767,7 @@ class AppStore extends ChangeNotifier {
       // Same policy as [_guarded]: only transport failures mean the
       // backend is gone; application errors prove it answered.
       if (_isTransportError(e)) {
-        _backendAlive = false;
+        _backendDied();
       }
       if (!Platform.isWindows &&
           e.toString().contains('elevation password required')) {
@@ -723,6 +807,7 @@ class AppStore extends ChangeNotifier {
 
   /// Cancel the elevation prompt (user dismissed the popup).
   void dismissAuthPrompt() {
+    _pendingAuthRetry = null;
     authRequired = false;
     lastError = 'Administrator permission is required to manage the VPN.';
     notifyListeners();
@@ -747,17 +832,26 @@ class AppStore extends ChangeNotifier {
       final m = e.message;
       return m.contains('not connected to daemon') ||
           m.contains('not connected to backend') ||
+          m.contains('backend unavailable') ||
           m.contains('daemon gone');
     }
     final s = e.toString();
     return s.contains('not connected to daemon') ||
         s.contains('not connected to backend') ||
+        s.contains('backend unavailable') ||
         s.contains('daemon gone');
   }
 
   /// Re-establish the backend connection (after death or at retry).
-  /// Safe to call repeatedly; never issues duplicate commands.
-  Future<void> reconnect() => _guarded(() async {
+  /// Safe to call repeatedly; never issues duplicate commands. A manual
+  /// call supersedes any pending auto-retry and resets its backoff.
+  Future<void> reconnect() {
+    _cancelAutoRetry();
+    _autoRetryAttempts = 0;
+    return _reconnectInner();
+  }
+
+  Future<void> _reconnectInner() => _guarded(() async {
         final sock = _socketPath;
         if (sock == null) {
           throw StateError('no backend address known');
@@ -775,6 +869,15 @@ class AppStore extends ChangeNotifier {
             _stayDeadIfRefreshFailed();
             return;
           }
+        }
+        // The daemon itself may be gone (crash/kill): re-dialing the
+        // stale socket can never succeed. Respawn via the launcher
+        // first (desktop shell wires ensureBackend); tests/Android
+        // leave it null and dial the known socket directly.
+        final ensure = ensureBackend;
+        if (ensure != null) {
+          final ok = await ensure();
+          if (!ok) throw StateError('backend unavailable');
         }
         await _ensureConnected(sock);
         attachEvents();
@@ -806,8 +909,7 @@ class AppStore extends ChangeNotifier {
         // connected server. Older daemons omit the key: keep the
         // optimistic local selection instead of clobbering it.
         if (state.containsKey('selectedServer')) {
-          selectedServerId =
-              state['selectedServer'] as String? ?? '';
+          selectedServerId = state['selectedServer'] as String? ?? '';
           if (autoMode) selectedServerId = '';
         } else if (autoMode) {
           selectedServerId = '';
@@ -895,8 +997,7 @@ class AppStore extends ChangeNotifier {
 
   Future<void> refreshLoginState() async {
     try {
-      launchOnLogin =
-          await LaunchAtStartup.instance.isEnabled();
+      launchOnLogin = await LaunchAtStartup.instance.isEnabled();
       notifyListeners();
     } catch (_) {}
   }
@@ -914,6 +1015,9 @@ class AppStore extends ChangeNotifier {
   bool _connectCommand = false;
 
   Future<void> toggleConnection() async {
+    // If elevation interrupts this call, the auth dialog retries this
+    // exact operation (re-evaluated against the state at retry time).
+    _pendingAuthRetry = toggleConnection;
     if (ConnectionStates.isConnected(connectionState)) {
       await _guarded(() async {
         await client.call('connection.disconnect');
@@ -973,38 +1077,51 @@ class AppStore extends ChangeNotifier {
   /// up — drop and rebuild it against that server. A plain
   /// [toggleConnection] here would only disconnect, which is exactly
   /// what the server row's Connect/Reconnect button must not do.
-  Future<void> connectToServer(String id) => _guarded(() async {
-        await selectServer(id);
-        if (ConnectionStates.isConnected(connectionState)) {
-          await reconnectToApply();
-        } else {
-          await toggleConnection();
-        }
-      });
+  Future<void> connectToServer(String id) {
+    _pendingAuthRetry = () => connectToServer(id);
+    return _guarded(() async {
+      await selectServer(id);
+      if (ConnectionStates.isConnected(connectionState)) {
+        await reconnectToApply();
+      } else {
+        await toggleConnection();
+      }
+    });
+  }
 
-  Future<void> reconnectToApply() => _guarded(() async {
-        if (_reconnectingToApply ||
-            !ConnectionStates.isConnected(connectionState)) {
-          return;
-        }
-        _reconnectingToApply = true;
-        _connectCommand = true;
-        try {
-          await client.call('connection.disconnect');
-          final target =
-              autoMode ? 'auto' : selectedServerIdOrActive;
-          await client.call(
-              'connection.connect', {'serverId': target});
-        } catch (e) {
+  Future<void> reconnectToApply() {
+    _pendingAuthRetry = reconnectToApply;
+    return _guarded(() async {
+      if (_reconnectingToApply ||
+          !ConnectionStates.isConnected(connectionState)) {
+        return;
+      }
+      _reconnectingToApply = true;
+      _connectCommand = true;
+      try {
+        await client.call('connection.disconnect');
+        final target = autoMode ? 'auto' : selectedServerIdOrActive;
+        await client.call('connection.connect', {'serverId': target});
+      } catch (e) {
+        // Elevation failures must reach the password popup, not the
+        // generic failure log below (which swallowed the marker and
+        // left the user with no way to unlock this operation).
+        if (!Platform.isWindows &&
+            e.toString().contains('elevation password required')) {
+          authRequired = true;
+          notifyListeners();
+        } else {
           final message = friendlyError(e);
           _logConnectFailure(message);
           lastError = message;
           notifyListeners();
-        } finally {
-          _connectCommand = false;
-          _reconnectingToApply = false;
         }
-      });
+      } finally {
+        _connectCommand = false;
+        _reconnectingToApply = false;
+      }
+    });
+  }
 
   Future<void> selectServer(String id) => _guarded(() async {
         final out = await client.call('servers.select', {'serverId': id});
@@ -1047,8 +1164,7 @@ class AppStore extends ChangeNotifier {
   /// Returns null on success, otherwise a user-facing error message.
   Future<String?> tryAddSubscription(String name, String url) =>
       _guardedResult(() async {
-        await client.call(
-            'subscriptions.add', {'name': name, 'url': url});
+        await client.call('subscriptions.add', {'name': name, 'url': url});
         await refreshSubs();
       });
 
@@ -1068,10 +1184,7 @@ class AppStore extends ChangeNotifier {
   /// error message (null on success) instead of only surfacing it via
   /// [lastError].
   Future<String?> tryEditSubscription(String id,
-          {String? name,
-          String? url,
-          bool? enabled,
-          int? updateIntervalMin}) =>
+          {String? name, String? url, bool? enabled, int? updateIntervalMin}) =>
       _guardedResult(() async {
         final payload = <String, dynamic>{'id': id};
         if (name != null) payload['name'] = name;
@@ -1100,8 +1213,8 @@ class AppStore extends ChangeNotifier {
         notifyListeners();
         var ok = 0;
         try {
-          final out = await client.call(
-              'subscriptions.update', {'id': id ?? ''});
+          final out =
+              await client.call('subscriptions.update', {'id': id ?? ''});
           if (out is Map) {
             ok = (out['updated'] as num?)?.toInt() ?? 0;
           }
@@ -1201,8 +1314,7 @@ class AppStore extends ChangeNotifier {
     updateError = (err == null || err.isEmpty) ? null : err;
     updateChannel = m['channel'] as String? ?? updateChannel;
     updateCurrent = m['currentVersion'] as String? ?? updateCurrent;
-    updateLastCheck =
-        (m['lastCheckUnix'] as num?)?.toInt() ?? updateLastCheck;
+    updateLastCheck = (m['lastCheckUnix'] as num?)?.toInt() ?? updateLastCheck;
     updateStaged = m['staged'] as bool? ?? false;
     notifyListeners();
   }
@@ -1258,9 +1370,7 @@ class AppStore extends ChangeNotifier {
         // The handler answers "checking" and the verdict arrives on
         // event.update — wait for it (bounded) so one press really
         // resumes the download instead of stopping at a re-check.
-        for (var i = 0;
-            i < 40 && updateState == UpdateStates.checking;
-            i++) {
+        for (var i = 0; i < 40 && updateState == UpdateStates.checking; i++) {
           await Future.delayed(const Duration(milliseconds: 250));
           await refreshUpdateStatus();
         }
@@ -1286,8 +1396,7 @@ class AppStore extends ChangeNotifier {
 
   String updateLastCheckLabel() {
     if (updateLastCheck <= 0) return 'Never';
-    final at =
-        DateTime.fromMillisecondsSinceEpoch(updateLastCheck * 1000);
+    final at = DateTime.fromMillisecondsSinceEpoch(updateLastCheck * 1000);
     final now = DateTime.now();
     final diff = now.difference(at);
     if (diff.inMinutes < 1) return 'Just now';
@@ -1301,8 +1410,7 @@ class AppStore extends ChangeNotifier {
   Future<void> updateSettings(AppSettings next) => _guarded(() async {
         final out = await client.call('settings.update', next.toJson());
         if (out is Map) {
-          settings =
-              AppSettings.fromJson(Map<String, dynamic>.from(out));
+          settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
           notifyListeners();
         }
       });
@@ -1321,8 +1429,7 @@ class AppStore extends ChangeNotifier {
       if (out is List) {
         runningApps = [
           for (final e in out)
-            if (e is Map)
-              RunningApp.fromJson(Map<String, dynamic>.from(e))
+            if (e is Map) RunningApp.fromJson(Map<String, dynamic>.from(e))
         ];
         notifyListeners();
       }
@@ -1336,16 +1443,21 @@ class AppStore extends ChangeNotifier {
   /// Merged picker rows: running apps first (most instances, then
   /// name), then configured-but-not-running apps alphabetically.
   List<SplitAppRow> splitAppRows() {
-    final configured = settings.splitApps.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    final configured = settings.splitApps
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet();
     final byId = <String, RunningApp>{};
     for (final a in runningApps) {
       if (a.id.isNotEmpty) byId[a.id] = a;
     }
     final rows = <SplitAppRow>[];
     final sortedRunning = [...byId.values]..sort((a, b) {
-      if (a.count != b.count) return b.count.compareTo(a.count);
-      return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
-    });
+        if (a.count != b.count) return b.count.compareTo(a.count);
+        return a.displayName
+            .toLowerCase()
+            .compareTo(b.displayName.toLowerCase());
+      });
     for (final a in sortedRunning) {
       rows.add(SplitAppRow(
         id: a.id,
@@ -1372,8 +1484,7 @@ class AppStore extends ChangeNotifier {
         final out = await client.call(
             'settings.update', settings.copyWith(splitMode: mode).toJson());
         if (out is Map) {
-          settings =
-              AppSettings.fromJson(Map<String, dynamic>.from(out));
+          settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
           notifyListeners();
         }
       });
@@ -1386,8 +1497,7 @@ class AppStore extends ChangeNotifier {
           if (!cur.contains(trimmed) && cur.length >= kMaxSplitApps) {
             // Client-side cap: refuse before the backend rejects the
             // whole document, so the list state stays consistent.
-            lastError =
-                'Split tunnel list is full ($kMaxSplitApps apps). '
+            lastError = 'Split tunnel list is full ($kMaxSplitApps apps). '
                 'Remove one first.';
             notifyListeners();
             return;
@@ -1397,26 +1507,26 @@ class AppStore extends ChangeNotifier {
           cur.remove(trimmed);
         }
         final next = cur.where((e) => e.trim().isNotEmpty).toList();
-        final out = await client.call('settings.update',
-            settings.copyWith(splitApps: next).toJson());
+        final out = await client.call(
+            'settings.update', settings.copyWith(splitApps: next).toJson());
         if (out is Map) {
-          settings =
-              AppSettings.fromJson(Map<String, dynamic>.from(out));
+          settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
           notifyListeners();
         }
       });
 
-  Future<void> addSplitApp(String id) =>
-      setSplitAppSelected(id.trim(), true);
+  Future<void> addSplitApp(String id) => setSplitAppSelected(id.trim(), true);
 
-  Future<void> removeSplitApp(String id) =>
-      setSplitAppSelected(id, false);
+  Future<void> removeSplitApp(String id) => setSplitAppSelected(id, false);
 
   // --- logs ---
 
   Future<void> refreshLogs() async {
     try {
-      final out = await client.call('logs.get');
+      // Pull the whole retained ring (default would be only the newest
+      // 200): the boot-time snapshot otherwise holds whatever existed
+      // at startup — typically just the "listening" line — forever.
+      final out = await client.call('logs.get', {'n': 2000, 'level': 0});
       if (out is List) {
         logs = [
           for (final e in out)
@@ -1442,6 +1552,7 @@ class AppStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelAutoRetry();
     _events?.cancel();
     _uiSaveDebounce?.cancel();
     client.dispose();

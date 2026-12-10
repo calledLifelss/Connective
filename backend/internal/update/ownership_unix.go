@@ -33,5 +33,11 @@ func adoptOwner(path string) {
 	if fStat.Uid == dirStat.Uid && fStat.Gid == dirStat.Gid {
 		return
 	}
-	_ = os.Chown(path, int(dirStat.Uid), int(dirStat.Gid))
+	if err := os.Chown(path, int(dirStat.Uid), int(dirStat.Gid)); err != nil {
+		// Last resort: the result carries no secrets (version/ok/error
+		// text), so world-readable beats the daemon never being able
+		// to consume it — a root-owned 0600 result leaked unreadable
+		// forever on a real install.
+		_ = os.Chmod(path, 0o644)
+	}
 }

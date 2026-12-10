@@ -55,7 +55,11 @@ type selection struct {
 // Daemon aggregates backend state. connMu serializes connect/disconnect
 // so duplicate simultaneous connections are impossible.
 type Daemon struct {
-	log     *logging.Logger
+	log *logging.Logger
+	// logFile persists INFO+ entries across daemon restarts; seeded
+	// into the ring at boot and appended via the log sink (see
+	// log_persist.go). May be nil in tests.
+	logFile *daemonLogFile
 	store   *persistence.Store
 	dataDir string
 	machine *connection.Machine
@@ -75,8 +79,13 @@ type Daemon struct {
 
 	connMu  sync.Mutex
 	coreMgr *core.Manager
-	clash   *stats.Client
-	tracker *stats.Tracker
+	// lastCorePid is the most recently stopped core's PID (connMu-held
+	// paths only): disconnect verifies it is really gone instead of
+	// reporting success over a still-running elevated core whose
+	// helper stop failed (e.g. stale session password).
+	lastCorePid int
+	clash       *stats.Client
+	tracker     *stats.Tracker
 	// Monitors are generational: stopMonitors never blocks the caller
 	// (a health tick may itself trigger the recovery that stops them;
 	// waiting would self-deadlock). Stale loops observe a closed stop
@@ -143,6 +152,15 @@ func run() error {
 		sel:      selection{Auto: true},
 		auth:     &platform.SessionAuth{},
 	}
+	// Durable log history: seed the ring with the previous run's INFO+
+	// entries (so the Logs view doesn't reset to a lone "listening"
+	// line on every daemon restart) and persist from now on. The sink
+	// is replaced by wireLogSink once the IPC server exists; entries
+	// logged before that are persisted here and reach the UI via its
+	// boot-time logs.get pull.
+	d.logFile = newDaemonLogFile(dataDir)
+	log.Seed(d.logFile.load())
+	log.SetSink(d.logFile.appendEntry)
 	d.loadState()
 	// Undo kill switch/TUN state left behind by a crash before anything
 	// can connect (synchronous: no connect may race the cleanup).
@@ -154,6 +172,7 @@ func run() error {
 	d.ipc = ipc.NewServer()
 	d.shutdownCh = make(chan struct{})
 	d.ipc.SetOnClientsChanged(d.onClientsChanged)
+	d.wireLogSink()
 	d.initUpdates()
 	d.registerHandlers()
 
@@ -167,10 +186,20 @@ func run() error {
 	if len(sockPath) > 100 {
 		return fmt.Errorf("socket path too long for this platform (%d bytes): %s — set CONNECTIVE_DATA_DIR to a shorter path", len(sockPath), sockPath)
 	}
-	// Single instance: a live daemon answering the socket means we
-	// are a duplicate — never steal its endpoint (unconditional
-	// Remove used to let two daemons race over socket/pid/applied
-	// state). A stale socket file refuses the dial and is removed.
+	// Single instance: a live daemon means we are a duplicate — never
+	// steal its endpoint (unconditional Remove used to let two daemons
+	// race over socket/pid/applied state). A stale socket file refuses
+	// the dial and is removed.
+	//
+	// The pidfile check comes FIRST and must stay first: accepting a
+	// socket connection registers a client (superseding the real UI
+	// connection), and closing it arms the last-client self-shutdown —
+	// a bare dial-out probe once kicked the UI off and then shut the
+	// live daemon (and tunnel) down seconds later. The dial remains as
+	// the fallback for a daemon whose pidfile is missing/stale.
+	if pid := liveDaemonPid(sockPath); pid > 0 {
+		return fmt.Errorf("connectived already running (pid %d); refusing to start a second instance", pid)
+	}
 	if c, derr := net.DialTimeout("unix", sockPath, 300*time.Millisecond); derr == nil {
 		c.Close()
 		return fmt.Errorf("connectived already running (socket %s answers); refusing to start a second instance", sockPath)
@@ -220,6 +249,40 @@ func run() error {
 	return closeErr
 }
 
+// liveDaemonPid returns the PID from the daemon pidfile when it names
+// a live process whose command line is a connectived, else 0. It never
+// connects to the socket (see the single-instance check in run).
+func liveDaemonPid(sockPath string) int {
+	raw, err := os.ReadFile(sockPath + ".pid")
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 || pid == os.Getpid() {
+		return 0
+	}
+	if err := platform.ProcessGone(pid); err == nil {
+		return 0 // no such process (or already reaped)
+	}
+	// /proc cmdline: argv[0] basename must be a connectived binary —
+	// a reused PID belonging to an unrelated process must not make a
+	// new daemon refuse to start forever. Platforms without /proc
+	// fall through to the dial probe in run().
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return 0
+	}
+	fields := strings.Split(string(cmdline), "\x00")
+	if len(fields) == 0 {
+		return 0
+	}
+	base := filepath.Base(fields[0])
+	if strings.Contains(base, "connectived") {
+		return pid
+	}
+	return 0
+}
+
 // onClientsChanged is the IPC server's client-count callback. Once a UI
 // has attached, the daemon exits shortly after the last client leaves:
 // that covers a clean quit, a crash and `kill -9` without leaving an
@@ -252,6 +315,53 @@ func (d *Daemon) onClientsChanged(n int) {
 // lastClientGrace is how long the daemon survives without any IPC client.
 var lastClientGrace = 3 * time.Second
 
+// wireLogSink connects the logger to the IPC live log stream: every
+// INFO+ entry is broadcast as event.log so an attached Logs view updates
+// in real time instead of showing only its startup snapshot. DEBUG
+// entries (the supervised core's routine output) stay pull-only via
+// logs.get — broadcasting tens of lines per second would flood the
+// socket and thrash the UI. Entries are also persisted to the daemon
+// log file by the same sink. Broadcast itself never blocks (slow
+// clients are dropped by the IPC server), and the logger releases its
+// lock before invoking the sink, so logging from any goroutine is safe.
+func (d *Daemon) wireLogSink() {
+	logFile := d.logFile
+	d.log.SetSink(func(e logging.Entry) {
+		if logFile != nil {
+			logFile.appendEntry(e)
+		}
+		if e.Level >= logging.INFO {
+			d.ipc.Broadcast(ipc.EventLog, e)
+		}
+	})
+}
+
+// logCoreLine routes one supervised-core output line into the daemon
+// log at its own severity: sing-box ERROR/FATAL lines surface as daemon
+// errors, WARN as warnings, and everything else (INFO per-connection
+// noise) as DEBUG so it can never evict or drown real daemon events.
+func (d *Daemon) logCoreLine(line string) {
+	switch coreLineLevel(line) {
+	case logging.ERROR:
+		d.log.Error("core: %s", line)
+	case logging.WARN:
+		d.log.Warn("core: %s", line)
+	default:
+		d.log.Debug("core: %s", line)
+	}
+}
+
+func coreLineLevel(line string) logging.Level {
+	upper := strings.ToUpper(line)
+	if strings.Contains(upper, "ERROR") || strings.Contains(upper, "FATAL") {
+		return logging.ERROR
+	}
+	if strings.Contains(upper, "WARN") {
+		return logging.WARN
+	}
+	return logging.DEBUG
+}
+
 // requestShutdown closes the shutdown channel exactly once.
 func (d *Daemon) requestShutdown() {
 	d.shutdownOnce.Do(func() {
@@ -272,6 +382,7 @@ func (d *Daemon) shutdownTunnel() {
 	d.stopMonitors()
 	d.stopCore()
 	d.cleanupApplied()
+	d.removeCoreConfig()
 	if d.machine.State() != connection.StDisconnected {
 		d.machine.Reset("shutdown")
 	}
@@ -325,8 +436,8 @@ func (d *Daemon) startupUpdate() {
 // --- core/sing-box resolution ---
 
 func (d *Daemon) singBoxPath() (string, error) {
-	if d.settings.CorePath != "" {
-		return d.settings.CorePath, nil
+	if cp := d.settingsSnapshot().CorePath; cp != "" {
+		return cp, nil
 	}
 	// Bundled layout (e.g. /opt/connective): prefer the sing-box next
 	// to the daemon binary, mirroring helperPath. Without this a fresh
@@ -345,8 +456,8 @@ func (d *Daemon) singBoxPath() (string, error) {
 
 func (d *Daemon) helperPath() (string, error) {
 	resolve := func() (string, error) {
-		if d.settings.HelperPath != "" {
-			return d.settings.HelperPath, nil
+		if hp := d.settingsSnapshot().HelperPath; hp != "" {
+			return hp, nil
 		}
 		exe, err := os.Executable()
 		if err != nil {
@@ -499,7 +610,7 @@ func (d *Daemon) connectLocked(serverID, reason string) error {
 			return err
 		}
 		cfgPath := filepath.Join(d.dataDir, "core.json")
-		if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
+		if err := writeSecretFile(cfgPath, cfgBytes); err != nil {
 			_ = d.machine.Transition(connection.StError, err.Error())
 			return err
 		}
@@ -574,9 +685,18 @@ func (d *Daemon) renderConfig(targets []*servers.Server, activeID string) ([]byt
 	if st.SplitMode != settings.SplitOff && !st.TunEnabled {
 		d.log.Warn("split tunneling (%s) requires TUN; per-app rules will not apply until TUN is enabled", st.SplitMode)
 	}
-	secret := randomSecret()
+	secret, err := randomSecret()
+	if err != nil {
+		return nil, "", err
+	}
 	excludes := tunExcludes(targets)
+	// The core logs at warn: INFO emits a line per connection (router
+	// process lookups alone run ~28/s on a busy TUN), which evicted
+	// every real daemon entry from the bounded log ring within a
+	// minute and buried the Logs view. Errors and warnings still flow
+	// through logCoreLine at their own severity.
 	opts := configgen.Options{
+		LogLevel:        "warn",
 		MixedPort:       st.MixedPort,
 		TunEnabled:      st.TunEnabled,
 		Mode:            mode,
@@ -600,12 +720,35 @@ func (d *Daemon) renderConfig(targets []*servers.Server, activeID string) ([]byt
 	return cfg, secret, err
 }
 
-func randomSecret() string {
+// randomSecret never falls back to a predictable constant: a failed
+// rand read must fail the connect, not silently ship a known clash-API
+// secret to every local process.
+func randomSecret() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "connective-local"
+		return "", fmt.Errorf("clash secret: %w", err)
 	}
-	return hex.EncodeToString(b[:])
+	return hex.EncodeToString(b[:]), nil
+}
+
+// writeSecretFile writes credential-bearing files (core.json holds
+// every server password/UUID plus the clash secret) with permissions
+// enforced on EVERY write: os.WriteFile's 0600 only applies at create,
+// so a pre-existing looser file stayed world-readable forever.
+func writeSecretFile(path string, data []byte) error {
+	fh, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := fh.Write(data); err != nil {
+		_ = fh.Close()
+		return err
+	}
+	if err := fh.Chmod(0o600); err != nil {
+		_ = fh.Close()
+		return err
+	}
+	return fh.Close()
 }
 
 func (d *Daemon) startCore(cfgPath, clashSecret string) (*core.Manager, int, error) {
@@ -637,7 +780,7 @@ func (d *Daemon) startCore(cfgPath, clashSecret string) (*core.Manager, int, err
 		if err := platform.TrustedBinary(sb); err != nil {
 			return nil, 0, fmt.Errorf("untrusted core binary: %w", err)
 		}
-		bin, args, stdin, via, err := d.elevatedCoreCommand(cfgPath)
+		bin, args, stdin, via, err := d.elevatedCoreCommand(sb, cfgPath)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -646,13 +789,13 @@ func (d *Daemon) startCore(cfgPath, clashSecret string) (*core.Manager, int, err
 			Binary: bin, Args: args,
 			StartupTimeout: 20 * time.Second, ShutdownTimeout: 5 * time.Second,
 			Ready: ready, Stdin: stdin,
-			OnLog: func(l string) { d.log.Debug("core: %s", l) },
+			OnLog: func(l string) { d.logCoreLine(l) },
 		})
 	} else {
 		mgr = core.New(core.Config{
 			Binary: sb, Args: []string{"run", "-c", cfgPath},
 			StartupTimeout: 20 * time.Second, ShutdownTimeout: 5 * time.Second,
-			Ready: ready, OnLog: func(l string) { d.log.Debug("core: %s", l) },
+			Ready: ready, OnLog: func(l string) { d.logCoreLine(l) },
 		})
 	}
 	if err := mgr.Start(); err != nil {
@@ -723,10 +866,32 @@ func (d *Daemon) stopCore() {
 	os.Remove(d.corePidPath()) // consumed; helper rewrites it per launch
 	_ = d.coreMgr.Stop()
 	d.coreMgr = nil
+	d.lastCorePid = pid
+	if corePid > 0 {
+		d.lastCorePid = corePid
+	}
 	d.ensureCoreGone(pid)
 	if corePid > 0 && corePid != pid {
 		d.ensureCoreGone(corePid)
 	}
+}
+
+// coreStillAlive reports whether the last stopped core survived every
+// stop attempt (unprivileged Stop + helper stop-core). Guarded by
+// connMu at call sites, like lastCorePid.
+func (d *Daemon) coreStillAlive() bool {
+	if d.lastCorePid <= 0 {
+		return false
+	}
+	return processGone(d.lastCorePid) == errUnreachable
+}
+
+// removeCoreConfig deletes the rendered core.json (all server
+// credentials + clash secret) at rest once the tunnel is down; it is
+// rewritten on every connect. A crash can still leave it behind —
+// writeSecretFile keeps it 0600 in a 0700 dir meanwhile.
+func (d *Daemon) removeCoreConfig() {
+	_ = os.Remove(filepath.Join(d.dataDir, "core.json"))
 }
 
 // corePidPath is where the elevated helper reports the real core PID
@@ -904,17 +1069,33 @@ func (d *Daemon) disconnect(reason string) error {
 		d.stopMonitors()
 		d.stopCore()
 		d.cleanupApplied()
+		d.removeCoreConfig()
 		d.machine.Reset(reason)
+		if d.coreStillAlive() {
+			err := fmt.Errorf("core process %d is still running; the tunnel may still be up", d.lastCorePid)
+			d.log.Error("disconnect: %v", err)
+			return err
+		}
 		return nil
 	}
 	_ = d.machine.Transition(connection.StDisconnecting, reason)
 	d.stopMonitors()
 	d.stopCore()
 	d.cleanupApplied()
+	d.removeCoreConfig()
 	if h, err := dns.ResolverSnapshot(); err == nil && d.resolvHash != "" && h != d.resolvHash {
 		d.log.Warn("system resolver changed during session (before=%s after=%s)", d.resolvHash, h)
 	}
 	_ = d.machine.Transition(connection.StDisconnected, reason)
+	if d.coreStillAlive() {
+		// Never claim "disconnected" over a core that survived both
+		// the unprivileged stop and the helper (stale password):
+		// the TUN/routes may still be live. State is settled; the
+		// error is what the UI surfaces.
+		err := fmt.Errorf("core process %d is still running; the tunnel may still be up", d.lastCorePid)
+		d.log.Error("disconnect: %v", err)
+		return err
+	}
 	d.log.Info("disconnected")
 	return nil
 }
@@ -971,9 +1152,14 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 	}
 
 	_ = d.machine.Transition(connection.StInitializingTUN, "")
+	// Every failure path below runs cleanupApplied: reconnect/failover
+	// callers just return the error, so leaving an applied kill switch
+	// or TUN marker behind (core stopped, no monitors) would strand
+	// the host with egress blocked and nothing left to clean it up.
 	if st.TunEnabled {
 		if err := d.verifyTUN(); err != nil {
 			d.stopCore()
+			d.cleanupApplied()
 			_ = d.machine.Transition(connection.StError, err.Error())
 			return err
 		}
@@ -981,6 +1167,7 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 	_ = d.machine.Transition(connection.StApplyingRouting, "")
 	if err := d.verifyRouting(st.TunEnabled); err != nil {
 		d.stopCore()
+		d.cleanupApplied()
 		_ = d.machine.Transition(connection.StError, err.Error())
 		return err
 	}
@@ -990,6 +1177,7 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 		d.setApplied(true, false)
 		if err := d.applyKillSwitch(targets); err != nil {
 			d.stopCore()
+			d.cleanupApplied()
 			_ = d.machine.Transition(connection.StError, err.Error())
 			return fmt.Errorf("kill switch: %w", err)
 		}
@@ -1019,8 +1207,11 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 // daemon itself is privileged (tests, netns lab) the helper runs
 // directly; otherwise it goes through helperCommand (session sudo
 // password on Linux, UAC on Windows).
-func (d *Daemon) elevatedCoreCommand(cfgPath string) (bin string, args []string, stdin io.Reader, via string, err error) {
-	sb, _ := d.singBoxPath()
+// sb is the already-resolved, already-trusted core path from
+// startCore: re-resolving it here unlocked both raced settings
+// updates and could substitute a different binary between the trust
+// check and the elevated launch.
+func (d *Daemon) elevatedCoreCommand(sb, cfgPath string) (bin string, args []string, stdin io.Reader, via string, err error) {
 	coreArgs := []string{"run-core"}
 	// Windows helper stays parent of the core (no Exec equivalent)
 	// and reports the real core PID here so stopCore can end it via
@@ -1142,7 +1333,7 @@ func (d *Daemon) helperCommand(args []string) (bin string, full []string, stdin 
 	if verr != nil {
 		return "", nil, nil, verr
 	}
-	return "sudo", platform.SudoArgs(helper, args), d.auth.Stdin(), nil
+	return platform.SudoBin(), platform.SudoArgs(helper, args), d.auth.Stdin(), nil
 }
 
 // monSet is one generation of monitor loops.
@@ -1620,7 +1811,7 @@ func (d *Daemon) reconnectWith(serverID string) error {
 		return err
 	}
 	cfgPath := filepath.Join(d.dataDir, "core.json")
-	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
+	if err := writeSecretFile(cfgPath, cfgBytes); err != nil {
 		_ = d.machine.Transition(connection.StError, err.Error())
 		return err
 	}
@@ -1674,6 +1865,14 @@ func (d *Daemon) onNetworkChange() {
 		d.mu.Unlock()
 		d.connMu.Lock()
 		defer d.connMu.Unlock()
+		// The probes above ran for up to ~55s outside connMu: the user
+		// may have explicitly disconnected meanwhile. Re-check under
+		// the lock (as failover does) — reconnectLocked would happily
+		// resurrect a tunnel the user just turned off.
+		if !d.machine.Connected() {
+			d.log.Info("network change: standing down after probes, machine is %s", d.machine.State())
+			return
+		}
 		_ = d.machine.Transition(connection.StReconnecting, "network change")
 		d.reconnectLocked()
 	}
@@ -1818,6 +2017,7 @@ func (d *Daemon) registerHandlers() {
 // tunnel and exit from run(). Deferring by a moment lets this response
 // reach the UI before the socket closes.
 func (d *Daemon) hShutdown(json.RawMessage) (any, error) {
+	d.log.Info("daemon.shutdown received")
 	time.AfterFunc(150*time.Millisecond, d.requestShutdown)
 	return map[string]any{"ok": true}, nil
 }
@@ -1868,6 +2068,15 @@ func (d *Daemon) hAuthSet(p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	d.log.Info("auth: session password cached (sudo elevation unlocked for this session)")
+	// Boot-time stale-state reconciliation cannot succeed before a
+	// password exists (helperCommand hard-fails unauthenticated), so a
+	// daemon that restarted over a crashed run's applied kill switch /
+	// TUN marker retries the cleanup now that elevation is available.
+	// reconcileApplied serializes on connMu and only fires when a
+	// marker actually exists.
+	if !platform.IsWindows() {
+		go d.reconcileApplied()
+	}
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -1928,10 +2137,19 @@ func (d *Daemon) hUpdateSettings(p json.RawMessage) (any, error) {
 	}
 	s.Validate()
 	d.mu.Lock()
+	oldCore, oldHelper := d.settings.CorePath, d.settings.HelperPath
 	d.settings = s
 	d.mu.Unlock()
 	if err := d.store.Save(persistence.DocSettings, &s); err != nil {
 		return nil, err
+	}
+	// The cached session password is a deputy for whatever binary the
+	// settings name: changing corePath/helperPath (from any IPC client)
+	// must drop it, forcing a fresh user unlock before any elevated
+	// launch of a differently-named binary.
+	if (s.CorePath != oldCore || s.HelperPath != oldHelper) && d.auth.Has() {
+		d.auth.Clear()
+		d.log.Warn("core/helper binary paths changed; session elevation cleared (re-authentication required)")
 	}
 	return s, nil
 }
@@ -2012,6 +2230,9 @@ func (d *Daemon) hGetLogs(p json.RawMessage) (any, error) {
 
 func (d *Daemon) hClearLogs(p json.RawMessage) (any, error) {
 	d.log.Clear()
+	if d.logFile != nil {
+		d.logFile.clear()
+	}
 	return map[string]bool{"cleared": true}, nil
 }
 
@@ -2043,7 +2264,15 @@ func (d *Daemon) hListServers(p json.RawMessage) (any, error) {
 	if d.serverList == nil {
 		return []*servers.Server{}, nil
 	}
-	return d.serverList, nil
+	// Deep-copy: handlers run on their own goroutine and marshal after
+	// this lock is released; returning live pointers races concurrent
+	// health/latency mutations (torn reads under the race detector).
+	out := make([]*servers.Server, len(d.serverList))
+	for i, s := range d.serverList {
+		cp := *s
+		out[i] = &cp
+	}
+	return out, nil
 }
 
 func (d *Daemon) hSelectServer(p json.RawMessage) (any, error) {
@@ -2283,7 +2512,13 @@ func (d *Daemon) hListSubscriptions(p json.RawMessage) (any, error) {
 	if d.subs == nil {
 		return []*subscriptions.Subscription{}, nil
 	}
-	return d.subs, nil
+	// Copy-out like hListServers: marshaling happens after unlock.
+	out := make([]*subscriptions.Subscription, len(d.subs))
+	for i, s := range d.subs {
+		cp := *s
+		out[i] = &cp
+	}
+	return out, nil
 }
 
 // hEditSubscription updates subscription settings (rename, URL,

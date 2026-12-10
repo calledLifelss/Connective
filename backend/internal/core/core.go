@@ -42,6 +42,9 @@ type Manager struct {
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	done   chan error
+	// gen increments per Start; a stale generation's waiter must not
+	// mutate the current generation's status.
+	gen    int
 	status Status
 	Config Config
 }
@@ -110,17 +113,24 @@ func (m *Manager) Start() error {
 		return fmt.Errorf("core start %q: %w", m.Config.Binary, err)
 	}
 
+	done := make(chan error, 1)
 	m.mu.Lock()
 	m.cmd, m.cancel, m.status = cmd, cancel, StatusRunning
-	m.done = make(chan error, 1)
+	m.done = done
+	m.gen++
+	gen := m.gen
 	m.mu.Unlock()
 
 	go drainLogs(stdout, m.Config.OnLog)
 	go drainLogs(stderr, m.Config.OnLog)
 	go func() {
-		m.done <- cmd.Wait()
+		// Capture this generation's channel: evaluating m.done at
+		// send time (and reading it unlocked in Stop/Start) let a
+		// Stop->Start reuse deliver the OLD core's exit into the NEW
+		// generation's startup loop and clobber its status.
+		done <- cmd.Wait()
 		m.mu.Lock()
-		if m.status == StatusRunning {
+		if m.gen == gen && m.status == StatusRunning {
 			m.status = StatusFailed
 		}
 		m.mu.Unlock()
@@ -132,7 +142,7 @@ func (m *Manager) Start() error {
 			return nil
 		}
 		select {
-		case err := <-m.done:
+		case err := <-done:
 			m.kill()
 			return fmt.Errorf("core exited during startup: %v", err)
 		default:
@@ -152,18 +162,18 @@ func (m *Manager) Start() error {
 // and finishes privileged cleanup via the helper instead of wedging.
 func (m *Manager) Stop() error {
 	m.mu.Lock()
-	cmd, cancel := m.cmd, m.cancel
+	cmd, cancel, done := m.cmd, m.cancel, m.done
 	m.mu.Unlock()
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
 	_ = cmd.Process.Signal(terminatedSignal())
 	select {
-	case <-m.done:
+	case <-done:
 	case <-time.After(m.Config.ShutdownTimeout):
 		_ = cmd.Process.Kill()
 		select {
-		case <-m.done:
+		case <-done:
 		case <-time.After(5 * time.Second):
 			// Unreaped (e.g. EPERM on a root-owned core): the
 			// daemon-level stopCore() follows up via the
@@ -200,7 +210,7 @@ func (m *Manager) Restart() error {
 
 func (m *Manager) kill() {
 	m.mu.Lock()
-	cmd, cancel := m.cmd, m.cancel
+	cmd, cancel, done := m.cmd, m.cancel, m.done
 	m.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
@@ -208,9 +218,11 @@ func (m *Manager) kill() {
 	if cancel != nil {
 		cancel()
 	}
-	select {
-	case <-m.done:
-	case <-time.After(2 * time.Second):
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
 	}
 	m.mu.Lock()
 	m.cmd, m.cancel, m.status = nil, nil, StatusFailed

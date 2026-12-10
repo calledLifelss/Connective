@@ -118,6 +118,67 @@ func TestDeltaAssembleOverCurrent(t *testing.T) {
 	}
 }
 
+// Same-version reinstall must not anchor `previous` at the target
+// itself (Rollback would become a no-op reporting success), and a
+// rollback whose anchor equals current must refuse loudly. Successful
+// distinct-version activations prune superseded final-release trees
+// but keep current + anchor and any non-version directories.
+func TestSameVersionActivateKeepsAnchorAndPrunes(t *testing.T) {
+	root := t.TempDir()
+	in := &Installer{Root: root}
+	for _, v := range []string{"0.1.0", "0.2.0", "0.2.1"} {
+		dir, _ := in.VersionDir(v)
+		writeTree(t, dir, map[string]string{"connective": v})
+	}
+	// A manually-placed backup must survive pruning.
+	backup := filepath.Join(root, "versions", "6.0-frontend-backup-20261205")
+	writeTree(t, backup, map[string]string{"connective": "backup"})
+
+	if _, err := in.Activate("0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Activate("0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	// Reinstalling the current version keeps the 0.1.0 anchor.
+	prev, err := in.Activate("0.2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prev != "0.1.0" {
+		t.Fatalf("same-version reinstall prev = %q, want retained anchor 0.1.0", prev)
+	}
+	if got, _ := os.Readlink(filepath.Join(root, "previous")); filepath.Base(got) != "0.1.0" {
+		t.Fatalf("previous anchor = %q, want versions/0.1.0", got)
+	}
+	// Rollback to the retained anchor still works.
+	if back, err := in.Rollback(); err != nil || back != "0.1.0" {
+		t.Fatalf("rollback to retained anchor = %q, %v", back, err)
+	}
+	// Advance twice: 0.1.0 becomes neither current nor anchor and is
+	// pruned; the backup directory is untouched.
+	if _, err := in.Activate("0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Activate("0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "versions", "0.1.0")); !os.IsNotExist(err) {
+		t.Fatalf("superseded 0.1.0 tree must be pruned, stat err = %v", err)
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatalf("manual backup dir must survive pruning: %v", err)
+	}
+	// Anchor-equals-current refuses rollback instead of no-op success.
+	_ = os.Remove(filepath.Join(root, "previous"))
+	if err := os.Symlink(filepath.Join("versions", "0.2.1"), filepath.Join(root, "previous")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Rollback(); err == nil {
+		t.Fatal("rollback with anchor == current must refuse")
+	}
+}
+
 func TestDeltaZipSlipRejected(t *testing.T) {
 	root := t.TempDir()
 	in := &Installer{Root: root}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -67,12 +68,29 @@ func (a *SessionAuth) stdin() io.Reader {
 }
 
 // SudoArgs wraps a helper invocation for sudo -S:
-// `sudo -S -k -p ” helper args...` — password from stdin, empty
-// prompt (clean stderr), and -k so stale timestamps never substitute
-// for the cached password.
+// `sudo -S -p ” helper args...` — password from stdin, empty prompt
+// (clean stderr). Deliberately NO -k: helperCommand validates the
+// cached password immediately before (Validate, one PAM round-trip
+// with -k), so the real call either rides that fresh timestamp ticket
+// or falls back to the password on stdin — never a second PAM
+// authentication per helper call (a disconnect cleanup previously
+// burned ~6, courting faillock lockout with a stale password).
 func SudoArgs(helper string, args []string) []string {
-	out := []string{"-S", "-k", "-p", "", helper}
+	out := []string{"-S", "-p", "", helper}
 	return append(out, args...)
+}
+
+// SudoBin resolves the sudo binary by absolute path where possible:
+// a PATH-planted `sudo` in a user-writable dir would otherwise capture
+// the cached session password from stdin on every helper call.
+func SudoBin() string {
+	if _, err := os.Stat("/usr/bin/sudo"); err == nil {
+		return "/usr/bin/sudo"
+	}
+	if p, err := exec.LookPath("sudo"); err == nil {
+		return p
+	}
+	return "sudo"
 }
 
 // Set validates the password with `sudo -v` and caches it on success.
@@ -87,7 +105,7 @@ func (a *SessionAuth) Set(password string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sudo", "-S", "-k", "-p", "", "-v")
+	cmd := exec.CommandContext(ctx, SudoBin(), "-S", "-k", "-p", "", "-v")
 	cmd.Stdin = strings.NewReader(password + "\n")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -126,7 +144,7 @@ func (a *SessionAuth) Validate(ctx context.Context) error {
 	if !a.Has() {
 		return ErrAuthRequired
 	}
-	cmd := exec.CommandContext(ctx, "sudo", "-S", "-k", "-p", "", "-v")
+	cmd := exec.CommandContext(ctx, SudoBin(), "-S", "-k", "-p", "", "-v")
 	cmd.Stdin = a.stdin()
 	out, err := cmd.CombinedOutput()
 	if err != nil {

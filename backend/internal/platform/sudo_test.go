@@ -64,7 +64,7 @@ func TestSessionAuthStdinFormat(t *testing.T) {
 
 func TestSudoArgs(t *testing.T) {
 	got := SudoArgs("/opt/connective/connective-helper", []string{"tun-cleanup", "--if", "connective0"})
-	want := []string{"-S", "-k", "-p", "", "/opt/connective/connective-helper", "tun-cleanup", "--if", "connective0"}
+	want := []string{"-S", "-p", "", "/opt/connective/connective-helper", "tun-cleanup", "--if", "connective0"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

@@ -42,10 +42,16 @@ func run(args []string) error {
 // itself runs connective builds).
 var waitExit = waitForExit
 
-// launchAndCheck starts the new build and health-checks it, rolling
-// back on failure. Used with --launch (tests/future); production v1
-// lets the user start the app normally instead of launching a GUI
-// from a privileged process.
+// smokeCheck is the post-activation health check (stubbed in tests).
+// Production wires it to smokeCheckDaemon (see smoke_unix.go); the
+// --launch GUI path in launchAndCheck remains an explicit opt-in.
+var smokeCheck = smokeCheckDaemon
+
+// launchAndCheck starts the new GUI build and health-checks it,
+// rolling back on failure. Used only with the explicit --launch opt-in
+// (tests/future): production gates on the daemon smoke check
+// (smokeCheckDaemon) instead of launching a GUI from a privileged
+// process.
 func launchAndCheck(in *update.Installer, launch, version string) error {
 	ready := func() bool { return in.Current() == version }
 	pid := 0

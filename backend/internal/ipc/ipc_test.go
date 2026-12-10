@@ -73,6 +73,49 @@ func TestClientCountCallback(t *testing.T) {
 	}
 }
 
+// A second client must not supersede (kick) the first: probes and
+// scripted drivers connect alongside the UI. Regression: the old
+// supersede closed the UI's socket, and its disconnect then armed the
+// daemon's last-client self-shutdown.
+func TestSecondClientDoesNotKickFirst(t *testing.T) {
+	s, path := testServer(t)
+	c1, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for s.ClientCount() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	c2, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for s.ClientCount() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := s.ClientCount(); got != 2 {
+		t.Fatalf("ClientCount = %d, want 2 (both attached)", got)
+	}
+	// The first client still works after the second attached.
+	var out map[string]string
+	if err := c1.Call(MethodPing, nil, &out); err != nil {
+		t.Fatalf("first client kicked by second attach: %v", err)
+	}
+	if out["pong"] != "ok" {
+		t.Fatalf("bad pong: %v", out)
+	}
+	// And disconnecting one leaves the other (no zero-count flicker).
+	c2.Close()
+	time.Sleep(200 * time.Millisecond)
+	if got := s.ClientCount(); got != 1 {
+		t.Fatalf("ClientCount after one disconnect = %d, want 1", got)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	_, path := testServer(t)
 	c, err := Dial(path)

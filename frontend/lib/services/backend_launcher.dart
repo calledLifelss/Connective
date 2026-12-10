@@ -36,6 +36,18 @@ class BackendLauncher {
     return '$home/.local/share/connective/connectived.sock';
   }
 
+  /// Exists and (on POSIX) has an execute bit: a stale non-executable
+  /// `connectived` file must not shadow a working PATH binary.
+  static bool _isExecutableFile(File f) {
+    try {
+      if (!f.existsSync()) return false;
+      if (Platform.isWindows) return true;
+      return f.statSync().mode & 73 != 0; // any execute bit (0o111)
+    } catch (_) {
+      return false;
+    }
+  }
+
   static String _join(String a, String b) {
     final sep = Platform.pathSeparator;
     if (a.endsWith(sep)) return '$a$b';
@@ -67,9 +79,8 @@ class BackendLauncher {
         if (ver == null) continue;
         // Root = the directory holding versions/: pointer's grandparent
         // for the two-levels-up layout, exeDir for the flat layout.
-        final root = pointer.contains('..')
-            ? File(exeDir).parent.parent.path
-            : exeDir;
+        final root =
+            pointer.contains('..') ? File(exeDir).parent.parent.path : exeDir;
         for (final name in ['connectived.exe', 'connectived']) {
           final cand =
               '$root${Platform.pathSeparator}versions${Platform.pathSeparator}$ver${Platform.pathSeparator}$name';
@@ -92,11 +103,19 @@ class BackendLauncher {
       final exeDir = File(Platform.resolvedExecutable).parent.path;
       for (final name in ['connectived', 'connectived.exe']) {
         final f = File('$exeDir/$name');
-        if (f.existsSync()) return f.path;
+        if (_isExecutableFile(f)) return f.path;
       }
       final viaPointer = _backendViaCurrentTxt(exeDir);
       if (viaPointer != null) return viaPointer;
     } catch (_) {}
+    // Standard install root: covers a UI binary copied/symlinked away
+    // from its bundle (the daemon is not on PATH in the RPM layout).
+    for (final cand in [
+      '/opt/connective/current/connectived',
+      '/opt/connective/connectived',
+    ]) {
+      if (_isExecutableFile(File(cand))) return cand;
+    }
     try {
       final which = Process.runSync(
           Platform.isWindows ? 'where' : 'which', ['connectived']);
@@ -142,6 +161,49 @@ class BackendLauncher {
     }
   }
 
+  /// Linux identity check for a pid-file PID: the process exe (or, if
+  /// the exe link is unreadable, argv[0]) must BE connectived. A
+  /// substring match over the whole cmdline let a stale pid reused by
+  /// e.g. `vim .../connectived.log` qualify for SIGTERM/SIGKILL on the
+  /// cleanup path.
+  /// True when a path/name's basename is a connectived binary name.
+  /// Pure — unit-tested.
+  static bool daemonNameMatches(String pathOrName) {
+    final base = pathOrName.split('/').last.split('\\').last;
+    return base.contains('connectived');
+  }
+
+  static bool pidIsConnectivedLinux(int pid) {
+    try {
+      final exe = Link('/proc/$pid/exe').targetSync();
+      return daemonNameMatches(exe);
+    } catch (_) {
+      try {
+        final cmd = File('/proc/$pid/cmdline').readAsStringSync();
+        return daemonNameMatches(cmd.split('\x00').first);
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  /// True when [pid] currently exists (Linux /proc; Windows tasklist).
+  /// A zombie counts as dead: detached daemon children are never
+  /// reaped by Dart, so their /proc entry lingers after exit (visible
+  /// as `[connective] <defunct>` in ps) and would otherwise make every
+  /// quit poll wait out its full timeout.
+  static bool pidAlive(int pid) {
+    if (Platform.isWindows) return _pidIsConnectivedWindows(pid);
+    try {
+      if (!Directory('/proc/$pid').existsSync()) return false;
+      final stat = File('/proc/$pid/stat').readAsStringSync();
+      final state = stat.split(')').last.trim().split(' ').first;
+      return state != 'Z';
+    } catch (_) {
+      return Directory('/proc/$pid').existsSync();
+    }
+  }
+
   static Future<bool> socketAlive(String path) async {
     try {
       final s = await Socket.connect(
@@ -172,12 +234,7 @@ class BackendLauncher {
       if (Platform.isWindows) {
         if (!_pidIsConnectivedWindows(pid)) return null;
       } else {
-        try {
-          final cmd = File('/proc/$pid/cmdline').readAsStringSync();
-          if (!cmd.contains('connectived')) return null;
-        } catch (_) {
-          return null;
-        }
+        if (!pidIsConnectivedLinux(pid)) return null;
       }
       return pid;
     } catch (_) {
@@ -240,7 +297,7 @@ class BackendLauncher {
     if (await socketAlive(sock)) return true;
     // Stale endpoint from a crashed daemon: remove it so the fresh spawn
     // can bind, and never spawn a second daemon while one is alive.
-    _cleanupStaleEndpoint(sock);
+    await _cleanupStaleEndpoint(sock);
     final bin = resolveBackend(explicitPath);
     if (bin == null) return false;
     try {
@@ -258,17 +315,35 @@ class BackendLauncher {
 
   /// Remove a dead socket/pid pair left by a crashed daemon. A live
   /// daemon is never touched (socketAlive was checked by the caller).
-  void _cleanupStaleEndpoint(String sock) {
+  /// A still-running connectived with a dead socket is terminated AND
+  /// waited on (SIGKILL escalation if it ignores SIGTERM, identity
+  /// re-verified first) before the endpoint files are unlinked and a
+  /// replacement is spawned — unlinking under a live daemon let the
+  /// old process's exit cleanup delete the NEW daemon's endpoint.
+  Future<void> _cleanupStaleEndpoint(String sock) async {
+    int? pid;
     try {
-      final pid = _readDaemonPid();
-      if (pid != null) {
-        // A running connectived that owns this pid but whose socket is
-        // dead is broken; terminate it so we don't spawn a duplicate.
-        try {
-          Process.killPid(pid, ProcessSignal.sigterm);
-        } catch (_) {}
-      }
+      pid = _readDaemonPid();
     } catch (_) {}
+    if (pid != null) {
+      try {
+        Process.killPid(pid, ProcessSignal.sigterm);
+      } catch (_) {}
+      var alive = true;
+      for (var i = 0; i < 20 && alive; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        alive = pidAlive(pid);
+      }
+      if (alive && pidIsConnectivedLinux(pid)) {
+        try {
+          Process.killPid(pid, ProcessSignal.sigkill);
+        } catch (_) {}
+        for (var i = 0; i < 20 && alive; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          alive = pidAlive(pid);
+        }
+      }
+    }
     try {
       final s = File(sock);
       if (s.existsSync()) s.deleteSync();
@@ -301,18 +376,28 @@ class BackendLauncher {
       }
       return;
     }
+    // NOTE: awaiting exitCode here threw StateError immediately for
+    // detachedWithStdio children (the very reason the Windows branch
+    // avoids it), so the SIGKILL escalation below was dead code and a
+    // SIGTERM-ignoring owned daemon survived every quit. Poll the PID
+    // instead, re-verifying identity before SIGKILL.
+    final pid = c.pid;
     try {
-      // kill() without args sends SIGTERM on POSIX.
-      c.kill();
-      await c.exitCode.timeout(const Duration(seconds: 3),
-          onTimeout: () {
+      c.kill(); // SIGTERM on POSIX
+    } catch (_) {}
+    var alive = true;
+    for (var i = 0; i < 30 && alive; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      alive = pidAlive(pid);
+    }
+    if (alive && pidIsConnectivedLinux(pid)) {
+      try {
+        Process.killPid(pid, ProcessSignal.sigkill);
+      } catch (_) {
         try {
           c.kill(ProcessSignal.sigkill);
-        } catch (_) {
-          c.kill();
-        }
-        return c.exitCode;
-      });
-    } catch (_) {}
+        } catch (_) {}
+      }
+    }
   }
 }

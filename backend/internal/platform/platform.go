@@ -51,6 +51,12 @@ func DataDir() (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	// MkdirAll does not chmod a pre-existing dir: a data dir created
+	// looser by older tooling would leave credentials world-readable.
+	// The dir holds secrets (core.json, servers.json); enforce 0700.
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(dir, 0o700)
+	}
 	return dir, nil
 }
 
@@ -79,8 +85,18 @@ func DataDirFor(dir string) (string, error) {
 	return dir, nil
 }
 
-// SocketPath returns the daemon IPC socket path.
+// SocketPath returns the daemon IPC socket path. CONNECTIVE_SOCK
+// overrides it (the UI launcher honors the same variable — ignoring it
+// here made the UI poll a path the daemon never binds).
 func SocketPath() (string, error) {
+	if override := os.Getenv("CONNECTIVE_SOCK"); override != "" {
+		if dir := filepath.Dir(override); dir != "." && dir != "" {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return "", err
+			}
+		}
+		return override, nil
+	}
 	dir, err := DataDir()
 	if err != nil {
 		return "", err

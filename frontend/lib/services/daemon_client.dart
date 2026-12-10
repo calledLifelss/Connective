@@ -26,10 +26,15 @@ class DaemonClient extends BackendClient {
   static const _defaultTimeout = Duration(seconds: 10);
 
   Socket? _socket;
+  StreamSubscription<String>? _sub;
   final _pending = <String, Completer<Map<String, dynamic>?>>{};
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   int _nextId = 0;
   String _buffer = '';
+
+  /// A peer streaming without newlines must not grow the buffer (and
+  /// memory) without bound.
+  static const _maxBuffer = 4 * 1024 * 1024;
 
   /// Broadcast stream of daemon events (event.state, event.stats, …).
   @override
@@ -40,14 +45,27 @@ class DaemonClient extends BackendClient {
 
   @override
   Future<void> connect(String socketPath) async {
+    // Retire any previous socket first: overwriting _socket without
+    // destroying the old one interleaved two streams into one buffer.
+    _sub?.cancel();
+    _socket?.destroy();
+    _socket = null;
+    _buffer = '';
     final address = InternetAddress(socketPath, type: InternetAddressType.unix);
-    _socket = await Socket.connect(address, 0);
-    _socket!.listen(_onData,
-        onError: (_) => _drop(), onDone: () => _drop(), cancelOnError: true);
+    _socket =
+        await Socket.connect(address, 0).timeout(const Duration(seconds: 10));
+    // utf8.decoder is incremental: a multi-byte sequence split across
+    // TCP chunks is held until complete. Decoding each chunk on its
+    // own (allowMalformed) permanently mojibaked split characters —
+    // Persian/emoji server names and log lines are first-class here.
+    _sub = _socket!
+        .cast<List<int>>()
+        .transform(utf8.decoder)
+        .listen(_onText, onError: (_) => _drop(), onDone: () => _drop());
   }
 
-  void _onData(List<int> chunk) {
-    _buffer += utf8.decode(chunk, allowMalformed: true);
+  void _onText(String text) {
+    _buffer += text;
     var idx = _buffer.indexOf('\n');
     while (idx >= 0) {
       final line = _buffer.substring(0, idx);
@@ -55,6 +73,7 @@ class DaemonClient extends BackendClient {
       _onFrame(line);
       idx = _buffer.indexOf('\n');
     }
+    if (_buffer.length > _maxBuffer) _drop();
   }
 
   void _onFrame(String line) {
@@ -76,8 +95,7 @@ class DaemonClient extends BackendClient {
   /// One request/response round trip. Returns the decoded payload
   /// (Map or List) or null. Throws on daemon-side errors.
   @override
-  Future<dynamic> call(String method,
-      [Map<String, dynamic>? payload]) {
+  Future<dynamic> call(String method, [Map<String, dynamic>? payload]) {
     final socket = _socket;
     if (socket == null) throw StateError('not connected to daemon');
     final id = '${++_nextId}';
@@ -105,12 +123,21 @@ class DaemonClient extends BackendClient {
   }
 
   void _drop() {
+    _sub?.cancel();
+    _sub = null;
     _socket?.destroy();
     _socket = null;
+    _buffer = '';
     for (final c in _pending.values) {
       if (!c.isCompleted) c.completeError(StateError('daemon gone'));
     }
     _pending.clear();
+    // Signal the death on the event stream: listeners (AppStore) mark
+    // the backend dead instead of showing a frozen "connected" state
+    // over a corpse. Broadcast errors are dropped when nobody listens,
+    // and the subscription survives (cancelOnError stays false), so a
+    // later reconnect on this same client resumes event delivery.
+    if (!_events.isClosed) _events.addError(StateError('daemon gone'));
   }
 
   /// Drop the socket but keep the client reusable (see reconnect).
