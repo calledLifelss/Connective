@@ -30,6 +30,7 @@ func (r OsRunner) Run(ctx context.Context, name string, args ...string) (string,
 	tctx, cancel := context.WithTimeout(ctx, r.timeout())
 	defer cancel()
 	cmd := exec.CommandContext(tctx, name, args...)
+	ApplyHideWindow(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

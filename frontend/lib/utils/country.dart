@@ -19,9 +19,41 @@ import '../theme/connective_theme.dart';
 /// 3. Otherwise unknown → neutral placeholder icon, never a wrong flag.
 ///
 /// No external geolocation is performed; results are memoized in-memory.
+/// ISO code from a leading regional-indicator flag pair
+/// (🇩🇪 → "de"), or null when the name doesn't start with one.
+String? flagEmojiCodeOf(String raw) {
+  final runes = raw.runes.toList();
+  if (runes.length < 2) return null;
+  bool isRI(int r) => r >= 0x1F1E6 && r <= 0x1F1FF;
+  if (!isRI(runes[0]) || !isRI(runes[1])) return null;
+  final a = String.fromCharCode(runes[0] - 0x1F1E6 + 0x61);
+  final b = String.fromCharCode(runes[1] - 0x1F1E6 + 0x61);
+  return '$a$b';
+}
+
+/// The name with a leading flag-emoji pair (and following spaces)
+/// removed, for rows that render the bundled flag asset instead.
+/// Other emoji markers (⭐ ♾️) are kept verbatim.
+String stripLeadingFlag(String raw) {
+  final runes = raw.runes.toList();
+  if (runes.length < 2) return raw;
+  bool isRI(int r) => r >= 0x1F1E6 && r <= 0x1F1FF;
+  if (!isRI(runes[0]) || !isRI(runes[1])) return raw;
+  var i = 2;
+  while (i < runes.length && runes[i] == 0x20) {
+    i++;
+  }
+  return String.fromCharCodes(runes.skip(i));
+}
+
 String? countryCodeOf({required String country, required String displayName}) {
   final key = '${country.toLowerCase()}\u0000${displayName.toLowerCase()}';
   return _cache.putIfAbsent(key, () {
+    // A flag emoji in the name is exact metadata — it wins over
+    // keyword heuristics (bundled PNG renders identically everywhere,
+    // unlike OS emoji on Windows which drops regional indicators).
+    final emojiCode = flagEmojiCodeOf(displayName) ?? flagEmojiCodeOf(country);
+    if (emojiCode != null && _kNames.containsKey(emojiCode)) return emojiCode;
     final explicit = country.trim();
     if (explicit.isNotEmpty) {
       // Explicit metadata wins; if we cannot map it, return null rather

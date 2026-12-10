@@ -34,6 +34,11 @@ type Config struct {
 	// Stdin, when set, is the child's stdin. The elevated launch path
 	// uses it to hand the session sudo password to `sudo -S`.
 	Stdin io.Reader
+	// HideWindow suppresses the child's console window (Windows
+	// CREATE_NO_WINDOW). The elevated launch path goes through a
+	// PowerShell UAC wrapper whose console would otherwise flash on
+	// the desktop for the whole session.
+	HideWindow bool
 }
 
 // Manager supervises at most one core process at a time.
@@ -94,6 +99,9 @@ func (m *Manager) Start() error {
 	cmd := exec.CommandContext(ctx, m.Config.Binary, m.Config.Args...)
 	if attr := deathSignal(); attr != nil {
 		cmd.SysProcAttr = attr
+	}
+	if m.Config.HideWindow {
+		applyHideWindow(cmd)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

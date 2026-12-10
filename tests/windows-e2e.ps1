@@ -13,7 +13,7 @@
   Results: console + C:\connective-e2e\results.jsonl (one JSON per
   step), exit code = number of failed steps (capped). Deterministic
   and offline: traffic assertions loop through two local sing-box
-  Shadowsocks servers and a local subscription file — no internet
+  Shadowsocks servers and a local subscription file - no internet
   egress required except the kill-switch negative probe (which is
   EXPECTED to fail/timeout).
 #>
@@ -39,7 +39,7 @@ function Add-Result([string]$Step, [string]$Status, [string]$Detail) {
     $line = @{ step = $Step; status = $Status; detail = $Detail } | ConvertTo-Json -Compress
     $line | Out-File -FilePath $ResultsFile -Append -Encoding ascii
     $color = if ($Status -eq 'pass') { 'Green' } elseif ($Status -eq 'fail') { 'Red' } else { 'Yellow' }
-    Write-Host "[$Status] $Step — $Detail" -ForegroundColor $color
+    Write-Host "[$Status] $Step - $Detail" -ForegroundColor $color
     if ($Status -eq 'fail') { $script:Failures++ }
 }
 
@@ -166,7 +166,7 @@ Step 'seed-loopback-servers' {
     } -ArgumentList $script:SubPort, $subBody
     $script:SubJob = $job
     Start-Sleep -Seconds 1
-    if (-not (Invoke-Probe 'subscriptions.add' (@{ name = 'Lab'; url = "http://127.0.0.1:$($script:SubPort)/sub" | ConvertTo-Json -Compress))) {
+    if (-not (Invoke-Probe 'subscriptions.add' (@{ name = 'Lab'; url = "http://127.0.0.1:$($script:SubPort)/sub" } | ConvertTo-Json -Compress))) {
         throw 'subscriptions.add returned nothing'
     }
     Invoke-Probe 'subscriptions.update' '{"id":""}' | Out-Null
@@ -275,7 +275,7 @@ Step 'tun-traffic' {
         if ($LASTEXITCODE -ne 0 -or $out -ne '200') { throw "external fetch via TUN failed (curl $LASTEXITCODE http=$out)" }
         Add-Result 'tun-traffic-external' 'pass' 'https://www.example.com 200 through TUN'
     } else {
-        Add-Result 'tun-traffic-external' 'skip' 'guest has no direct egress — internet fetch not applicable'
+        Add-Result 'tun-traffic-external' 'skip' 'guest has no direct egress - internet fetch not applicable'
     }
     # Stats must account the tunnel traffic (clash totals move).
     Start-Sleep -Seconds 2
@@ -425,7 +425,7 @@ Step 'helper-guards' {
     # stop-core on a gone PID = success.
     & $helper stop-core --pid 999999 *> $null
     if ($LASTEXITCODE -ne 0) { throw "stop-core on gone pid failed ($LASTEXITCODE)" }
-    # stop-core must REFUSE a live non-core process (ping) — the
+    # stop-core must REFUSE a live non-core process (ping) - the
     # PID-reuse safety property, exercised for real.
     $ping = Start-Process -FilePath 'ping.exe' -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
     try {
@@ -476,7 +476,7 @@ Step 'sysproxy-state' {
     if ([int]$reg.ProxyEnable -eq 1 -and $reg.ProxyServer) {
         Add-Result 'sysproxy-state' 'pass' "system proxy programmed: $detail"
     } else {
-        Add-Result 'sysproxy-state' 'gap' "no system-proxy programming ($detail) — known unwired feature (no Linux backend either)"
+        Add-Result 'sysproxy-state' 'gap' "no system-proxy programming ($detail) - known unwired feature (no Linux backend either)"
     }
     # 'gap' is not counted as failure by Add-Result (only 'fail' is).
 }

@@ -53,7 +53,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "removedata"; Description: "Remove user data (%LOCALAPPDATA%\Connective: subscriptions, servers, settings)"; GroupDescription: "Uninstall options:"; Flags: unchecked
+; NOTE: no "removedata" task — WizardIsTaskSelected is illegal during
+; uninstall (runtime error 4:94). User-data removal is asked via a
+; confirmation prompt in CurUninstallStepChanged below instead.
 
 [Files]
 ; Versioned tree. Everything under versions\<ver> is immutable at runtime;
@@ -86,15 +88,27 @@ begin
     Result := False;
 end;
 
-{ Optional user-data wipe on uninstall. Default: preserved. }
+{ Optional user-data wipe on uninstall. Default: preserved. Silent
+  uninstalls never delete (automation owns the decision) — the prompt
+  only appears in interactive uninstalls. (WizardIsTaskSelected must
+  NOT be called here: it raises "Internal error ... during Uninstall".) }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
+  RemoveData: Boolean;
 begin
-  if (CurUninstallStep = usPostUninstall) and WizardIsTaskSelected('removedata') then
+  if CurUninstallStep = usPostUninstall then
   begin
-    DataDir := ExpandConstant('{localappdata}\') + DataDirName;
-    if DirExists(DataDir) then
-      DelTree(DataDir, True, True, True);
+    RemoveData := False;
+    if not WizardSilent then
+      RemoveData := (MsgBox('Also remove your Connective user data?' + #13#10 +
+        '(subscriptions, servers, settings in %LOCALAPPDATA%\Connective)',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES);
+    if RemoveData then
+    begin
+      DataDir := ExpandConstant('{localappdata}\') + DataDirName;
+      if DirExists(DataDir) then
+        DelTree(DataDir, True, True, True);
+    end;
   end;
 end;

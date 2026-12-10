@@ -3,14 +3,18 @@ import 'package:flutter/material.dart';
 import '../models/connection_state.dart';
 import '../models/server.dart';
 import '../state/app_store.dart';
+import '../utils/country.dart';
 import '../theme/connective_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/honey.dart' show HoneyDialog;
 import 'server_dialogs.dart';
 
-/// One server row: [radio] [name verbatim] ... [latency] [health dot]
-/// [favorite on hover] [chevron]. No drawn flag asset — the stored
-/// name carries its own flag emoji. Expanding reveals details/actions.
+/// One server row: [radio] [flag asset] [name] ... [latency] [health
+/// dot] [favorite on hover] [chevron]. The flag is the bundled PNG
+/// asset (identical pixels on every OS — Windows drops regional-
+/// indicator emoji glyphs entirely); the leading flag emoji is
+/// stripped from the text so it never renders twice. Expanding
+/// reveals details/actions.
 class ServerRow extends StatefulWidget {
   final AppStore store;
   final Server server;
@@ -110,17 +114,24 @@ class _ServerRowState extends State<ServerRow> {
                                   ? store.selectServer('auto')
                                   : store.selectServer(server.id),
                             ),
-                            const SizedBox(width: ConnectiveTheme.s12),
+                            const SizedBox(width: ConnectiveTheme.s8),
+                            CountryFlag(
+                              code: countryCodeOf(
+                                country: server.country,
+                                displayName: server.rawName,
+                              ),
+                            ),
+                            const SizedBox(width: ConnectiveTheme.s8),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  // Full stored name verbatim (flag
-                                  // emoji/⭐/♾️ included, never
-                                  // truncated); no drawn flag asset.
+                                  // Stored name with the leading flag
+                                  // emoji swapped for the asset above
+                                  // (⭐/♾️ markers stay verbatim).
                                   ServerNameText(
-                                    server.rawName,
+                                    stripLeadingFlag(server.rawName),
                                     style: t.rowTitle.copyWith(
                                       color: t.textPrimary,
                                     ),

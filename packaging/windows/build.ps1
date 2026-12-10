@@ -26,6 +26,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Everything below is also captured to build.log next to this script
+# (the console window closes when the build ends/fails).
+try { Start-Transcript -Path (Join-Path $PSScriptRoot 'build.log') -Force | Out-Null } catch {}
+# Windows PowerShell 5.1 defaults can refuse modern TLS handshakes.
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
 function Say([string]$m) { Write-Host "== $m" -ForegroundColor Cyan; Write-Host "" }
 function Fail([string]$m) { Write-Host "FAILED: $m" -ForegroundColor Red; throw $m }
 
@@ -53,10 +59,24 @@ function Download([string]$Url, [string]$Out) {
 
 # ---------------------------------------------------------------- git (flutter needs it)
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Say 'git not found — installing via winget'
-    winget install -e --id Git.Git --silent --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) { Fail 'git install failed — install Git for Windows manually: https://git-scm.com/download/win' }
-    $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
+    Say 'git not found — trying winget, then portable MinGit'
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        winget install -e --id Git.Git --silent --accept-source-agreements --accept-package-agreements
+        $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        # Portable fallback (no admin, no winget): MinGit latest.
+        $mingitZip = Join-Path $Tools 'mingit.zip'
+        Download 'https://github.com/git-for-windows/git/releases/latest/download/MinGit-64-bit.zip' $mingitZip
+        $mingitDir = Join-Path $Tools 'mingit'
+        New-Item -ItemType Directory -Force -Path $mingitDir | Out-Null
+        tar -xf $mingitZip -C $mingitDir
+        if ($LASTEXITCODE -ne 0) { Fail 'MinGit extract failed' }
+        Ensure-OnPath (Join-Path $mingitDir 'cmd')
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Fail 'git unavailable — install Git for Windows manually (https://git-scm.com/download/win), then re-run build.bat'
+    }
 }
 
 # ---------------------------------------------------------------- Go

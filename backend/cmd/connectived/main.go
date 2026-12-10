@@ -789,7 +789,10 @@ func (d *Daemon) startCore(cfgPath, clashSecret string) (*core.Manager, int, err
 			Binary: bin, Args: args,
 			StartupTimeout: 20 * time.Second, ShutdownTimeout: 5 * time.Second,
 			Ready: ready, Stdin: stdin,
-			OnLog: func(l string) { d.logCoreLine(l) },
+			// Windows: the PowerShell UAC wrapper + helper + core
+			// chain must not flash console windows on the desktop.
+			HideWindow: platform.IsWindows(),
+			OnLog:      func(l string) { d.logCoreLine(l) },
 		})
 	} else {
 		mgr = core.New(core.Config{
@@ -930,8 +933,20 @@ func (d *Daemon) ensureCoreGone(pid int) {
 		return
 	}
 	d.log.Warn("core pid %d survives unprivileged stop, using helper", pid)
-	if err := d.runHelper("stop-core", "--pid", fmt.Sprint(pid)); err != nil {
-		d.log.Error("helper stop-core pid %d: %v", pid, err)
+	// One retry: a single declined/flubbed UAC prompt (Windows) or a
+	// transient helper failure must not orphan the elevated core —
+	// an orphan holds the mixed port + TUN adapter and every later
+	// connect fails on bind/route verification until reboot.
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := d.runHelper("stop-core", "--pid", fmt.Sprint(pid)); err != nil {
+			d.log.Error("helper stop-core pid %d (attempt %d): %v", pid, attempt, err)
+			if attempt == 1 {
+				time.Sleep(500 * time.Millisecond)
+				continue
+			}
+			return
+		}
+		return
 	}
 }
 
@@ -1274,6 +1289,9 @@ func (d *Daemon) runHelper(args ...string) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, bin, full...)
+	// The PowerShell UAC wrapper must not flash a console window on
+	// the desktop for every privileged action.
+	platform.ApplyHideWindow(cmd)
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
@@ -1288,6 +1306,13 @@ func (d *Daemon) runHelper(args ...string) error {
 		if stdin != nil && platform.BadPasswordOutput(string(out)) {
 			d.auth.Clear()
 			return platform.ErrAuthRequired
+		}
+		if strings.TrimSpace(string(out)) == "" {
+			// No output at all usually means the elevation layer
+			// itself failed (UAC prompt declined / never approved),
+			// not the helper — say so instead of logging an empty
+			// mystery failure.
+			return fmt.Errorf("helper %v: no output (elevation prompt declined?): %w", args, err)
 		}
 		return fmt.Errorf("helper %v: %s: %w", args, string(out), err)
 	}
