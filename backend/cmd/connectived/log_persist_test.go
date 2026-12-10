@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -27,13 +28,16 @@ func TestDaemonLogFileRoundTrip(t *testing.T) {
 	if got[0].Message != "daemon started" || got[1].Message != "core: ERROR boom" {
 		t.Fatalf("round trip wrong: %+v", got)
 	}
-	// Secrets must not sit world-readable on disk.
-	fi, err := os.Stat(f.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("log file perm = %o, want 600", fi.Mode().Perm())
+	// Secrets must not sit world-readable on disk. (Windows reports
+	// 0666-ish perms regardless of create mode, so this is POSIX-only.)
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("log file perm = %o, want 600", fi.Mode().Perm())
+		}
 	}
 	// A crash mid-append leaves a partial last line: skipped, not fatal.
 	fh, err := os.OpenFile(f.path, os.O_APPEND|os.O_WRONLY, 0o600)

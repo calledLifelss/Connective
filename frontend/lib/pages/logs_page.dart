@@ -105,12 +105,6 @@ class _LogsPageState extends State<LogsPage> {
                     _LevelDropdown(store: store, labels: _levelLabels),
                     const SizedBox(width: ConnectiveTheme.s8),
                     CIconButton(
-                      icon: Icons.refresh_rounded,
-                      tooltip: 'Refresh logs',
-                      onPressed: store.refreshLogs,
-                    ),
-                    const SizedBox(width: ConnectiveTheme.s4),
-                    CIconButton(
                       icon: Icons.copy_rounded,
                       tooltip: 'Copy visible',
                       onPressed: () => _copy(entries),

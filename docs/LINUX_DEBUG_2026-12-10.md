@@ -41,8 +41,10 @@ Fixes:
   config now sets sing-box log level `warn`, so routine per-connection
   lines are never emitted into the ring at all.
 - Frontend: `refreshLogs()` pulls the full ring (`n=2000`), the Logs
-  page refreshes on open, on every sidebar revisit, and via a new
-  refresh button; live `event.log` appends cover the rest.
+  page refreshes on open and on every sidebar revisit; live
+  `event.log` appends cover the rest. (A manual refresh button was
+  tried and removed the same day: it pixel-differed the design
+  goldens, and open/revisit refresh covers the need.)
 - Bonus: the Logs page no longer rebuilds on unrelated store events
   (stats ticks), and the app shell no longer rebuilds the whole tree
   per store notification (see §3, F2).
@@ -213,8 +215,9 @@ above; all are now closed.
 - **Windows updater parity:** the daemon smoke check is Unix-only;
   Windows keeps the explicit `--launch` path (socket-path length makes
   a naive smoke false-fail valid trees).
-- **Golden recapture** for the Logs toolbar (refresh button) must be
-  done in the CI/lab font environment, not on this host.
+- **Golden recapture** must be done in the CI/lab font environment,
+  not on this host (the refresh-button change was reverted instead;
+  see §1).
 
 ## 6. Bottom line
 
