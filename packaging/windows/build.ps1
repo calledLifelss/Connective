@@ -154,7 +154,16 @@ function Test-Toolchain($root) {
     $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.*\x64\rc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     return ($null -ne $cl -and $null -ne $sdk)
 }
-$hasToolchain = Test-Toolchain $vsRoot
+function Test-InstallerBusy {
+    # The bootstrapper often returns while its setup engine keeps
+    # installing in the background (observed live): cl.exe and the
+    # SDK can appear minutes before the instance is registered, and
+    # flutter then fails with "installation is incomplete". Treat a
+    # running VS installer as "toolchain not ready yet".
+    $p = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @('setup', 'vs_setup_bootstrapper', 'vs_installer', 'vs_setup') }
+    return ($null -ne $p)
+}
+$hasToolchain = (Test-Toolchain $vsRoot) -and -not (Test-InstallerBusy)
 if (-not $hasToolchain) {
     # Direct bootstrapper invocation (no winget --override quoting,
     # which PowerShell mangles into a workload-less interactive
@@ -192,14 +201,18 @@ if (-not $hasToolchain) {
         # vs_installer modify may return while the engine keeps
         # installing in the background, so poll for the completed
         # toolchain instead of checking once (up to 45 minutes).
+        # Toolchain files appearing is not enough: also wait for the
+        # installer processes to exit so the instance registration
+        # flutter relies on ("installation is incomplete" until then)
+        # has completed.
         for ($i = 0; $i -lt 180; $i++) {
             Start-Sleep -Seconds 15
-            if (Test-Toolchain $installRoot) { break }
+            if ((Test-Toolchain $installRoot) -and -not (Test-InstallerBusy)) { break }
             Say "waiting for C++ tools install... ($i)"
         }
         $vcvars = Join-Path $installRoot 'VC\Auxiliary\Build\vcvars64.bat'
     }
-    if (-not $vcvars -or -not (Test-Path $vcvars) -or -not (Test-Toolchain $installRoot)) { Fail 'VS Build Tools install reported success but the C++ toolchain (vcvars64.bat / cl.exe / Windows SDK) is missing - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
+    if (-not $vcvars -or -not (Test-Path $vcvars) -or -not (Test-Toolchain $installRoot) -or (Test-InstallerBusy)) { Fail 'VS Build Tools install reported success but the C++ toolchain (vcvars64.bat / cl.exe / Windows SDK) is missing or the installer is still running - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
 }
 Write-Host "MSVC: $vcvars"
 
