@@ -37,6 +37,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   final Color _accentHover;
   final Color _accentPressed;
   final Color _accentTint;
+  final Color _accentBorder;
   final Color _onAccent;
   final Color _success;
   final Color _successTint;
@@ -69,6 +70,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     required Color accentHover,
     required Color accentPressed,
     required Color accentTint,
+    required Color accentBorder,
     required Color onAccent,
     required Color success,
     required Color successTint,
@@ -99,6 +101,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         _accentHover = accentHover,
         _accentPressed = accentPressed,
         _accentTint = accentTint,
+        _accentBorder = accentBorder,
         _onAccent = onAccent,
         _success = success,
         _successTint = successTint,
@@ -117,74 +120,111 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
 
   /// Soft light theme — Direction-B canvas.
   factory ConnectiveTheme.light() {
-    return const ConnectiveTheme._(
-      bg: Color(0xFFF5F6F8), // canvas
-      sidebar: Color(0xFFEEF0F3),
-      surface: Color(0xFFFFFFFF),
-      surfaceHover: Color(0xFFF6F7F9),
-      surfacePressed: Color(0xFFEEF0F3),
-      surfaceSelected: Color(0xFFEEF0F3),
-      border: Color(0xFFE4E7EC), // hairline
-      divider: Color(0xFFE4E7EC), // hairline
-      textPrimary: Color(0xFF101828),
-      textSecondary: Color(0xFF667085),
-      textTertiary: Color(0xFF98A1B0),
-      accent: Color(0xFF2F6FEB),
-      accentHover: Color(0xFF2A63D4),
-      accentPressed: Color(0xFF2458BC),
-      accentTint: Color(0xFFE8F0FD),
-      onAccent: Color(0xFFFFFFFF),
-      success: Color(0xFF1F9D61),
-      successTint: Color(0xFFE4F4EC),
-      warning: Color(0xFFB7791F),
-      warningTint: Color(0xFFFBF1DC),
-      warningBorder: Color(0xFFF0DDB0),
-      danger: Color(0xFFD92D20),
-      dangerTint: Color(0xFFFBE8E8),
-      neutralChip: Color(0xFFEEF0F3), // surfaceMuted
-      favorite: Color(0xFFE0A526),
-      chartDown: Color(0xFF2F6FEB),
-      chartUp: Color(0xFF0E9F8E),
-      scrim: Color(0x66000000),
-      switchOff: Color(0xFFC9CED6),
-      switchKnob: Color(0xFFFFFFFF),
+    return ConnectiveTheme._make(
+      bg: const Color(0xFFF5F6F8),
+      surface: const Color(0xFFFFFFFF),
+      border: const Color(0xFFE4E6EB),
+      textPrimary: const Color(0xFF14171F),
+      textSecondary: const Color(0xFF5B6270),
+      textTertiary: const Color(0xFF8A91A0),
+      accent: const Color(0xFF2F6FEB),
+      accentHover: const Color(0xFF2A63D4),
+      accentPressed: const Color(0xFF2458BC),
+      success: const Color(0xFF1F9D63),
+      warning: const Color(0xFFC98A0B),
+      danger: const Color(0xFFD64545),
+      chartUp: const Color(0xFF0E9F8E),
+      favorite: const Color(0xFFE0A526),
+      scrimAlpha: 0.40,
     );
   }
 
   /// Soft dark theme — Direction-B graphite.
   factory ConnectiveTheme.dark() {
-    return const ConnectiveTheme._(
-      bg: Color(0xFF0F1115), // canvas
-      sidebar: Color(0xFF171A20),
-      surface: Color(0xFF171A20),
-      surfaceHover: Color(0xFF20242C),
-      surfacePressed: Color(0xFF262A33),
-      surfaceSelected: Color(0xFF20242C),
-      border: Color(0xFF262A33), // hairline
-      divider: Color(0xFF262A33), // hairline
-      textPrimary: Color(0xFFE6E8EC),
-      textSecondary: Color(0xFF98A1B0),
-      textTertiary: Color(0xFF6B7480),
-      accent: Color(0xFF2F6FEB),
-      accentHover: Color(0xFF4A82F0),
-      accentPressed: Color(0xFF2458BC),
-      accentTint: Color(0xFF1F2D4A),
-      onAccent: Color(0xFFFFFFFF),
-      success: Color(0xFF3DBE84),
-      successTint: Color(0xFF1A2E25),
-      warning: Color(0xFFE0A94A),
-      warningTint: Color(0xFF33291A),
-      warningBorder: Color(0xFF4A3B20),
-      danger: Color(0xFFF97066),
-      dangerTint: Color(0xFF35201F),
-      neutralChip: Color(0xFF20242C), // surfaceMuted
-      favorite: Color(0xFFE0A94A),
-      chartDown: Color(0xFF5B8DEF),
-      chartUp: Color(0xFF3CC3B0),
-      scrim: Color(0x8C000000),
-      switchOff: Color(0xFF3A404A),
-      switchKnob: Color(0xFFF5F6F8),
+    return ConnectiveTheme._make(
+      bg: const Color(0xFF0E1014),
+      surface: const Color(0xFF151821),
+      border: const Color(0xFF232733),
+      textPrimary: const Color(0xFFE8EAF0),
+      textSecondary: const Color(0xFFA3AABA),
+      textTertiary: const Color(0xFF7C8497),
+      accent: const Color(0xFF4C86F0),
+      accentHover: const Color(0xFF6398F3),
+      accentPressed: const Color(0xFF3D73D6),
+      success: _lift(const Color(0xFF1F9D63), 0.10),
+      warning: _lift(const Color(0xFFC98A0B), 0.10),
+      danger: _lift(const Color(0xFFD64545), 0.10),
+      chartUp: _lift(const Color(0xFF0E9F8E), 0.10),
+      favorite: _lift(const Color(0xFFE0A526), 0.10),
+      scrimAlpha: 0.55,
     );
+  }
+
+  /// Builds a palette from base colours only. Every tint, hover/pressed
+  /// surface and muted chip is *derived* from those bases (accent at ~8%
+  /// over surface for accentTint, status at ~10% for status tints, accent
+  /// at ~40% for accentBorder), so light and dark are the same token
+  /// class with the same derivation rules, not two hand-tuned copies.
+  static ConnectiveTheme _make({
+    required Color bg,
+    required Color surface,
+    required Color border,
+    required Color textPrimary,
+    required Color textSecondary,
+    required Color textTertiary,
+    required Color accent,
+    required Color accentHover,
+    required Color accentPressed,
+    required Color success,
+    required Color warning,
+    required Color danger,
+    required Color chartUp,
+    required Color favorite,
+    required double scrimAlpha,
+  }) {
+    Color blend(Color fg, double alpha) =>
+        Color.alphaBlend(fg.withValues(alpha: alpha), surface);
+    return ConnectiveTheme._(
+      bg: bg,
+      sidebar: Color.alphaBlend(textPrimary.withValues(alpha: 0.045), bg),
+      surface: surface,
+      surfaceHover: blend(textPrimary, 0.04),
+      surfacePressed: blend(textPrimary, 0.08),
+      surfaceSelected: blend(textPrimary, 0.06),
+      border: border,
+      divider: border,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      textTertiary: textTertiary,
+      accent: accent,
+      accentHover: accentHover,
+      accentPressed: accentPressed,
+      accentTint: blend(accent, 0.08),
+      accentBorder: accent.withValues(alpha: 0.40),
+      onAccent: const Color(0xFFFFFFFF),
+      success: success,
+      successTint: blend(success, 0.10),
+      warning: warning,
+      warningTint: blend(warning, 0.10),
+      warningBorder: blend(warning, 0.32),
+      danger: danger,
+      dangerTint: blend(danger, 0.10),
+      neutralChip: blend(textPrimary, 0.07),
+      favorite: favorite,
+      chartDown: accent,
+      chartUp: chartUp,
+      scrim: Color.fromRGBO(0, 0, 0, scrimAlpha),
+      switchOff: blend(textPrimary, 0.20),
+      switchKnob: surface,
+    );
+  }
+
+  /// Lightens a colour by [amount] of HSL lightness (dark status lifting).
+  static Color _lift(Color c, double amount) {
+    final hsl = HSLColor.fromColor(c);
+    return hsl
+        .withLightness((hsl.lightness + amount).clamp(0.0, 1.0))
+        .toColor();
   }
 
   // ---------------------------------------------------------------------------
@@ -284,7 +324,11 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double logTimeWidth = 64;
   static const double tagPadV = s4;
   static const double tagPadH = s8;
-  static const double latencyWidth = 56;
+  static const double latencyWidth = 64;
+  static const double numericFieldWidth = 96;
+  static const double statusDotSize = 8;
+  static const double logLevelWidth = 52;
+  static const double logRowPadV = 6;
   static const double detailLabelWidth = 96;
   static const int maxServerNameLines = 2;
 
@@ -319,23 +363,30 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double sidebarWidth = 208;
   static const double contentMaxWidth = 840;
   static const double pagePadH = 24;
-  static const double pagePadTop = 20;
+  static const double pagePadTop = 24;
 
   // ---------------------------------------------------------------------------
   // Typography (spec section 1)
   // ---------------------------------------------------------------------------
 
-  static const String _textFamily = 'Adwaita Sans';
+  static const String _textFamily = 'Red Hat Text';
   static const List<String> _textFallback = <String>[
+    'Adwaita Sans',
     'Cantarell',
-    'Red Hat Text',
     'Vazirmatn',
     // Server names carry ⭐ / ♾️ markers that must draw on Linux and in
     // headless goldens; the colour-emoji face supplies those glyphs.
     'Noto Color Emoji',
   ];
   static const String _monoFamily = 'JetBrains Mono';
-  static const List<String> _monoFallback = <String>['Adwaita Mono'];
+  static const List<String> _monoFallback = <String>[
+    'Adwaita Mono',
+    // Log lines quote server names verbatim (emoji markers included):
+    // JetBrains Mono has no emoji, so fall back for those glyphs rather
+    // than stripping anything from the text.
+    'Noto Color Emoji',
+    'Vazirmatn',
+  ];
 
   TextStyle _style({
     required double size,
@@ -367,10 +418,11 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   /// Direction-B screen title (20 / w600).
   TextStyle get title => pageTitle;
 
+  /// Tiny section label: 11px, secondary, sentence case (not uppercase).
   TextStyle get sectionLabel => _style(
-        size: 12,
+        size: 11,
         weight: FontWeight.w600,
-        height: 16 / 12,
+        height: 14 / 11,
         color: _textSecondary,
       );
 
@@ -431,18 +483,20 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         tabular: true,
       );
 
+  /// Numeric stats: 20 semibold with tabular figures.
   TextStyle get statValue => _style(
-        size: 18,
+        size: 20,
         weight: FontWeight.w600,
-        height: 24 / 18,
+        height: 24 / 20,
         color: _textPrimary,
         tabular: true,
       );
 
+  /// Card title (e.g. the connection status): 14 semibold.
   TextStyle get statusTitle => _style(
-        size: 18,
+        size: 14,
         weight: FontWeight.w600,
-        height: 24 / 18,
+        height: 18 / 14,
         color: _textPrimary,
       );
 
@@ -495,6 +549,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     Color? accentHover,
     Color? accentPressed,
     Color? accentTint,
+    Color? accentBorder,
     Color? onAccent,
     Color? success,
     Color? successTint,
@@ -527,6 +582,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       accentHover: accentHover ?? _accentHover,
       accentPressed: accentPressed ?? _accentPressed,
       accentTint: accentTint ?? _accentTint,
+      accentBorder: accentBorder ?? _accentBorder,
       onAccent: onAccent ?? _onAccent,
       success: success ?? _success,
       successTint: successTint ?? _successTint,
@@ -565,6 +621,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       accentHover: Color.lerp(_accentHover, other._accentHover, t)!,
       accentPressed: Color.lerp(_accentPressed, other._accentPressed, t)!,
       accentTint: Color.lerp(_accentTint, other._accentTint, t)!,
+      accentBorder: Color.lerp(_accentBorder, other._accentBorder, t)!,
       onAccent: Color.lerp(_onAccent, other._onAccent, t)!,
       success: Color.lerp(_success, other._success, t)!,
       successTint: Color.lerp(_successTint, other._successTint, t)!,
@@ -1086,27 +1143,27 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // ---------------------------------------------------------------------------
 
   // Legacy surfaces — re-pointed at the Direction-B dark values.
-  static const Color background = Color(0xFF0F1115);
-  static const Color surface = Color(0xFF171A20);
-  static const Color surfaceElevated = Color(0xFF20242C);
-  static const Color surfaceHigh = Color(0xFF262A33);
-  static const Color border = Color(0xFF262A33);
-  static const Color borderSubtle = Color(0xFF262A33);
+  static const Color background = Color(0xFF0E1014);
+  static const Color surface = Color(0xFF151821);
+  static const Color surfaceElevated = Color(0xFF1D2029);
+  static const Color surfaceHigh = Color(0xFF262932);
+  static const Color border = Color(0xFF232733);
+  static const Color borderSubtle = Color(0xFF232733);
 
   // Legacy type colours.
-  static const Color textPrimary = Color(0xFFE6E8EC);
-  static const Color textSecondary = Color(0xFF98A1B0);
-  static const Color textMuted = Color(0xFF6B7480);
+  static const Color textPrimary = Color(0xFFE8EAF0);
+  static const Color textSecondary = Color(0xFFA3AABA);
+  static const Color textMuted = Color(0xFF7C8497);
 
-  // Legacy accent and status colours.
-  static const Color accent = Color(0xFF2F6FEB);
-  static const Color accentHover = Color(0xFF4A82F0);
-  static const Color accentDim = Color(0xFF1F2D4A);
+  // Legacy accent and status colours (dark bases from _make above).
+  static const Color accent = Color(0xFF4C86F0);
+  static const Color accentHover = Color(0xFF6398F3);
+  static const Color accentDim = Color(0xFF192132);
   static const Color onAccent = Color(0xFFFFFFFF);
-  static const Color success = Color(0xFF3DBE84);
-  static const Color warning = Color(0xFFE0A94A);
-  static const Color danger = Color(0xFFF97066);
-  static const Color info = Color(0xFF5B8DEF);
+  static const Color success = Color(0xFF27C87E);
+  static const Color warning = Color(0xFFF2A915);
+  static const Color danger = Color(0xFFDF6F6F);
+  static const Color info = Color(0xFF4C86F0);
 
   // Legacy aliases kept so call sites don't churn.
   static const Color surface2 = surfaceElevated;
@@ -1173,6 +1230,9 @@ extension ConnectiveThemeTokens on ConnectiveTheme {
   Color get accentHover => _accentHover;
   Color get accentPressed => _accentPressed;
   Color get accentTint => _accentTint;
+
+  /// Accent at ~40% alpha: the 1px border for selected/inset highlights.
+  Color get accentBorder => _accentBorder;
   Color get onAccent => _onAccent;
   Color get success => _success;
   Color get successTint => _successTint;
@@ -1189,8 +1249,9 @@ extension ConnectiveThemeTokens on ConnectiveTheme {
   Color get switchOff => _switchOff;
   Color get switchKnob => _switchKnob;
 
-  /// Keyboard focus ring: accent at 45% alpha (spec section 1).
-  Color get focusRing => _accent.withValues(alpha: 0.45);
+  /// Keyboard focus ring: 2px accent at 60% alpha (focus only, never
+  /// used for the selected state).
+  Color get focusRing => _accent.withValues(alpha: 0.60);
 
 }
 
@@ -1219,15 +1280,15 @@ class ConnectiveMotion {
   static const Duration connectingRing = Duration(milliseconds: 1100);
   static const Duration ripple = Duration(milliseconds: 500);
   static const Duration failureCrossFade = Duration(milliseconds: 200);
-  static const Duration statusSwitch = Duration(milliseconds: 160);
+  static const Duration statusSwitch = Duration(milliseconds: 150);
   static const Duration chipColor = Duration(milliseconds: 200);
 
   // Stats, chart and screens.
   static const Duration statTween = Duration(milliseconds: 400);
-  static const Duration chartGlide = Duration(milliseconds: 1000);
+  static const Duration chartGlide = Duration(milliseconds: 200);
   static const Duration chartPeak = Duration(milliseconds: 300);
-  static const Duration pageEnter = Duration(milliseconds: 200);
-  static const Duration pageExit = Duration(milliseconds: 100);
+  static const Duration pageEnter = Duration(milliseconds: 120);
+  static const Duration pageExit = Duration(milliseconds: 120);
   static const Duration sidebarPill = Duration(milliseconds: 200);
 
   // Lists and selection.
@@ -1241,21 +1302,21 @@ class ConnectiveMotion {
   static const Duration helperSwitch = Duration(milliseconds: 150);
 
   // Groups, dialogs and controls.
-  static const Duration expand = Duration(milliseconds: 200);
-  static const Duration expandChildren = Duration(milliseconds: 160);
+  static const Duration expand = Duration(milliseconds: 160);
+  static const Duration expandChildren = Duration(milliseconds: 120);
   static const Duration expandDelay = Duration(milliseconds: 40);
-  static const Duration chevron = Duration(milliseconds: 180);
+  static const Duration chevron = Duration(milliseconds: 160);
   static const Duration quota = Duration(milliseconds: 400);
   static const Duration refresh = Duration(milliseconds: 800);
   static const Duration dialogScrim = Duration(milliseconds: 150);
-  static const Duration dialogEnter = Duration(milliseconds: 200);
+  static const Duration dialogEnter = Duration(milliseconds: 140);
   static const Duration dialogExit = Duration(milliseconds: 120);
   static const Duration validation = Duration(milliseconds: 150);
-  static const Duration switchThumb = Duration(milliseconds: 160);
+  static const Duration switchThumb = Duration(milliseconds: 150);
   static const Duration checkbox = Duration(milliseconds: 120);
 
   // Banners, sticky bar, updates, logs and chrome.
-  static const Duration bannerExpand = Duration(milliseconds: 220);
+  static const Duration bannerExpand = Duration(milliseconds: 160);
   static const Duration bannerFade = Duration(milliseconds: 160);
   static const Duration stickyBar = Duration(milliseconds: 160);
   static const Duration updateSwitch = Duration(milliseconds: 150);
@@ -1290,7 +1351,7 @@ class ConnectiveMotion {
   static const double listRise = 8;
   static const double statusSlide = 4;
   static const double dialogScale = 0.97;
-  static const double dialogSlide = 8;
+  static const double dialogSlide = 4;
   static const double powerPressScale = 0.97;
   static const double rippleScale = 1.3;
   static const double connectedChipScale = 0.92;
