@@ -1264,12 +1264,9 @@ class ConnectiveMotion {
   static const Duration base = Duration(milliseconds: 180);
   static const Duration slow = Duration(milliseconds: 240);
 
-  static const Curve standard = Cubic(0.2, 0.0, 0.0, 1.0);
+  static const Curve standard = Curves.easeOutCubic;
   static const Curve enter = Cubic(0.05, 0.7, 0.1, 1.0);
   static const Curve exit = Cubic(0.3, 0.0, 0.8, 0.15);
-
-  static const SpringDescription spring =
-      SpringDescription(mass: 1, stiffness: 500, damping: 44.7);
 
   // Power button and status.
   static const Duration press = Duration(milliseconds: 90);

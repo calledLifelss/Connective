@@ -2,11 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/connective_theme.dart';
-import '../utils/country.dart';
 
 // ---------------------------------------------------------------------------
 // Shared design-system widgets (spec section 1).
@@ -58,20 +56,19 @@ const double _fieldPadH = 12;
 const double _fieldIcon = 16;
 const double _focusBorderWidth = 1.5;
 
-const double _flagW = 22;
-const double _flagH = 15;
-const double _flagRadius = 3;
-const double _flagIcon = 14;
-const double _flagBorderInset = 0.5;
-const double _flagBorderAlpha = 0.12;
+// No drawn-flag metrics: server names are shown verbatim (flag emoji
+// included) and no separate flag asset is drawn next to them, so the
+// flag appears exactly once — the one already in the stored name.
 
 /// Renders a server name exactly as the daemon supplied it.
 ///
 /// This is the ONE widget for every place a server name appears (list rows,
 /// the connection card, sidebar, sticky bar, dialogs, notifications). It:
 ///
-/// * never truncates — [softWrap] on, no line cap, no ellipsis/fade/clip;
-/// * applies Unicode isolates when the name contains right-to-left text so
+/// * never truncates and never strips anything — [softWrap] on, no line
+///   cap, no ellipsis/fade/clip, and the full stored string (flag emoji,
+///   ⭐, ♾️) is rendered verbatim;
+/// * wraps each right-to-left run in Unicode directional isolates so
 ///   mixed Latin/Persian names keep their parentheses and word order;
 /// * inherits the theme's fallback chain (Vazirmatn + Noto Color Emoji) so
 ///   Persian and the ⭐/♾️ markers draw at the same weight and size.
@@ -90,10 +87,44 @@ class ServerNameText extends StatelessWidget {
   static const String _fsi = '\u2068'; // first-strong isolate
   static const String _pdi = '\u2069'; // pop directional isolate
 
-  /// The exact string handed to [Text]. Tests can use this to locate the
-  /// rendered name after stripping the bidi controls.
-  static String renderString(String raw) =>
-      _containsRtl(raw) ? '$_fsi$raw$_pdi' : raw;
+  /// The exact string handed to [Text]. RTL runs (Persian/Arabic words,
+  /// including the spaces between them) are wrapped in isolates; every
+  /// other character — flag emoji and ⭐/♾️ markers included — is passed
+  /// through untouched. Tests can use this to locate the rendered name.
+  static String renderString(String raw) {
+    if (!_containsRtl(raw)) return raw;
+    final runes = raw.runes.toList();
+    bool isRunRune(int i) {
+      final r = runes[i];
+      if (_isRtl(r)) return true;
+      // A space between two RTL words belongs to the RTL run; a space
+      // before LTR text ends it (so following parentheses stay LTR).
+      if (r == 0x20) {
+        for (var j = i + 1; j < runes.length; j++) {
+          if (runes[j] == 0x20) continue;
+          return _isRtl(runes[j]);
+        }
+      }
+      if (r == 0x200C) return i > 0 && _isRtl(runes[i - 1]); // ZWNJ
+      return false;
+    }
+
+    final out = StringBuffer();
+    var inRtl = false;
+    for (var i = 0; i < runes.length; i++) {
+      final rtl = isRunRune(i);
+      if (rtl && !inRtl) {
+        out.write(_fsi);
+        inRtl = true;
+      } else if (!rtl && inRtl) {
+        out.write(_pdi);
+        inRtl = false;
+      }
+      out.writeCharCode(runes[i]);
+    }
+    if (inRtl) out.write(_pdi);
+    return out.toString();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -192,11 +223,7 @@ Future<T?> showConnectiveDialog<T>({
                         0,
                         ConnectiveMotion.dialogSlide * (1 - shown),
                       ),
-                      child: Transform.scale(
-                        scale: ConnectiveMotion.dialogScale +
-                            (1 - ConnectiveMotion.dialogScale) * shown,
-                        child: child,
-                      ),
+                      child: child,
                     ),
                   ),
                 ),
@@ -221,10 +248,7 @@ Future<T?> showConnectiveDialog<T>({
                       0,
                       ConnectiveMotion.dialogSlide * hidden,
                     ),
-                    child: Transform.scale(
-                      scale: 1 - (1 - ConnectiveMotion.dialogScale) * hidden,
-                      child: child,
-                    ),
+                    child: child,
                   ),
                 ),
               ),
@@ -236,7 +260,7 @@ Future<T?> showConnectiveDialog<T>({
   );
 }
 
-/// Fade + 4px vertical slide used for status text swaps.
+/// Fade-only swap used for status text/dot colour changes (no slide).
 class CStatusSwap extends StatelessWidget {
   final Widget child;
 
@@ -246,73 +270,13 @@ class CStatusSwap extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
       duration: ConnectiveMotion.dur(context, ConnectiveMotion.statusSwitch),
-      switchInCurve: ConnectiveMotion.enter,
-      switchOutCurve: ConnectiveMotion.exit,
-      transitionBuilder: (child, animation) {
-        return FadeTransition(
-          opacity: animation,
-          child: AnimatedBuilder(
-            animation: animation,
-            child: child,
-            builder: (context, child) => Transform.translate(
-              offset: Offset(
-                0,
-                ConnectiveMotion.statusSlide * (1 - animation.value),
-              ),
-              child: child,
-            ),
-          ),
-        );
-      },
+      switchInCurve: ConnectiveMotion.standard,
+      switchOutCurve: ConnectiveMotion.standard,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: child,
+      ),
       child: child,
-    );
-  }
-}
-
-/// One staggered list row, driven by a single page-level controller.
-///
-/// Only the first ten rows animate; later rows appear instantly. The
-/// controller runs once on first data arrival, so scrolling, live updates
-/// and re-sorts never replay the entrance.
-class CStaggeredItem extends StatelessWidget {
-  final Animation<double> animation;
-  final int index;
-  final Widget child;
-
-  const CStaggeredItem({
-    super.key,
-    required this.animation,
-    required this.index,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (index >= 10) return child;
-    final total = ConnectiveMotion.listEntrance.inMilliseconds.toDouble();
-    final row = ConnectiveMotion.listRow.inMilliseconds.toDouble();
-    final stagger = ConnectiveMotion.listStagger.inMilliseconds.toDouble();
-    final start = ((index * stagger) / total).clamp(0.0, 1.0);
-    final end = (((index * stagger) + row) / total).clamp(0.0, 1.0);
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Interval(start, end, curve: ConnectiveMotion.enter),
-    );
-    return AnimatedBuilder(
-      animation: curved,
-      child: child,
-      builder: (context, child) {
-        return Opacity(
-          opacity: curved.value.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(
-              0,
-              ConnectiveMotion.listRise * (1 - curved.value),
-            ),
-            child: child,
-          ),
-        );
-      },
     );
   }
 }
@@ -671,7 +635,7 @@ class _CRowState extends State<CRow> {
     );
 
     return CFocusRing(
-      radius: ConnectiveTheme.rSm,
+      radius: ConnectiveTheme.rMd,
       enabled: active && widget.onTap != null,
       onActivate: active ? widget.onTap : null,
       child: Semantics(
@@ -690,14 +654,32 @@ class _CRowState extends State<CRow> {
               behavior: HitTestBehavior.opaque,
               onTap: active ? widget.onTap : null,
               child: AnimatedContainer(
-                duration: ConnectiveMotion.dur(context, _hoverDuration),
+                duration:
+                    ConnectiveMotion.dur(context, ConnectiveMotion.selection),
                 curve: ConnectiveMotion.standard,
                 constraints: BoxConstraints(
                   minHeight: widget.caption == null
                       ? _rowMinHeight
                       : _rowMinHeightWithCaption,
                 ),
-                color: background,
+                // Selected: inset (4px from the card edge) accentTint
+                // box with a 1px accent border and 10px radius.
+                // Unselected: plain surface, full-width hover only.
+                margin: widget.selected
+                    ? const EdgeInsets.all(ConnectiveTheme.s4)
+                    : EdgeInsets.zero,
+                decoration: BoxDecoration(
+                  color: background,
+                  borderRadius: widget.selected
+                      ? BorderRadius.circular(ConnectiveTheme.rMd)
+                      : BorderRadius.zero,
+                  border: Border.all(
+                    color: widget.selected
+                        ? t.accentBorder
+                        : ConnectiveTheme.transparent,
+                    width: ConnectiveTheme.borderWidth,
+                  ),
+                ),
                 child: content,
               ),
             ),
@@ -779,7 +761,7 @@ class CSwitch extends StatelessWidget {
   }
 }
 
-/// Segmented control with a critically damped spring thumb.
+/// Segmented control; the thumb slides 150ms easeOutCubic (no spring).
 class CSegmentedItem<T> {
   final T value;
   final String label;
@@ -820,8 +802,9 @@ class _CSegmentedState<T> extends State<CSegmented<T>>
   @override
   void initState() {
     super.initState();
-    _thumb = AnimationController.unbounded(
+    _thumb = AnimationController(
       vsync: this,
+      duration: ConnectiveMotion.selection,
       value: _targetIndex.toDouble(),
     );
   }
@@ -831,7 +814,7 @@ class _CSegmentedState<T> extends State<CSegmented<T>>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value ||
         oldWidget.items.length != widget.items.length) {
-      _springTo(_targetIndex.toDouble());
+      _goTo(_targetIndex.toDouble());
     }
   }
 
@@ -843,19 +826,17 @@ class _CSegmentedState<T> extends State<CSegmented<T>>
     }
   }
 
-  void _springTo(double target) {
+  /// Slides the thumb over 150ms easeOutCubic — no spring, no bounce.
+  void _goTo(double target) {
     final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     if (reduce || (_thumb.value - target).abs() < 0.001) {
       _thumb.value = target;
       return;
     }
-    _thumb.animateWith(
-      SpringSimulation(
-        ConnectiveMotion.spring,
-        _thumb.value,
-        target,
-        _thumb.velocity,
-      ),
+    _thumb.animateTo(
+      target,
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.selection),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -1234,12 +1215,16 @@ class _CButtonState extends State<CButton> {
   }
 }
 
-/// Square icon button. 32×32 by default, 18px glyph, flat hover.
+/// Square icon button, at least 32×32, flat hover. Three treatments:
+/// plain (transparent), [ghost] (hairline border, no fill — the toolbar
+/// standard), and [tinted] (accent-filled — reserved for the single
+/// primary "+" action). Always pass a [tooltip] for icon-only buttons.
 class CIconButton extends StatefulWidget {
   final IconData icon;
   final VoidCallback? onPressed;
   final String? tooltip;
   final bool tinted;
+  final bool ghost;
   final Color? iconColor;
   final double size;
 
@@ -1249,6 +1234,7 @@ class CIconButton extends StatefulWidget {
     required this.onPressed,
     this.tooltip,
     this.tinted = false,
+    this.ghost = false,
     this.iconColor,
     this.size = 32,
   });
@@ -1264,14 +1250,19 @@ class _CIconButtonState extends State<CIconButton> {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     final enabled = widget.onPressed != null;
-    final color =
-        widget.iconColor ?? (widget.tinted ? t.accent : t.textSecondary);
-    final background = widget.tinted
-        ? t.accentTint
+    final effectiveSize = widget.size < 32 ? 32.0 : widget.size;
+    final accentFilled = widget.tinted && !widget.ghost;
+    final color = widget.iconColor ??
+        (accentFilled
+            ? t.onAccent
+            : (_hover && enabled ? t.textPrimary : t.textSecondary));
+    final background = accentFilled
+        ? (_hover && enabled ? t.accentHover : t.accent)
         : (_hover && enabled ? t.surfaceHover : ConnectiveTheme.transparent);
+    final borderColor = widget.ghost ? t.border : ConnectiveTheme.transparent;
 
     final button = CFocusRing(
-      radius: ConnectiveTheme.rSm,
+      radius: ConnectiveTheme.rMd,
       enabled: enabled,
       onActivate: enabled ? widget.onPressed : null,
       child: Semantics(
@@ -1291,12 +1282,16 @@ class _CIconButtonState extends State<CIconButton> {
               child: AnimatedContainer(
                 duration: ConnectiveMotion.dur(context, _hoverDuration),
                 curve: ConnectiveMotion.standard,
-                width: widget.size,
-                height: widget.size,
+                width: effectiveSize,
+                height: effectiveSize,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: background,
-                  borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
+                  borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
+                  border: Border.all(
+                    color: borderColor,
+                    width: ConnectiveTheme.borderWidth,
+                  ),
                 ),
                 child: Icon(
                   widget.icon,
@@ -1312,6 +1307,218 @@ class _CIconButtonState extends State<CIconButton> {
 
     if (widget.tooltip == null) return button;
     return Tooltip(message: widget.tooltip!, child: button);
+  }
+}
+
+/// The one page scaffold used by every desktop page (Dashboard, Routing,
+/// Settings, Logs): a centred column, max width 840, 24px horizontal and
+/// top padding, page title at the top-left of the column. Pages supply
+/// their scrollable/flexible body as [child]; horizontal framing lives
+/// only here. [showTitle] exists for the Android embedding of Logs,
+/// where the app bar already carries the title.
+class CPageScaffold extends StatelessWidget {
+  final String title;
+  final Widget child;
+  final bool showTitle;
+
+  const CPageScaffold({
+    super.key,
+    required this.title,
+    required this.child,
+    this.showTitle = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        ConnectiveTheme.pagePadH,
+        ConnectiveTheme.pagePadTop,
+        ConnectiveTheme.pagePadH,
+        0,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints:
+              const BoxConstraints(maxWidth: ConnectiveTheme.contentMaxWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showTitle) ...[
+                Text(title, style: t.pageTitle),
+                const SizedBox(height: ConnectiveTheme.s16),
+              ],
+              Expanded(child: child),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small round status dot (8px by default). Colour cross-fades over
+/// 150ms. With [pulse] it breathes at 2s opacity — used ONLY for the
+/// transient "Connecting" state, never in steady states, and never when
+/// the platform requests reduced motion.
+class CStatusDot extends StatefulWidget {
+  final Color color;
+  final double size;
+  final bool pulse;
+  final String? label;
+
+  const CStatusDot({
+    super.key,
+    required this.color,
+    this.size = ConnectiveTheme.statusDotSize,
+    this.pulse = false,
+    this.label,
+  });
+
+  @override
+  State<CStatusDot> createState() => _CStatusDotState();
+}
+
+class _CStatusDotState extends State<CStatusDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse;
+  late final Animation<double> _pulseCurve;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: ConnectiveMotion.logPulse,
+    );
+    _pulseCurve = CurvedAnimation(
+      parent: _pulse,
+      curve: ConnectiveMotion.logPulseCurve,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(covariant CStatusDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pulse != widget.pulse) _syncPulse();
+  }
+
+  void _syncPulse() {
+    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (widget.pulse && !reduce) {
+      if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
+    } else if (_pulse.isAnimating) {
+      _pulse.stop();
+      _pulse.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = AnimatedContainer(
+      duration: ConnectiveMotion.dur(context, ConnectiveMotion.selection),
+      curve: ConnectiveMotion.standard,
+      width: widget.size,
+      height: widget.size,
+      decoration: BoxDecoration(
+        color: widget.color,
+        shape: BoxShape.circle,
+      ),
+    );
+    final pulsing = widget.pulse &&
+        !(MediaQuery.maybeOf(context)?.disableAnimations ?? false);
+    final child = pulsing
+        ? AnimatedBuilder(
+            animation: _pulseCurve,
+            builder: (context, child) => Opacity(
+              opacity: 0.45 + 0.55 * _pulseCurve.value,
+              child: child,
+            ),
+            child: dot,
+          )
+        : dot;
+    if (widget.label == null) return child;
+    return Semantics(label: widget.label, child: child);
+  }
+}
+
+/// The one compact field for numeric settings (MTU, ports, intervals…)
+/// and mono path fields: 36 high, hairline border, 10px radius, optional
+/// unit suffix inside the field on the right in textTertiary. Callers
+/// size it (numeric fields are fixed at [ConnectiveTheme.numericFieldWidth]).
+class CCompactField extends StatelessWidget {
+  final String initialValue;
+  final String? suffixText;
+  final TextAlign textAlign;
+  final TextInputType? keyboardType;
+  final ValueChanged<String>? onSubmitted;
+  final bool mono;
+  final bool readOnly;
+  final bool enabled;
+  final VoidCallback? onTap;
+  final Key? fieldKey;
+
+  const CCompactField({
+    super.key,
+    required this.initialValue,
+    this.suffixText,
+    this.textAlign = TextAlign.start,
+    this.keyboardType,
+    this.onSubmitted,
+    this.mono = false,
+    this.readOnly = false,
+    this.enabled = true,
+    this.onTap,
+    this.fieldKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return SizedBox(
+      height: ConnectiveTheme.s36,
+      child: CFocusRingScope(
+        radius: ConnectiveTheme.rMd,
+        child: TextFormField(
+          key: fieldKey ?? ValueKey(initialValue),
+          initialValue: initialValue,
+          keyboardType: keyboardType,
+          textAlign: textAlign,
+          readOnly: readOnly,
+          enabled: enabled,
+          onTap: onTap,
+          cursorColor: t.accent,
+          style: mono ? t.logText : t.body.copyWith(color: t.textPrimary),
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: ConnectiveTheme.s12,
+              vertical: ConnectiveTheme.s9,
+            ),
+            constraints: const BoxConstraints(
+              minHeight: ConnectiveTheme.s36,
+              maxHeight: ConnectiveTheme.s36,
+            ),
+            suffixText: suffixText,
+            suffixStyle: t.caption.copyWith(color: t.textTertiary),
+          ),
+          onFieldSubmitted: onSubmitted,
+        ),
+      ),
+    );
   }
 }
 
@@ -1491,73 +1698,6 @@ class _CFieldState extends State<CField> {
     );
     if (widget.width == null) return field;
     return SizedBox(width: widget.width, child: field);
-  }
-}
-
-/// Flag for an ISO-2 country code, with the shared neutral fallback.
-class CFlag extends StatelessWidget {
-  final String? countryCode;
-
-  const CFlag({super.key, required this.countryCode});
-
-  Widget _fallback(ConnectiveTheme t) {
-    return Container(
-      width: _flagW,
-      height: _flagW,
-      decoration: BoxDecoration(
-        color: t.neutralChip,
-        shape: BoxShape.circle,
-      ),
-      alignment: Alignment.center,
-      child: Icon(
-        Icons.public,
-        size: _flagIcon,
-        color: t.textSecondary,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    final path = flagAssetOf(countryCode?.toLowerCase());
-    if (path == null) return _fallback(t);
-    return SizedBox(
-      width: _flagW,
-      height: _flagH,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(_flagRadius),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset(
-              path,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Icon(
-                Icons.public,
-                size: _flagIcon,
-                color: t.textSecondary,
-              ),
-            ),
-            IgnorePointer(
-              child: Padding(
-                padding: const EdgeInsets.all(_flagBorderInset),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(_flagRadius),
-                    border: Border.all(
-                      color: ConnectiveTheme.photoBorder
-                          .withValues(alpha: _flagBorderAlpha),
-                      width: ConnectiveTheme.borderWidth,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 
@@ -1968,9 +2108,8 @@ class HealthBadge extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: compact
-                    ? ConnectiveTheme.fs10_5
-                    : ConnectiveTheme.fs11,
+                fontSize:
+                    compact ? ConnectiveTheme.fs10_5 : ConnectiveTheme.fs11,
                 fontWeight: FontWeight.w600,
                 color: c,
               ),
@@ -1983,8 +2122,9 @@ class HealthBadge extends StatelessWidget {
 }
 
 /// Functional dual-series traffic graph: two smooth lines, three gridlines,
-/// y-axis peak labels, four time labels, a hover readout and a bottom-right
-/// legend. Every mark carries meaning; nothing is decorative.
+/// y-axis peak labels, four time labels and a hover readout. There is
+/// deliberately no legend: the Down/Up stat icons above the chart use
+/// the same colours as the lines.
 class TrafficGraph extends StatefulWidget {
   final List<double> down;
   final List<double> up;
@@ -2018,7 +2158,6 @@ const double _chartHeight = 150;
 const double _chartAxisWidth = 56;
 const double _chartAxisGap = ConnectiveTheme.s8;
 const double _chartLabelSize = 11;
-const double _chartDot = 6;
 
 class _TrafficGraphState extends State<TrafficGraph>
     with SingleTickerProviderStateMixin {
@@ -2083,12 +2222,22 @@ class _TrafficGraphState extends State<TrafficGraph>
   }
 
   static double _nicePeak(double peak) {
-    // Headroom so spikes are not flat-topped (D7).
+    // Autoscale to the visible window's max with 20% headroom, floored
+    // at 100 KB/s so a quiet KB/s trickle still reads on a sane axis
+    // (and the axis never tops out at a fixed 5 MB/s).
     final target = peak * 1.2;
-    if (target <= 1024) return 1024;
+    if (target <= 102400) return 102400;
     const steps = <double>[
-      1024, 2048, 5120, 10240, 20480, 51200, 102400, 204800, 512000,
-      1048576, 2097152, 5242880, 10485760, 20971520, 52428800, 104857600
+      102400,
+      204800,
+      512000,
+      1048576,
+      2097152,
+      5242880,
+      10485760,
+      20971520,
+      52428800,
+      104857600
     ];
     for (final s in steps) {
       if (target <= s) return s;
@@ -2168,15 +2317,6 @@ class _TrafficGraphState extends State<TrafficGraph>
                 ],
               ),
             ],
-            const SizedBox(height: ConnectiveTheme.s4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                _ChartLegendDot(color: t.chartDown, label: 'Download'),
-                const SizedBox(width: ConnectiveTheme.s12),
-                _ChartLegendDot(color: t.chartUp, label: 'Upload'),
-              ],
-            ),
           ],
         ),
       ),
@@ -2285,7 +2425,8 @@ class _TrafficGraphState extends State<TrafficGraph>
       left: left,
       top: ConnectiveTheme.s4,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: ConnectiveTheme.chartTooltipMaxWidth),
+        constraints: const BoxConstraints(
+            maxWidth: ConnectiveTheme.chartTooltipMaxWidth),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: t.surface,
@@ -2325,9 +2466,11 @@ class _TrafficGraphState extends State<TrafficGraph>
     // across the real sample window and only show a label when it differs
     // from the previous one to avoid identical stamps.
     String labelAt(int slot) {
-      final index = ((times.length - 1) * slot / 3).round().clamp(0, times.length - 1);
+      final index =
+          ((times.length - 1) * slot / 3).round().clamp(0, times.length - 1);
       return _clock(times[index]);
     }
+
     final labels = <String>[for (var i = 0; i < 4; i++) labelAt(i)];
     // de-dup adjacent identical labels (can happen with low-res samples)
     for (var i = 1; i < labels.length; i++) {
@@ -2373,30 +2516,6 @@ class _TrafficGraphState extends State<TrafficGraph>
           style: _axisStyle(t),
         ),
       );
-}
-
-class _ChartLegendDot extends StatelessWidget {
-  final Color color;
-  final String label;
-
-  const _ChartLegendDot({required this.color, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: _chartDot,
-          height: _chartDot,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: _gap6),
-        Text(label, style: t.caption.copyWith(color: t.textSecondary)),
-      ],
-    );
-  }
 }
 
 class _TrafficPainter extends CustomPainter {
@@ -2477,8 +2596,21 @@ class _TrafficPainter extends CustomPainter {
         points.last.dy,
       ),
     );
+    final line = _monotonePath(points);
+    // Very faint fill under the line (max 8% opacity) so the two series
+    // read without a legend or heavy areas.
+    final fill = Path.from(line)
+      ..lineTo(points.last.dx, size.height - 0.5)
+      ..lineTo(points.first.dx, size.height - 0.5)
+      ..close();
     canvas.drawPath(
-      _monotonePath(points),
+      fill,
+      Paint()
+        ..color = color.withValues(alpha: 0.08)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      line,
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke

@@ -386,8 +386,9 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
 }
 
 /// Keeps every visited page mounted (so scroll position, filter text and
-/// focus survive) while switching with a short exit fade followed by a
-/// fade-and-rise entrance. Pages never overlap.
+/// focus survive) while switching with a 120ms cross-fade (fade only,
+/// no slide). Pages never overlap interactively: the outgoing page is
+/// pointer-ignored for the duration of the fade.
 class _ScreenSwitcher extends StatefulWidget {
   final int index;
   final List<Widget> pages;
@@ -438,11 +439,12 @@ class _ScreenSwitcherState extends State<_ScreenSwitcher>
       setState(() => _outgoing = null);
       return;
     }
-    _in.value = 0;
+    // 120ms cross-fade only: outgoing fades out while incoming fades
+    // in, simultaneously (no slide, no sequential wait).
+    _in.forward(from: 0);
     _out.forward(from: 0).then((_) {
       if (!mounted) return;
       setState(() => _outgoing = null);
-      _in.forward(from: 0);
     });
   }
 
@@ -481,21 +483,10 @@ class _ScreenSwitcherState extends State<_ScreenSwitcher>
               child: AnimatedBuilder(
                 animation: inCurve,
                 child: widget.pages[i],
-                builder: (context, child) {
-                  final visible = _outgoing == null;
-                  return Opacity(
-                    opacity: visible ? inCurve.value.clamp(0.0, 1.0) : 0,
-                    child: Transform.translate(
-                      offset: Offset(
-                        0,
-                        visible
-                            ? ConnectiveMotion.pageSlide * (1 - inCurve.value)
-                            : ConnectiveMotion.pageSlide,
-                      ),
-                      child: child,
-                    ),
-                  );
-                },
+                builder: (context, child) => Opacity(
+                  opacity: inCurve.value.clamp(0.0, 1.0),
+                  child: child,
+                ),
               ),
             )
           else if (_mounted.contains(i))
@@ -650,6 +641,7 @@ class _AuthDialogState extends State<_AuthDialog> {
                   labelText: 'Password',
                   errorText: _error,
                   suffixIcon: IconButton(
+                    tooltip: _obscure ? 'Show password' : 'Hide password',
                     icon: Icon(
                       _obscure
                           ? Icons.visibility_outlined
@@ -787,7 +779,9 @@ class _Sidebar extends StatelessWidget {
                     height: _SidebarItem.height,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: t.surfaceSelected,
+                        // Selected = filled accentTint pill (no outline;
+                        // the outline is reserved for keyboard focus).
+                        color: t.accentTint,
                         borderRadius:
                             BorderRadius.circular(ConnectiveTheme.rMd),
                       ),
@@ -881,7 +875,9 @@ class _SidebarItemState extends State<_SidebarItem> {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     final selected = widget.selected;
+    // Selected: accent icon + primary text on the accentTint pill.
     final foreground = selected ? t.textPrimary : t.textSecondary;
+    final iconForeground = selected ? t.accent : t.textSecondary;
     final background =
         !selected && _hover ? t.surfaceHover : ConnectiveTheme.transparent;
 
@@ -912,14 +908,14 @@ class _SidebarItemState extends State<_SidebarItem> {
               child: Row(
                 children: [
                   TweenAnimationBuilder<Color?>(
-                    tween: ColorTween(end: foreground),
+                    tween: ColorTween(end: iconForeground),
                     duration:
                         ConnectiveMotion.dur(context, ConnectiveMotion.fast),
                     curve: ConnectiveMotion.standard,
                     builder: (context, color, _) => Icon(
                       selected ? widget.activeIcon : widget.icon,
                       size: 18,
-                      color: color ?? foreground,
+                      color: color ?? iconForeground,
                     ),
                   ),
                   const SizedBox(width: ConnectiveTheme.s8),
@@ -1027,13 +1023,9 @@ class _SidebarStatusState extends State<_SidebarStatus> {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: dot,
-                      shape: BoxShape.circle,
-                    ),
+                  CStatusDot(
+                    color: dot,
+                    pulse: ConnectionStates.isBusy(state),
                   ),
                   const SizedBox(width: ConnectiveTheme.s8),
                   Expanded(
