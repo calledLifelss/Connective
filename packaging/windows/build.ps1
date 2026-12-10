@@ -77,8 +77,14 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         # Portable fallback (no admin, no winget): MinGit latest.
+        # Asset names are versioned (MinGit-2.47.1-64-bit.zip), so
+        # resolve the current one via the GitHub API instead of the
+        # /latest/download/ shortcut (which 404s on generic names).
         $mingitZip = Join-Path $Tools 'mingit.zip'
-        Download 'https://github.com/git-for-windows/git/releases/latest/download/MinGit-64-bit.zip' $mingitZip 31457280
+        $rel = Invoke-RestMethod 'https://api.github.com/repos/git-for-windows/git/releases/latest' -Headers @{ 'User-Agent' = 'connective-build' }
+        $asset = $rel.assets | Where-Object { $_.name -like 'MinGit-*-64-bit.zip' } | Select-Object -First 1
+        if (-not $asset) { Fail 'MinGit asset not found in latest git-for-windows release' }
+        Download $asset.browser_download_url $mingitZip 31457280
         $mingitDir = Join-Path $Tools 'mingit'
         New-Item -ItemType Directory -Force -Path $mingitDir | Out-Null
         tar -xf $mingitZip -C $mingitDir
@@ -137,10 +143,22 @@ $vcvars = @(
     "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $vcvars) {
-    Say 'not found - installing VS 2022 Build Tools with the C++ workload via winget (several GB, one-time)'
-    winget install -e --id Microsoft.VisualStudio.2022.BuildTools --silent --accept-source-agreements --accept-package-agreements --override "--wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    # Direct bootstrapper invocation (no winget --override quoting,
+    # which PowerShell mangles into a workload-less interactive
+    # install — observed live: GUI opens, nothing installs, flutter
+    # then reports "Unable to find suitable Visual Studio toolchain").
+    Say 'not found - downloading VS 2022 Build Tools bootstrapper (several GB, one-time)'
+    $vsExe = Join-Path $Tools 'vs_BuildTools.exe'
+    Download 'https://download.microsoft.com/download/f/3f04bbe-7fdf-4462-9a07-dc3fb104a498/vs_BuildTools.exe' $vsExe 4194304
+    Say 'installing VS 2022 Build Tools + C++ workload (quiet, several GB)'
+    & $vsExe --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended
     if ($LASTEXITCODE -ne 0) { Fail 'VS Build Tools install failed - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
     $vcvars = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+    if (-not (Test-Path $vcvars)) {
+        # VS may have landed in the other Program Files root.
+        $vcvars = "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+    }
+    if (-not (Test-Path $vcvars)) { Fail 'VS Build Tools install reported success but vcvars64.bat is missing - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
 }
 Write-Host "MSVC: $vcvars"
 
