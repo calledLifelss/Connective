@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0E1513</color>
+    <!-- Matches the Connective logo artwork's dark backdrop
+         (packaging/icons/connective.jpg corner tone) so the adaptive
+         icon's background blends seamlessly with the glyph layer. -->
+    <color name="ic_launcher_background">#45454D</color>
 </resources>

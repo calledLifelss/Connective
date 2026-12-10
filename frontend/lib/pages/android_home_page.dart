@@ -83,7 +83,11 @@ class AndroidHomePage extends StatefulWidget {
   State<AndroidHomePage> createState() => _AndroidHomePageState();
 }
 
-class _AndroidHomePageState extends State<AndroidHomePage> {
+class _AndroidHomePageState extends State<AndroidHomePage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _entranceController;
+  bool _entranceStarted = false;
+
   Timer? _statsTimer;
   StreamSubscription<Map<String, dynamic>>? _consentSub;
   bool _vpnChecked = false;
@@ -118,9 +122,25 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_entranceStarted) return;
+
+    _entranceStarted = true;
+    _entranceController = AnimationController(
+      vsync: this,
+      duration: ConnectiveMotion.dur(
+        context,
+        ConnectiveMotion.pageEnter * 3,
+      ),
+    )..forward();
+  }
+
+  @override
   void dispose() {
     _statsTimer?.cancel();
     _consentSub?.cancel();
+    _entranceController.dispose();
     super.dispose();
   }
 
@@ -193,7 +213,6 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
-        final t = ConnectiveTheme.of(context);
         final store = widget.store;
         final state = store.connectionState;
         final busy = ConnectionStates.isBusy(state);
@@ -203,6 +222,19 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
           servers: store.servers,
           active: store.activeServer,
           selected: store.selectedServer,
+        );
+
+        final statusEntrance = CurvedAnimation(
+          parent: _entranceController,
+          curve: const Interval(0.0, 0.45, curve: ConnectiveMotion.enter),
+        );
+        final statsEntrance = CurvedAnimation(
+          parent: _entranceController,
+          curve: const Interval(0.25, 0.7, curve: ConnectiveMotion.enter),
+        );
+        final serverEntrance = CurvedAnimation(
+          parent: _entranceController,
+          curve: const Interval(0.5, 1.0, curve: ConnectiveMotion.enter),
         );
 
         return RefreshIndicator(
@@ -232,30 +264,58 @@ class _AndroidHomePageState extends State<AndroidHomePage> {
                 ),
                 const SizedBox(height: ConnectiveTheme.cardGap),
               ],
-              _StatusCard(
-                store: store,
-                headline: headline,
-                busy: busy,
-                permissionMissing: _vpnChecked && !_vpnGranted,
-                onConnect: _onConnectPressed,
-                onAddSubscription: widget.onOpenSubscriptions,
-              ),
-              const SizedBox(height: ConnectiveTheme.cardGap),
-              _StatsCard(store: store),
-              const SizedBox(height: ConnectiveTheme.cardGap),
-              _ServerCard(
-                store: store,
-                headline: headline,
-                onOpenServers: widget.onOpenServers,
-                onOpenSubscriptions: widget.onOpenSubscriptions,
-              ),
-              if (state == ConnectionStates.error) ...[
-                const SizedBox(height: ConnectiveTheme.s8),
-                Text(
-                  'Last error: ${store.lastError ?? 'see Logs'}',
-                  style: t.caption.copyWith(color: t.danger),
+              FadeTransition(
+                opacity: statusEntrance,
+                child: SlideTransition(
+                  position: statusEntrance.drive(
+                    Tween<Offset>(
+                      begin: const Offset(0, 0.035),
+                      end: Offset.zero,
+                    ),
+                  ),
+                  child: _StatusCard(
+                    store: store,
+                    headline: headline,
+                    busy: busy,
+                    onConnect: _onConnectPressed,
+                    onAddSubscription: widget.onOpenSubscriptions,
+                  ),
                 ),
-              ],
+              ),
+              const SizedBox(height: ConnectiveTheme.cardGap),
+              FadeTransition(
+                opacity: statsEntrance,
+                child: SlideTransition(
+                  position: statsEntrance.drive(
+                    Tween<Offset>(
+                      begin: const Offset(0, 0.035),
+                      end: Offset.zero,
+                    ),
+                  ),
+                  child: _StatsCard(store: store),
+                ),
+              ),
+              const SizedBox(height: ConnectiveTheme.cardGap),
+              FadeTransition(
+                opacity: serverEntrance,
+                child: SlideTransition(
+                  position: serverEntrance.drive(
+                    Tween<Offset>(
+                      begin: const Offset(0, 0.035),
+                      end: Offset.zero,
+                    ),
+                  ),
+                  child: _ServerCard(
+                    store: store,
+                    headline: headline,
+                    onOpenServers: widget.onOpenServers,
+                    onOpenSubscriptions: widget.onOpenSubscriptions,
+                  ),
+                ),
+              ),
+              // Errors render once, at the top (_InlineError above);
+              // a second "Last error:" line here only duplicated it
+              // (and reappeared after the top banner was dismissed).
             ],
           ),
         );
@@ -268,7 +328,6 @@ class _StatusCard extends StatelessWidget {
   final AppStore store;
   final HomeHeadline headline;
   final bool busy;
-  final bool permissionMissing;
   final VoidCallback onConnect;
   final VoidCallback onAddSubscription;
 
@@ -276,7 +335,6 @@ class _StatusCard extends StatelessWidget {
     required this.store,
     required this.headline,
     required this.busy,
-    required this.permissionMissing,
     required this.onConnect,
     required this.onAddSubscription,
   });
@@ -322,9 +380,32 @@ class _StatusCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CTag(
-            label: ConnectionStates.label(state),
-            dotColor: dot,
+          AnimatedSwitcher(
+            duration: ConnectiveMotion.dur(
+              context,
+              ConnectiveMotion.statusSwitch,
+            ),
+            switchInCurve: ConnectiveMotion.enter,
+            switchOutCurve: ConnectiveMotion.exit,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: animation.drive(
+                    Tween<Offset>(
+                      begin: const Offset(0, 0.15),
+                      end: Offset.zero,
+                    ),
+                  ),
+                  child: child,
+                ),
+              );
+            },
+            child: CTag(
+              key: ValueKey(ConnectionStates.label(state)),
+              label: ConnectionStates.label(state),
+              dotColor: dot,
+            ),
           ),
           const SizedBox(height: ConnectiveTheme.s12),
           Text(
@@ -354,14 +435,25 @@ class _StatusCard extends StatelessWidget {
               label: Text(actionLabel),
             ),
           ),
-          if (permissionMissing) ...[
-            const SizedBox(height: ConnectiveTheme.s8),
-            Text(
-              'First connect asks for Android VPN permission.',
-              style: t.caption,
-              textAlign: TextAlign.center,
+          if (busy) ...[
+            const SizedBox(height: ConnectiveTheme.s12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(
+                ConnectiveTheme.radiusButton,
+              ),
+              child: SizedBox(
+                height: 3,
+                child: LinearProgressIndicator(
+                  value: ConnectiveMotion.reduced(context) ? 0.5 : null,
+                  minHeight: 3,
+                  color: dot,
+                  backgroundColor: t.hairline,
+                ),
+              ),
             ),
           ],
+          // Permission state is explained once by _PermissionCard
+          // above the status card — no second caption here.
         ],
       ),
     );
@@ -391,15 +483,33 @@ class _StatsCard extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: _stat(t, 'Down', _rate(s.downRate)),
+              child: _stat(
+                context,
+                t,
+                'Down',
+                s.downRate.toDouble(),
+                (v) => _rate(v.round()),
+              ),
             ),
             _divider(t),
             Expanded(
-              child: _stat(t, 'Up', _rate(s.upRate)),
+              child: _stat(
+                context,
+                t,
+                'Up',
+                s.upRate.toDouble(),
+                (v) => _rate(v.round()),
+              ),
             ),
             _divider(t),
             Expanded(
-              child: _stat(t, 'Time', _duration(s.durationMs)),
+              child: _stat(
+                context,
+                t,
+                'Time',
+                s.durationMs.toDouble(),
+                (v) => _duration(v.round()),
+              ),
             ),
           ],
         ),
@@ -412,11 +522,29 @@ class _StatsCard extends StatelessWidget {
         color: t.hairline,
       );
 
-  Widget _stat(ConnectiveTheme t, String label, String value) {
+  Widget _stat(
+    BuildContext context,
+    ConnectiveTheme t,
+    String label,
+    double value,
+    String Function(double) format,
+  ) {
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text(value, style: t.monoStat),
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: value),
+          duration: ConnectiveMotion.dur(
+            context,
+            ConnectiveMotion.statTween,
+          ),
+          builder: (context, animatedValue, child) {
+            return Text(
+              format(animatedValue),
+              style: t.monoStat,
+            );
+          },
+        ),
         const SizedBox(height: ConnectiveTheme.s4),
         Text(label, style: t.caption),
       ],
@@ -476,10 +604,14 @@ class _ServerCard extends StatelessWidget {
         border: Border.all(color: t.hairline, width: ConnectiveTheme.borderWidth),
       ),
       clipBehavior: Clip.antiAlias,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: tap,
-        child: ConstrainedBox(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(
+            ConnectiveTheme.radiusCard,
+          ),
+          onTap: tap,
+          child: ConstrainedBox(
           constraints: const BoxConstraints(
             minHeight: ConnectiveTheme.listRowHeight,
           ),
@@ -530,6 +662,7 @@ class _ServerCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

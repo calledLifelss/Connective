@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
@@ -55,7 +54,7 @@ Future<void> _bootAndroid() async {
     debug.error('Flutter',
         'uncaught UI error: ${details.exceptionAsString().split('\n').first}');
   };
-  debug.info('Flutter', 'app startup (Android debug prototype)');
+  debug.info('Flutter', 'app startup (Android)');
   store.client = bridge;
   try {
     await Notifier.init();
@@ -1143,12 +1142,12 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
     }
   }
 
-  void _openDebug() {
-    widget.debug.info('Flutter', 'debug viewer opened');
+  void _openSessionLogs() {
+    widget.debug.info('Flutter', 'session logs opened');
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Debug Logs')),
+          appBar: AppBar(title: const Text('Session Logs')),
           body: SafeArea(
             child: AndroidDebugPage(
               debug: widget.debug,
@@ -1240,16 +1239,13 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
         appBar: AppBar(
           title: Text(labels[_index]),
           actions: [
-            const Padding(
-              padding: EdgeInsets.only(right: ConnectiveTheme.s4),
-              child: Center(
-                child: CTag(label: kDebugMode ? 'debug' : 'release'),
-              ),
-            ),
+            // No build-flavor chip here: the Session Logs screen
+            // header already shows version/flavor/commit. Keep the
+            // bar to the session-logs entry, status dot and overflow.
             IconButton(
-              tooltip: 'Debug logs',
-              icon: const Icon(Icons.bug_report_outlined),
-              onPressed: _openDebug,
+              tooltip: 'Session logs',
+              icon: const Icon(Icons.receipt_long_outlined),
+              onPressed: _openSessionLogs,
             ),
             ListenableBuilder(
               listenable: widget.store,
@@ -1259,9 +1255,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
                 final connected = ConnectionStates.isConnected(s);
                 final busy = ConnectionStates.isBusy(s);
                 final dot = connected
-                    ? (s == ConnectionStates.degraded
-                        ? t.warning
-                        : t.success)
+                    ? (s == ConnectionStates.degraded ? t.warning : t.success)
                     : (s == ConnectionStates.error
                         ? t.danger
                         : (busy ? t.warning : t.textSecondary));
@@ -1281,13 +1275,8 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
                       onSelected: (v) {
                         if (v == 'close') _closeApp();
                       },
-                      itemBuilder: (_) => [
+                      itemBuilder: (_) => const [
                         PopupMenuItem<String>(
-                          enabled: false,
-                          height: ConnectiveTheme.controlHeight,
-                          child: Text('Connective · Android', style: t.caption),
-                        ),
-                        const PopupMenuItem(
                           value: 'close',
                           child: Text('Close app (disconnects VPN)'),
                         ),
@@ -1310,7 +1299,10 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
           labels: labels,
           icons: icons,
           activeIcons: activeIcons,
-          onSelect: (i) => setState(() => _index = i),
+          onSelect: (i) {
+            setState(() => _index = i);
+            if (i == 4) widget.store.refreshLogs();
+          },
         ),
       ),
     );
@@ -1414,7 +1406,8 @@ class _AndroidNavItem extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: ConnectiveTheme.navIconSize, color: foreground),
+                Icon(icon,
+                    size: ConnectiveTheme.navIconSize, color: foreground),
                 Text(
                   label,
                   maxLines: 1,
@@ -1422,8 +1415,7 @@ class _AndroidNavItem extends StatelessWidget {
                   style: t.caption.copyWith(
                     fontSize: ConnectiveTheme.navLabelSize,
                     color: foreground,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.w400,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),
               ],

@@ -467,19 +467,33 @@ class ConnectiveVpnService :
 
         if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
 
+        // Builder.addAddress shares the same check() as the route
+        // methods ("Bad address" for loopback/any-local). Our TUN
+        // addresses (172.19.0.1/30, fdfe:dcba:9876::1/126) are safe;
+        // guard per-address anyway so a future config change degrades
+        // one family loudly instead of aborting establish() entirely
+        // (with zero valid addresses establish() still fails below).
         val addrs4 = mutableListOf<String>()
         val v4 = options.inet4Address
         while (v4.hasNext()) {
             val a = v4.next()
-            addrs4.add("${a.address()}/${a.prefix()}")
-            builder.addAddress(a.address(), a.prefix().toInt())
+            try {
+                builder.addAddress(a.address(), a.prefix().toInt())
+                addrs4.add("${a.address()}/${a.prefix()}")
+            } catch (e: IllegalArgumentException) {
+                DebugLog.w("Kotlin", "openTun: skipping inet4 address ${a.address()}/${a.prefix()} (${e.message})")
+            }
         }
         val addrs6 = mutableListOf<String>()
         val v6 = options.inet6Address
         while (v6.hasNext()) {
             val a = v6.next()
-            addrs6.add("${a.address()}/${a.prefix()}")
-            builder.addAddress(a.address(), a.prefix().toInt())
+            try {
+                builder.addAddress(a.address(), a.prefix().toInt())
+                addrs6.add("${a.address()}/${a.prefix()}")
+            } catch (e: IllegalArgumentException) {
+                DebugLog.w("Kotlin", "openTun: skipping inet6 address ${a.address()}/${a.prefix()} (${e.message})")
+            }
         }
 
         val dnsServers = mutableListOf<String>()
@@ -491,17 +505,48 @@ class ConnectiveVpnService :
                 val dns = options.dnsServerAddress
                 while (dns.hasNext()) {
                     val d = dns.next()
-                    dnsServers.add(d)
-                    builder.addDnsServer(d)
+                    try {
+                        // Builder.addDnsServer throws
+                        // IllegalArgumentException("Bad address") for
+                        // loopback/any-local servers; one bad DNS entry
+                        // must not abort the whole TUN establishment.
+                        builder.addDnsServer(d)
+                        dnsServers.add(d)
+                    } catch (e: IllegalArgumentException) {
+                        DebugLog.w("Kotlin", "openTun: skipping DNS server $d (${e.message})")
+                    }
                 }
             }
             if (Build.VERSION.SDK_INT >= 33) {
+                // VpnService.Builder routes through check(), which
+                // throws IllegalArgumentException("Bad address") for
+                // any loopback prefix address (127.0.0.0/8, ::1) —
+                // surfaced by gomobile/libbox bare as "configure
+                // tun interface: Bad address" (2026-12-09 on-device).
+                // Loopback never enters the TUN (and the core's route
+                // rules already send it direct), so skip loopback
+                // routes/exclusions per-item instead of aborting
+                // establish(). The Go layers filter these too; this
+                // is defense in depth for anything they miss.
+                fun routePrefixOrNull(pfx: connective.libbox.RoutePrefix, what: String): android.net.IpPrefix? {
+                    val ip = toIpPrefix(pfx)
+                    if (ip.address.isLoopbackAddress) {
+                        DebugLog.w("Kotlin", "openTun: skipping loopback $what route ${pfx.address()}/${pfx.prefix()}")
+                        return null
+                    }
+                    return ip
+                }
                 val r4 = options.inet4RouteAddress
                 if (r4.hasNext()) {
                     while (r4.hasNext()) {
-                        val p = toIpPrefix(r4.next())
-                        routes++
-                        builder.addRoute(p)
+                        val pfx = r4.next()
+                        val p = routePrefixOrNull(pfx, "inet4") ?: continue
+                        try {
+                            builder.addRoute(p)
+                            routes++
+                        } catch (e: IllegalArgumentException) {
+                            DebugLog.w("Kotlin", "openTun: skipping inet4 route ${pfx.address()}/${pfx.prefix()} (${e.message})")
+                        }
                     }
                 } else if (options.inet4Address.hasNext()) {
                     routes++
@@ -510,38 +555,73 @@ class ConnectiveVpnService :
                 val r6 = options.inet6RouteAddress
                 if (r6.hasNext()) {
                     while (r6.hasNext()) {
-                        val p = toIpPrefix(r6.next())
-                        routes++
-                        builder.addRoute(p)
+                        val pfx = r6.next()
+                        val p = routePrefixOrNull(pfx, "inet6") ?: continue
+                        try {
+                            builder.addRoute(p)
+                            routes++
+                        } catch (e: IllegalArgumentException) {
+                            DebugLog.w("Kotlin", "openTun: skipping inet6 route ${pfx.address()}/${pfx.prefix()} (${e.message})")
+                        }
                     }
                 } else if (options.inet6Address.hasNext()) {
                     routes++
                     builder.addRoute("::", 0)
                 }
                 val e4 = options.inet4RouteExcludeAddress
-                while (e4.hasNext()) builder.excludeRoute(toIpPrefix(e4.next()))
+                while (e4.hasNext()) {
+                    val pfx = e4.next()
+                    val p = routePrefixOrNull(pfx, "inet4 exclude") ?: continue
+                    try {
+                        builder.excludeRoute(p)
+                    } catch (e: IllegalArgumentException) {
+                        DebugLog.w("Kotlin", "openTun: skipping inet4 exclude ${pfx.address()}/${pfx.prefix()} (${e.message})")
+                    }
+                }
                 val e6 = options.inet6RouteExcludeAddress
-                while (e6.hasNext()) builder.excludeRoute(toIpPrefix(e6.next()))
+                while (e6.hasNext()) {
+                    val pfx = e6.next()
+                    val p = routePrefixOrNull(pfx, "inet6 exclude") ?: continue
+                    try {
+                        builder.excludeRoute(p)
+                    } catch (e: IllegalArgumentException) {
+                        DebugLog.w("Kotlin", "openTun: skipping inet6 exclude ${pfx.address()}/${pfx.prefix()} (${e.message})")
+                    }
+                }
             } else {
                 // API 26-32 has no Builder.excludeRoute: route exclusions
                 // cannot be expressed. Documented, not hidden — the real
                 // anti-loop mechanism is socket-level protect() via
                 // autoDetectInterfaceControl, which works on all APIs.
                 DebugLog.d("Kotlin", "openTun: route exclusions unsupported below API 33 (relying on socket protect)")
+                // Route ranges are the auto-route CIDR decomposition
+                // with exclusions subtracted; a piece can still start
+                // on a loopback address (e.g. excluding a 127/8 server
+                // leaves 127.0.0.2/31), which Builder.addRoute rejects
+                // with "Bad address". Skip such pieces per-item:
+                // loopback space stays local by design.
                 val r4 = options.inet4RouteRange
                 if (r4.hasNext()) {
                     while (r4.hasNext()) {
                         val a = r4.next()
-                        routes++
-                        builder.addRoute(a.address(), a.prefix().toInt())
+                        try {
+                            builder.addRoute(a.address(), a.prefix().toInt())
+                            routes++
+                        } catch (e: IllegalArgumentException) {
+                            DebugLog.w("Kotlin", "openTun: skipping inet4 range route ${a.address()}/${a.prefix()} (${e.message})")
+                        }
                     }
                 }
                 val r6 = options.inet6RouteRange
                 if (r6.hasNext()) {
                     while (r6.hasNext()) {
                         val a = r6.next()
-                        routes++
-                        builder.addRoute(a.address(), a.prefix().toInt())
+                        try {
+                            builder.addRoute(a.address(), a.prefix().toInt())
+                            routes++
+                        } catch (e: IllegalArgumentException) {
+                            DebugLog.w("Kotlin", "openTun: skipping inet6 range route ${a.address()}/${a.prefix()} (${e.message})")
+                        }
                     }
                 }
             }

@@ -31,6 +31,7 @@ package configgen
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"connective/backend/internal/servers"
@@ -196,8 +197,8 @@ func androidInbounds(opts AndroidOptions) []any {
 		"address":    []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
 		"auto_route": true,
 	}
-	if len(opts.ExcludeAddrs) > 0 {
-		tun["route_exclude_address"] = opts.ExcludeAddrs
+	if excl := cleanAndroidExcludeAddrs(opts.ExcludeAddrs); len(excl) > 0 {
+		tun["route_exclude_address"] = excl
 	}
 	pkgs := cleanAndroidPackages(opts.Split.Packages)
 	switch opts.Split.Mode {
@@ -211,6 +212,37 @@ func androidInbounds(opts AndroidOptions) []any {
 		}
 	}
 	return []any{tun}
+}
+
+// cleanAndroidExcludeAddrs drops route_exclude_address entries the
+// Android VpnService.Builder cannot accept. Builder.addRoute /
+// excludeRoute (via its private addRoute(IpPrefix, type)) calls
+// check(address, prefixLength), which throws
+// IllegalArgumentException("Bad address") whenever the prefix address
+// isLoopbackAddress() — any 127.0.0.0/8 host/network address or ::1.
+// Through gomobile that bare message is exactly what libbox surfaces
+// as "start inbound/tun[tun-in]: configure tun interface: Bad
+// address", killing the whole connect before establish() is reached
+// (sing-box issue #2030; on-device 2026-12-09 with a loopback server
+// endpoint in the exclusion list). Excluding loopback is meaningless
+// on Android anyway: loopback traffic never enters the TUN and the
+// route rules already send 127.0.0.0/8 + ::1/128 direct. Unparsable
+// entries are dropped too — sing-box would reject the whole config
+// at decode with them (see tunExcludeAddrs in backend/mobile, which
+// guarantees valid prefixes upstream; this is defense in depth).
+func cleanAndroidExcludeAddrs(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		p, err := netip.ParsePrefix(strings.TrimSpace(s))
+		if err != nil {
+			continue
+		}
+		if p.Addr().IsLoopback() {
+			continue
+		}
+		out = append(out, p.String())
+	}
+	return out
 }
 
 // cleanAndroidPackages normalizes package names for the tun inbound:

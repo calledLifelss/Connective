@@ -37,7 +37,7 @@ package com.connective.app
  */
 object DebugMeta {
     const val APP_VERSION = "$APP_VERSION"
-    const val FLAVOR = "android-debug-prototype"
+    const val FLAVOR = "android"
     const val GIT_COMMIT = "$COMMIT"
     const val BUILD_TIME = "$TIME"
     const val SINGBOX = "1.14.1"

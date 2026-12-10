@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/debug_log_store.dart';
 import '../theme/connective_theme.dart';
 
-/// Debug-prototype diagnostics screen (additional to the normal Logs
+/// Session diagnostics screen (additional to the normal Logs
 /// tab, which shows backend log-viewer output). Live session lines
 /// from Flutter + Kotlin + Go, newest at the bottom with autoscroll,
 /// severity filter, display clear, and one-tap export.
@@ -28,7 +28,6 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
   Timer? _poll;
   final _scroll = ScrollController();
   int _minLevel = 0;
-  final bool _follow = true;
   bool _paused = false;
   Map<String, dynamic>? _info;
   String? _exportMsg;
@@ -52,7 +51,7 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
   }
 
   void _maybeFollow() {
-    if (!_follow || _paused || !_scroll.hasClients) return;
+    if (_paused || !_scroll.hasClients) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       _scroll.jumpTo(_scroll.position.maxScrollExtent);

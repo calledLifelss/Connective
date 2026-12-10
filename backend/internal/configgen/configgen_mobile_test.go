@@ -2,6 +2,7 @@ package configgen
 
 import (
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -77,6 +78,62 @@ func TestGenerateAndroidExcludesServerEndpoints(t *testing.T) {
 	excl, ok := tun["route_exclude_address"].([]any)
 	if !ok || len(excl) != 1 || excl[0] != "203.0.113.7/32" {
 		t.Fatalf("want route_exclude_address with server prefix, got %v", tun["route_exclude_address"])
+	}
+}
+
+// Loopback exclusions must be dropped before they reach the Android
+// Builder: addRoute/excludeRoute throw
+// IllegalArgumentException("Bad address") for any loopback prefix
+// address (127.0.0.0/8, ::1), which libbox surfaces bare as
+// "configure tun interface: Bad address" (sing-box #2030; on-device
+// 2026-12-09). Public exclusions pass through untouched.
+func TestGenerateAndroidDropsLoopbackExcludes(t *testing.T) {
+	opts := DefaultAndroidOptions()
+	opts.ExcludeAddrs = []string{
+		"203.0.113.7/32",
+		"127.0.0.1/32",
+		"127.0.0.0/16",
+		"::1/128",
+		"2001:db8::1/128",
+	}
+	raw, err := GenerateAndroid(testVLESSServer(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	_ = json.Unmarshal(raw, &cfg)
+	tun := cfg["inbounds"].([]any)[0].(map[string]any)
+	excl, ok := tun["route_exclude_address"].([]any)
+	if !ok {
+		t.Fatalf("want route_exclude_address list, got %v", tun["route_exclude_address"])
+	}
+	got := make([]string, 0, len(excl))
+	for _, e := range excl {
+		s, _ := e.(string)
+		got = append(got, s)
+	}
+	joined := strings.Join(got, ",")
+	if !strings.Contains(joined, "203.0.113.7/32") || !strings.Contains(joined, "2001:db8::1/128") {
+		t.Fatalf("public exclusions must pass through, got %v", got)
+	}
+	for _, s := range got {
+		if p, err := netip.ParsePrefix(s); err == nil && p.Addr().IsLoopback() {
+			t.Fatalf("loopback exclusion %q must be dropped (Android Builder: Bad address), got %v", s, got)
+		}
+	}
+
+	// All-loopback input must omit the field entirely (no empty list
+	// reaches sing-box / the Builder).
+	opts.ExcludeAddrs = []string{"127.0.0.1/32", "::1/128"}
+	raw, err = GenerateAndroid(testVLESSServer(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg2 map[string]any
+	_ = json.Unmarshal(raw, &cfg2)
+	tun2 := cfg2["inbounds"].([]any)[0].(map[string]any)
+	if _, ok := tun2["route_exclude_address"]; ok {
+		t.Fatalf("all-loopback exclusions must omit route_exclude_address, got %v", tun2["route_exclude_address"])
 	}
 }
 

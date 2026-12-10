@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"net"
+	"net/netip"
 	"time"
 
 	"connective/backend/internal/logging"
@@ -12,6 +13,15 @@ import (
 // tunExcludeAddrs renders route_exclude_address entries for the Android
 // TUN inbound: one IP prefix per VPN server endpoint, so the core's own
 // server-bound sockets cannot loop back into the TUN.
+//
+// Loopback endpoints (127.0.0.0/8, ::1 — a literal loopback server or a
+// name resolving to one) are skipped loudly: Android's
+// VpnService.Builder rejects every loopback route/exclusion with
+// IllegalArgumentException("Bad address") (check() in VpnService.java),
+// which gomobile surfaces bare as "configure tun interface: Bad
+// address" and aborts the connect. Loopback never enters the TUN, so
+// skipping loses nothing. The configgen and Kotlin layers filter
+// again (defense in depth).
 //
 // sing-box types route_exclude_address as []netip.Prefix — hostnames
 // are rejected at config decode (2026-10-02 on-device failure:
@@ -26,6 +36,10 @@ func tunExcludeAddrs(list []*servers.Server, log *logging.Logger) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(cidr string) {
+		if p, err := netip.ParsePrefix(cidr); err == nil && p.Addr().IsLoopback() {
+			log.Warn("mobile: exclude addrs: skipping loopback endpoint %s (Android Builder rejects loopback routes)", cidr)
+			return
+		}
 		if !seen[cidr] {
 			seen[cidr] = true
 			out = append(out, cidr)

@@ -4,8 +4,8 @@ package mobile
 // Defaults live in debuglog.go; the generator only overrides them.
 func init() {
 	DebugAppVersion = "6.0.0"
-	DebugGitCommit = "6d88b02d7ae9-dirty"
-	DebugBuildTime = "2026-10-10T20:04:26Z"
+	DebugGitCommit = "9b1e4c4301e8-dirty"
+	DebugBuildTime = "2026-12-09T20:49:39Z"
 	DebugFlutter = "3.47.5"
 	DebugAndroidGrad = "8.11.1"
 }

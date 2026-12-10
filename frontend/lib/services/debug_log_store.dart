@@ -8,14 +8,14 @@ import '../state/app_store.dart';
 /// One diagnostics line for the debug viewer.
 class DebugEntry {
   final DateTime at;
-  final int level; // 0=DEBUG 1=INFO 2=WARN 3=ERROR
+  final int level; // 0=TRACE 1=INFO 2=WARN 3=ERROR
   final String comp;
   final String msg;
 
   const DebugEntry(this.at, this.level, this.comp, this.msg);
 
   static String levelName(int l) =>
-      const ['DEBUG', 'INFO', 'WARN', 'ERROR'][l.clamp(0, 3)];
+      const ['TRACE', 'INFO', 'WARN', 'ERROR'][l.clamp(0, 3)];
 
   factory DebugEntry.fromMap(Map<String, dynamic> m) => DebugEntry(
         DateTime.fromMillisecondsSinceEpoch(

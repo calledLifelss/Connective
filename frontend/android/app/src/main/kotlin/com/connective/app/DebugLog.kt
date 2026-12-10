@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the same entry point.
  *
  * Two files per session, under <filesDir>/debug/:
- * - connective-debug-<yyyyMMdd-HHmmss>.log : complete session history
- * - connective-debug.log                   : predictable rolling copy
+ * - connective-session-<yyyyMMdd-HHmmss>.log : complete session history
+ * - connective-session.log                   : predictable rolling copy
  *   (same lines, capped at ~5 MiB by rotation)
  *
  * Flushing: every line is written through a BufferedWriter; flush
@@ -73,8 +73,8 @@ object DebugLog {
             val dir = File(context.filesDir, "debug")
             if (!dir.exists()) dir.mkdirs()
             val stamp = fileTsFmt.format(Date())
-            sessionFile = File(dir, "connective-debug-$stamp.log")
-            rollingFile = File(dir, "connective-debug.log")
+            sessionFile = File(dir, "connective-session-$stamp.log")
+            rollingFile = File(dir, "connective-session.log")
             try {
                 if (rollingFile!!.exists() && rollingFile!!.length() > MAX_ROLLING_BYTES) {
                     rollingFile!!.delete()

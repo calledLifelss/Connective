@@ -38,7 +38,7 @@ void main() {
             {'ts': 2000, 'level': 3, 'comp': 'Kotlin', 'msg': 'boom'},
           ];
         case 'debug.info':
-          return {'flavor': 'android-debug-prototype'};
+          return {'flavor': 'android'};
         default:
           return null;
       }

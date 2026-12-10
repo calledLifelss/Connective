@@ -136,10 +136,12 @@ flutter build apk --debug
 # Install: adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-The APK under `frontend/android/` is always the debug prototype:
-app label "Connective Debug", `isDebuggable=true`, same
-applicationId (`com.connective.app`). There is no release flavor in
-this tree — a release is explicitly out of scope.
+The APK under `frontend/android/` is always the debug prototype
+build (build type debug, `isDebuggable=true`, same applicationId
+`com.connective.app`), presented with the real app identity:
+label "Connective" and the Connective logo launcher icon. There
+is no store-release flavor in this tree — a signed release build
+is explicitly out of scope.
 
 ## Debug diagnostics (debug prototype only)
 
@@ -168,8 +170,8 @@ Every layer records its lifecycle into one session file:
 
 Files (app-internal `<filesDir>/debug/`, pulled via `run-as`):
 
-- `connective-debug-<yyyyMMdd-HHmmss>.log` — complete session history
-- `connective-debug.log` — predictable rolling copy of the same lines
+- `connective-session-<yyyyMMdd-HHmmss>.log` — complete session history
+- `connective-session.log` — predictable rolling copy of the same lines
 
 The in-app Debug Logs screen (bug icon in the app bar) shows the
 live merged stream with severity filter, pause, display-clear and
@@ -184,7 +186,7 @@ Collect after a phone session with:
 
 ```bash
 ./scripts/collect-android-debug.sh [output-dir]
-# → android-debug-report/{connective-debug.log,app-debug/,logcat.txt,
+# → android-report/{connective-session.log,app-session/,logcat.txt,
 #   device-info.txt,build-info.txt,README.txt}
 ```
 
@@ -230,9 +232,11 @@ for the exact sequence):
 Verified inside the APK without a device (static):
 
 - Package `com.connective.app`, `versionCode 1`,
-  `versionName 6.0.0-debug`, minSdk 26, targetSdk 34, label
-  "Connective Debug", `application-debuggable` set (so `run-as`
-  log pull works).
+  `versionName 6.0.0`, minSdk 26, targetSdk 34, label
+  "Connective" with the Connective logo launcher icon
+  (`packaging/icons/connective.jpg` rendered into every mipmap
+  density + adaptive-icon foreground; the build is still the
+  debuggable debug build type, so `run-as` log pull works).
 - Native libs for arm64-v8a + x86_64: flutter engine + ONE Go
   runtime (`libgojni.so` from combined.aar: engine + libbox).
 - Dex contains `com.connective.app.*`, `connective.mobile.*`,

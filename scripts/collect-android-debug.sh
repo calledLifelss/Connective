@@ -1,8 +1,8 @@
 #!/bin/sh
-# Collects Android debug-prototype diagnostics into one report folder:
+# Collects Android diagnostics into one report folder:
 #
-#   android-debug-report/
-#   |-- connective-debug.log   (rolling session copy, newest session tail)
+#   android-report/
+#   |-- connective-session.log   (rolling session copy, newest session tail)
 #   |-- logcat.txt              (device logcat, Connective + system VPN lines)
 #   |-- device-info.txt         (model, android version, ABI, package info)
 #   |-- build-info.txt          (debug.info from the running app)
@@ -20,7 +20,7 @@
 set -eu
 
 PKG="${PKG:-com.connective.app}"
-OUT="${1:-android-debug-report}"
+OUT="${1:-android-report}"
 ADB="${ADB:-adb}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -50,18 +50,18 @@ mkdir -p "$OUT"
 # --- app debug log (app-private files, debuggable build => run-as works) ---
 if "$ADB" shell "run-as $PKG ls files/debug/" >/dev/null 2>&1; then
   echo "pulling debug files..."
-  rm -rf "$OUT/app-debug" && mkdir -p "$OUT/app-debug"
+  rm -rf "$OUT/app-session" && mkdir -p "$OUT/app-session"
   # Pull each file individually (adb pull of a dir via run-as is unreliable).
   for f in $("$ADB" shell "run-as $PKG ls files/debug/" | tr -d '\r'); do
     # run-as + pull: stage through stdout-safe path via `run-as ... cat`?
     # Simplest reliable route: adb exec-out run-as cat > file.
-    "$ADB" exec-out "run-as $PKG cat files/debug/$f" > "$OUT/app-debug/$f" 2>/dev/null || echo "FAILED: $f" >&2
+    "$ADB" exec-out "run-as $PKG cat files/debug/$f" > "$OUT/app-session/$f" 2>/dev/null || echo "FAILED: $f" >&2
   done
   # Promote the rolling copy to top level for convenience.
-  cp -f "$OUT/app-debug/connective-debug.log" "$OUT/connective-debug.log" 2>/dev/null || true
-  ls -la "$OUT/app-debug/" | tail -n +2 >> "$OUT/device-info.txt" 2>&1 || true
+  cp -f "$OUT/app-session/connective-session.log" "$OUT/connective-session.log" 2>/dev/null || true
+  ls -la "$OUT/app-session/" | tail -n +2 >> "$OUT/device-info.txt" 2>&1 || true
 else
-  echo "NOTE: run-as unavailable (app not debuggable or not installed?)" | tee "$OUT/app-debug-NOTE.txt"
+  echo "NOTE: run-as unavailable (app not debuggable or not installed?)" | tee "$OUT/app-session-NOTE.txt"
 fi
 
 # --- logcat (own + VPN-relevant lines; full stream, analyst greps it) ---
@@ -75,22 +75,22 @@ fi
 "$ADB" shell "ls /data/tombstones/ 2>/dev/null" > "$OUT/tombstones.txt" 2>&1 || echo "tombstone-list-unavailable" > "$OUT/tombstones.txt"
 
 cat > "$OUT/README.txt" <<EOF
-Connective Android debug-prototype report
+Connective Android report
 =========================================
 Produced: $(date -u +%Y-%m-%dT%H:%M:%SZ) by scripts/collect-android-debug.sh
 Package: $PKG
 
 Contents:
-- connective-debug.log : rolling copy of the in-app session log
+- connective-session.log : rolling copy of the in-app session log
                          (Kotlin + Go + Flutter lines, redacted).
-- app-debug/           : every session file from files/debug/
-                         (connective-debug-<timestamp>.log per run).
+- app-session/           : every session file from files/debug/
+                         (connective-session-<timestamp>.log per run).
 - logcat.txt           : full device logcat at collection time.
 - logcat-filtered.txt  : Connective/VPN/TUN-relevant tail.
 - device-info.txt      : model, android/API, ABI, package + VPN state.
 - tombstones.txt       : crash tombstone listing (names only).
 - build-info.txt       : MISSING unless filled from the in-app
-                         Debug Logs screen header (version/commit/API).
+                         Session Logs screen header (version/commit/API).
 
 Privacy: session logs are redacted (uuid/password/token/secret/keys
 and URL credentials masked), but may contain server hostnames, package
@@ -98,7 +98,7 @@ names and timings. Review before forwarding if that matters to you.
 EOF
 
 # build-info is best captured live; record how:
-echo "(fill from the app's Debug Logs header, or: adb shell dumpsys package $PKG | grep versionName)" > "$OUT/build-info.txt"
+echo "(fill from the app's Session Logs header, or: adb shell dumpsys package $PKG | grep versionName)" > "$OUT/build-info.txt"
 
 echo "report ready: $OUT/"
 ls -la "$OUT/"

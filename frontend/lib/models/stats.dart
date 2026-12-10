@@ -29,12 +29,12 @@ class TrafficStats {
 /// One backend log entry (logging.Entry JSON; level arrives numeric).
 class LogEntry {
   final DateTime at;
-  final int level; // 0 debug, 1 info, 2 warn, 3 error
+  final int level; // 0 trace, 1 info, 2 warn, 3 error
   final String message;
 
   const LogEntry({required this.at, required this.level, required this.message});
 
-  String get levelName => const ['DEBUG', 'INFO', 'WARN', 'ERROR'][
+  String get levelName => const ['TRACE', 'INFO', 'WARN', 'ERROR'][
       level.clamp(0, 3)];
 
   factory LogEntry.fromJson(Map<String, dynamic> j) => LogEntry(

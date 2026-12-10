@@ -26,9 +26,10 @@ android {
         minSdk 26
         targetSdk 34
         versionCode 1
-        // Debug prototype identifier (visible in Settings → Apps;
-        // the full build id is in the in-app Debug Logs header).
-        versionName "6.0.0-debug"
+        // Real app identity (launcher label "Connective", logo icon).
+        // The build is still the debuggable prototype build type; the
+        // full build id is in the in-app Debug Logs header.
+        versionName "6.0.0"
 
         ndk {
             // arm64 devices + x86_64 emulator/dev support.

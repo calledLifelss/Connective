@@ -29,7 +29,7 @@ import (
 // diagnostics report identifies its exact APK.
 var (
 	DebugAppVersion  = "6.0.0"
-	DebugFlavor      = "android-debug-prototype"
+	DebugFlavor      = "android"
 	DebugGitCommit   = "unknown"
 	DebugBuildTime   = "unknown"
 	DebugSingBox     = "1.14.1"

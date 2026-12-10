@@ -7,9 +7,9 @@ package com.connective.app
  */
 object DebugMeta {
     const val APP_VERSION = "6.0.0"
-    const val FLAVOR = "android-debug-prototype"
-    const val GIT_COMMIT = "6d88b02d7ae9-dirty"
-    const val BUILD_TIME = "2026-10-10T20:04:26Z"
+    const val FLAVOR = "android"
+    const val GIT_COMMIT = "9b1e4c4301e8-dirty"
+    const val BUILD_TIME = "2026-12-09T20:49:39Z"
     const val SINGBOX = "1.14.1"
     const val FLUTTER = "3.47.5"
     const val AGP = "8.11.1"
