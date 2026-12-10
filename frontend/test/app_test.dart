@@ -113,9 +113,13 @@ void main() {
     expect(find.text('Address'), findsWidgets);
 
     // Connect through the real button (already on the dashboard).
-    // Scroll back to the top: the expanded row pushed it off-screen.
-    await tester.drag(
-        find.byKey(const Key('dash-scroll')), const Offset(0, 3000));
+    // ScrollUntilVisible (not drag+tap): a fixed 3000px drag races
+    // layout timing on slow CI runners and taps empty space.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('connect-button')),
+      300,
+      scrollable: find.byKey(const Key('dash-scroll')),
+    );
     await settle(tester);
     await tester.tap(find.byKey(const Key('connect-button')));
     // The daemon needs real seconds to start the core (plus
