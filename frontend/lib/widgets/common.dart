@@ -746,7 +746,11 @@ class CSwitch extends StatelessWidget {
                       width: _switchThumb,
                       height: _switchThumb,
                       decoration: BoxDecoration(
-                        color: t.surface,
+                        // Light thumb on the accent track; surface
+                        // knob when off (dark surface on dark track
+                        // would be invisible, so off uses the knob
+                        // token which only differs on the accent).
+                        color: value ? t.onAccent : t.switchKnob,
                         shape: BoxShape.circle,
                       ),
                     ),

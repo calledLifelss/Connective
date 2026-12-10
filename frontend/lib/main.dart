@@ -520,7 +520,8 @@ class _ClosingOverlay extends StatelessWidget {
               decoration: BoxDecoration(
                 color: t.surface,
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rLg),
-                border: Border.all(color: t.border, width: 1),
+                border: Border.all(
+                    color: t.border, width: ConnectiveTheme.borderWidth),
               ),
               child: Text('Closing…', style: t.body),
             ),
@@ -596,13 +597,15 @@ class _AuthDialogState extends State<_AuthDialog> {
         vertical: ConnectiveTheme.s24,
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints:
+            const BoxConstraints(maxWidth: ConnectiveTheme.dialogMaxWidth),
         child: Container(
           padding: const EdgeInsets.all(ConnectiveTheme.s20),
           decoration: BoxDecoration(
             color: t.surface,
             borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
-            border: Border.all(color: t.border, width: 1),
+            border:
+                Border.all(color: t.border, width: ConnectiveTheme.borderWidth),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -646,7 +649,7 @@ class _AuthDialogState extends State<_AuthDialog> {
                       _obscure
                           ? Icons.visibility_outlined
                           : Icons.visibility_off_outlined,
-                      size: 18,
+                      size: ConnectiveTheme.s18,
                     ),
                     onPressed: () => setState(() => _obscure = !_obscure),
                   ),
@@ -728,7 +731,8 @@ class _Sidebar extends StatelessWidget {
       decoration: BoxDecoration(
         color: t.sidebar,
         border: Border(
-          right: BorderSide(color: t.border, width: 1),
+          right:
+              BorderSide(color: t.border, width: ConnectiveTheme.borderWidth),
         ),
       ),
       child: Column(
@@ -914,7 +918,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                     curve: ConnectiveMotion.standard,
                     builder: (context, color, _) => Icon(
                       selected ? widget.activeIcon : widget.icon,
-                      size: 18,
+                      size: ConnectiveTheme.s18,
                       color: color ?? iconForeground,
                     ),
                   ),
@@ -939,8 +943,8 @@ class _SidebarItemState extends State<_SidebarItem> {
                   ),
                   if (widget.showUpdateDot)
                     Container(
-                      width: 6,
-                      height: 6,
+                      width: ConnectiveTheme.dotSize,
+                      height: ConnectiveTheme.dotSize,
                       decoration: BoxDecoration(
                         color: t.textSecondary,
                         shape: BoxShape.circle,
@@ -1018,7 +1022,8 @@ class _SidebarStatusState extends State<_SidebarStatus> {
               decoration: BoxDecoration(
                 color: _hover ? t.surfaceHover : ConnectiveTheme.transparent,
                 border: Border(
-                  top: BorderSide(color: t.divider, width: 1),
+                  top: BorderSide(
+                      color: t.divider, width: ConnectiveTheme.borderWidth),
                 ),
               ),
               child: Row(

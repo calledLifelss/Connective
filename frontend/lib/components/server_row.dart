@@ -218,7 +218,7 @@ class _ServerRowState extends State<ServerRow> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         ConnectiveTheme.s16,
-        0,
+        ConnectiveTheme.s0,
         ConnectiveTheme.s16,
         ConnectiveTheme.s12,
       ),
@@ -341,7 +341,7 @@ class _ServerRowState extends State<ServerRow> {
                 title: 'Delete server?',
                 subtitle: 'This removes it from your saved endpoints',
                 icon: Icons.delete_outline_rounded,
-                width: 410,
+                width: ConnectiveTheme.dialogWidth,
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(c, false),

@@ -87,8 +87,8 @@ void main() {
   }
 
   Future<void> seedLab(WidgetTester tester) async {
-    await tester.runAsync(() => store.addSubscription(
-        'Lab', 'http://127.0.0.1:${lab.subPort}/sub'));
+    await tester.runAsync(() =>
+        store.addSubscription('Lab', 'http://127.0.0.1:${lab.subPort}/sub'));
     await tester.runAsync(() => store.updateSubscriptions());
   }
 
@@ -97,16 +97,15 @@ void main() {
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
 
-    // Connection section: state + AUTO + connect control.
+    // Connection section: state + connect control. The AUTO/mode text
+    // is deliberately NOT on the connection card anymore — it lives in
+    // the Server selection segment below (built in the scroll cache,
+    // hence skipOffstage: false at the initial viewport).
     expect(find.text('Disconnected'), findsWidgets);
-    expect(find.textContaining('AUTO'), findsWidgets);
-    expect(
-        find.byKey(const Key('dash-connection-expanded')),
-        findsOneWidget);
+    expect(find.textContaining('AUTO', skipOffstage: false), findsWidgets);
+    expect(find.byKey(const Key('dash-connection-expanded')), findsOneWidget);
     // Add Subscription entry point lives under the connection section.
-    expect(
-        find.byKey(const Key('dash-add-subscription')),
-        findsOneWidget);
+    expect(find.byKey(const Key('dash-add-subscription')), findsOneWidget);
     // Empty state guides the user (below the fold: scroll first).
     await see(tester, find.textContaining('No servers'));
     expect(find.textContaining('No servers'), findsOneWidget);
@@ -151,15 +150,12 @@ void main() {
     await tester.tap(find.byKey(const Key('dash-add-subscription')));
     await settle(tester);
     expect(find.text('Add subscription'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Lab');
     await tester.enterText(
-        find.widgetWithText(TextField, 'Name'), 'Lab');
-    await tester.enterText(
-        find.widgetWithText(
-            TextField, 'Subscription URL (https://…)'),
+        find.widgetWithText(TextField, 'Subscription URL (https://…)'),
         'http://127.0.0.1:${lab.subPort}/sub');
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.runAsync(
-        () => Future.delayed(const Duration(seconds: 1)));
+    await tester.runAsync(() => Future.delayed(const Duration(seconds: 1)));
     await settle(tester);
 
     // Still on the dashboard: fetch servers, sub appears with T1/T2.
@@ -181,22 +177,20 @@ void main() {
 
     // Select T2 (selection only — must NOT connect by itself).
     await see(tester, find.byTooltip('Select for connection').first);
-    await tester.tap(
-        find.byTooltip('Select for connection').first);
-    await tester.runAsync(
-        () => Future.delayed(const Duration(seconds: 1)));
+    await tester.tap(find.byTooltip('Select for connection').first);
+    await tester.runAsync(() => Future.delayed(const Duration(seconds: 1)));
     await settle(tester);
 
     expect(store.autoMode, isFalse);
     expect(store.selectedServerId, isNotEmpty);
     final selected = store.selectedServer;
     expect(selected, isNotNull);
-    // Connection section shows the SELECTED state unambiguously. The card
-    // may be scrolled above the viewport (the compact bar takes over), so
-    // the assertion must still see the offstage card.
-    expect(find.text('SELECTED', skipOffstage: false), findsWidgets);
-    expect(find.textContaining(selected!.displayName),
-        findsWidgets);
+    // No SELECTED chip anywhere: the manual/auto state lives only in
+    // the Server selection segment below the connection card (the card
+    // itself deliberately carries no mode chip). The selected server's
+    // name is shown by the segment help and the connection card.
+    expect(find.text('SELECTED', skipOffstage: false), findsNothing);
+    expect(find.textContaining(selected!.displayName), findsWidgets);
     // AUTO is gone as the mode, but the way back is obvious.
     expect(find.text('Use Auto'), findsOneWidget);
     expect(store.connectionState, 'disconnected');
@@ -204,8 +198,7 @@ void main() {
     // Back to AUTO.
     await see(tester, find.text('Use Auto'));
     await tester.tap(find.text('Use Auto'));
-    await tester.runAsync(
-        () => Future.delayed(const Duration(seconds: 1)));
+    await tester.runAsync(() => Future.delayed(const Duration(seconds: 1)));
     await settle(tester);
     expect(store.autoMode, isTrue);
     expect(find.text('SELECTED', skipOffstage: false), findsNothing);
@@ -233,17 +226,18 @@ void main() {
     print('DASHBOARD 500-node render+settle: ${sw.elapsedMilliseconds}ms');
 
     // Scroll deep: the compact bar appears with the same action.
-    await tester.drag(find.byKey(const Key('dash-scroll')),
-        const Offset(0, -1500));
+    await tester.drag(
+        find.byKey(const Key('dash-scroll')), const Offset(0, -1500));
     await settle(tester);
-    expect(
-        find.byKey(const Key('dash-compact-bar')), findsOneWidget);
+    expect(find.byKey(const Key('dash-compact-bar')), findsOneWidget);
     expect(
         tester
-            .widget<Align>(find.ancestor(
-              of: find.byKey(const Key('dash-compact-bar')),
-              matching: find.byType(Align),
-            ).first)
+            .widget<Align>(find
+                .ancestor(
+                  of: find.byKey(const Key('dash-compact-bar')),
+                  matching: find.byType(Align),
+                )
+                .first)
             .heightFactor,
         1);
 
@@ -253,12 +247,10 @@ void main() {
     await settle(tester);
 
     // Connect from the persistent control.
-    await tester
-        .tap(find.byKey(const Key('dash-compact-connect')));
+    await tester.tap(find.byKey(const Key('dash-compact-connect')));
     var connected = false;
     for (var i = 0; i < 8 && !connected; i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(seconds: 2)));
+      await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
       await settle(tester);
       connected = find.text('Connected').evaluate().isNotEmpty;
     }
@@ -267,27 +259,26 @@ void main() {
     expect(store.activeServerId, t2.id);
     // Attention returned to the connection section: the scroll is back at
     // the top and the compact bar has collapsed (it stays mounted).
-    final scrollView = tester.widget<CustomScrollView>(
-        find.byKey(const Key('dash-scroll')));
+    final scrollView =
+        tester.widget<CustomScrollView>(find.byKey(const Key('dash-scroll')));
     expect(scrollView.controller!.offset, 0);
     expect(
         tester
-            .widget<Align>(find.ancestor(
-              of: find.byKey(const Key('dash-compact-bar')),
-              matching: find.byType(Align),
-            ).first)
+            .widget<Align>(find
+                .ancestor(
+                  of: find.byKey(const Key('dash-compact-bar')),
+                  matching: find.byType(Align),
+                )
+                .first)
             .heightFactor,
         0);
-    expect(
-        find.byKey(const Key('dash-connection-expanded')),
-        findsOneWidget);
+    expect(find.byKey(const Key('dash-connection-expanded')), findsOneWidget);
 
     // Disconnect from the connection section.
     await tester.tap(find.byKey(const Key('connect-button')));
     var gone = false;
     for (var i = 0; i < 6 && !gone; i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(seconds: 2)));
+      await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
       await settle(tester);
       gone = find.text('Connected').evaluate().isEmpty;
     }
@@ -303,13 +294,11 @@ void main() {
     await settle(tester);
 
     // Dashboard search narrows to matches.
-    await tester.enterText(
-        find.byKey(const Key('dash-search')), 'T1');
+    await tester.enterText(find.byKey(const Key('dash-search')), 'T1');
     await settle(tester);
     expect(find.text('T1'), findsWidgets);
     expect(find.text('T2'), findsNothing);
-    await tester.enterText(
-        find.byKey(const Key('dash-search')), '');
+    await tester.enterText(find.byKey(const Key('dash-search')), '');
     await settle(tester);
     await see(tester, find.text('T2'));
     expect(find.text('T2'), findsOneWidget);
@@ -322,21 +311,21 @@ void main() {
         find.byKey(const Key('dash-scroll')), const Offset(0, 3000));
     await settle(tester);
     expect(find.byKey(const Key('dash-update-all')), findsOneWidget);
-    expect(
-        find.byKey(const Key('dash-add-subscription')), findsOneWidget);
+    expect(find.byKey(const Key('dash-add-subscription')), findsOneWidget);
     expect(find.byKey(const Key('dash-add-server')), findsOneWidget);
-    expect(
-        find.byKey(const Key('dash-import-server')), findsOneWidget);
+    expect(find.byKey(const Key('dash-import-server')), findsOneWidget);
     expect(find.byKey(const Key('dash-tun-toggle')), findsOneWidget);
-    expect(find.textContaining('AUTO'), findsWidgets);
+    // AUTO lives in the Server selection segment (see above), which is
+    // in the scroll cache but below the fold here.
+    expect(find.textContaining('AUTO', skipOffstage: false), findsWidgets);
 
     // The TUN switch on the dashboard drives the real backend setting.
     final tun = store.settings.tunEnabled;
     await see(tester, find.byKey(const Key('dash-tun-toggle')));
     await tester.tap(find.byKey(const Key('dash-tun-toggle')));
     for (var i = 0; i < 10 && store.settings.tunEnabled == tun; i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 500)));
+      await tester
+          .runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
       await settle(tester);
     }
     expect(store.settings.tunEnabled, isNot(tun));

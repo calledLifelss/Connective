@@ -47,8 +47,7 @@ void main() {
   group('ServerNameText', () {
     for (final width in <double>[900, 1280]) {
       for (final name in <String>[star, infinity, longName, persian]) {
-        testWidgets('renders "$name" at ${width.toInt()}px',
-            (tester) async {
+        testWidgets('renders "$name" at ${width.toInt()}px', (tester) async {
           tester.view.physicalSize = Size(width, 700);
           tester.view.devicePixelRatio = 1.0;
           addTearDown(tester.view.reset);
@@ -123,6 +122,57 @@ void main() {
       expect(ServerNameText.renderString(persian), contains('\u2069'));
       // Latin/emoji names stay byte-for-byte so find.text(rawName) works.
       expect(ServerNameText.renderString(star), star);
+    });
+
+    // Verbatim rule: nothing is ever stripped from a stored name. The
+    // flag emoji in the name is the one flag shown (no drawn flag asset
+    // is rendered beside it), and ⭐/♾️ markers survive untouched.
+    test('flag emoji and markers are preserved verbatim', () {
+      const usFlag = '\u{1F1FA}\u{1F1F8} United States-1';
+      const turkeyStar = '\u2B50 Turkey-2';
+      const unlimitedInfo = '\u267E\uFE0F 28 Days - 18.29GB';
+      expect(ServerNameText.renderString(usFlag), usFlag);
+      expect(ServerNameText.renderString(turkeyStar), turkeyStar);
+      expect(ServerNameText.renderString(unlimitedInfo), unlimitedInfo);
+      expect(serverWith(usFlag).rawName, usFlag);
+    });
+
+    test('RTL runs are isolated without moving the parentheses', () {
+      const name = 'Germany-2 (\u0627\u06CC\u0631\u0627\u0646\u0633\u0644 '
+          '\u062C\u062F\u06CC\u062F)';
+      final rendered = ServerNameText.renderString(name);
+      // The Persian run (both words + inner space) sits inside one
+      // isolate pair; the surrounding Latin text and '(' stay outside.
+      expect(rendered, contains('\u2068'));
+      expect(rendered, contains('\u2069'));
+      expect(rendered, startsWith('Germany-2 ('));
+      expect(rendered, endsWith(')'));
+      // Removing the isolate controls yields the stored name exactly.
+      final stripped =
+          rendered.replaceAll('\u2068', '').replaceAll('\u2069', '');
+      expect(stripped, name);
+    });
+  });
+
+  group('Server.isInfoEntry', () {
+    test('quota/expiry remarks are info entries', () {
+      expect(serverWith('25 Days - 17.77GB').isInfoEntry, isTrue);
+      expect(serverWith('\u267E\uFE0F 28 Days - 18.29GB').isInfoEntry, isTrue);
+      expect(serverWith('10 hours - 500MB').isInfoEntry, isTrue);
+    });
+
+    test('real server names are not info entries', () {
+      expect(serverWith(star).isInfoEntry, isFalse);
+      expect(serverWith(infinity).isInfoEntry, isTrue,
+          reason: 'the infinity marker prefixes a quota remark');
+      expect(serverWith('\u{1F1FA}\u{1F1F8} United States-1').isInfoEntry,
+          isFalse);
+      expect(
+          serverWith('Germany-2 (\u0627\u06CC\u0631\u0627\u0646\u0633\u0644 '
+                  '\u062C\u062F\u06CC\u062F)')
+              .isInfoEntry,
+          isFalse);
+      expect(serverWith(longName).isInfoEntry, isFalse);
     });
   });
 

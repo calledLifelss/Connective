@@ -332,6 +332,9 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double radioSize = 18;
   static const double radioDot = 8;
   static const double detailLabelWidth = 96;
+  static const double dialogWidth = 410;
+  static const double dialogMaxWidth = 440;
+  static const double subscriptionHeaderMinHeight = 64;
   static const int maxServerNameLines = 2;
 
   // ---------------------------------------------------------------------------
@@ -357,6 +360,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
 
   /// Tight multi-line leading for dense diagnostic text.
   static const double lineHeightTight = 1.35;
+  static const double lineHeightRelaxed = 1.5;
 
   // ---------------------------------------------------------------------------
   // Layout metrics shared by the shell and pages (spec sections 0 and 2).
@@ -1285,7 +1289,7 @@ class ConnectiveMotion {
   // Stats, chart and screens.
   static const Duration statTween = Duration(milliseconds: 400);
   static const Duration chartGlide = Duration(milliseconds: 200);
-  static const Duration chartPeak = Duration(milliseconds: 300);
+  static const Duration chartPeak = Duration(milliseconds: 200);
   static const Duration pageEnter = Duration(milliseconds: 120);
   static const Duration pageExit = Duration(milliseconds: 120);
   static const Duration sidebarPill = Duration(milliseconds: 200);
@@ -1334,7 +1338,7 @@ class ConnectiveMotion {
   static const Duration tooltipFade = Duration(milliseconds: 100);
   static const Duration themeSwitch = Duration(milliseconds: 200);
   static const Duration scroll = Duration(milliseconds: 350);
-  static const Duration progressFill = Duration(milliseconds: 340);
+  static const Duration progressFill = Duration(milliseconds: 200);
 
   /// Curves used by incidental motion (scrolling, progress, stats) that is not
   /// part of the 9.2 choreography but must still come from the motion class.

@@ -71,7 +71,8 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
           duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
           curve: ConnectiveMotion.standard,
           color: _hover ? t.surfaceHover : ConnectiveTheme.transparent,
-          constraints: const BoxConstraints(minHeight: 64),
+          constraints: const BoxConstraints(
+              minHeight: ConnectiveTheme.subscriptionHeaderMinHeight),
           padding: const EdgeInsets.symmetric(
             horizontal: ConnectiveTheme.s16,
             vertical: ConnectiveTheme.s10,
@@ -128,7 +129,7 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                             updateProblem
                                 ? Icons.error_outline_rounded
                                 : Icons.info_outline_rounded,
-                            size: 16,
+                            size: ConnectiveTheme.s16,
                             color: infoColor,
                           ),
                         ),
@@ -200,7 +201,7 @@ class _SubscriptionHeaderState extends State<SubscriptionHeader> {
                 curve: ConnectiveMotion.standard,
                 child: Icon(
                   Icons.chevron_right_rounded,
-                  size: 18,
+                  size: ConnectiveTheme.s18,
                   color: t.textTertiary,
                 ),
               ),
@@ -394,6 +395,8 @@ class _RefreshButtonState extends State<_RefreshButton>
   bool _rotating = false;
   bool _finishing = false;
 
+  bool get _reduced => MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+
   @override
   void initState() {
     super.initState();
@@ -402,7 +405,7 @@ class _RefreshButtonState extends State<_RefreshButton>
       duration: ConnectiveMotion.refresh,
     );
     _rotating = widget.updating;
-    if (_rotating) _c.repeat();
+    if (_rotating && !_reduced) _c.repeat();
   }
 
   @override
@@ -411,7 +414,7 @@ class _RefreshButtonState extends State<_RefreshButton>
     if (widget.updating && !oldWidget.updating) {
       _finishing = false;
       _rotating = true;
-      _c.repeat();
+      if (!_reduced) _c.repeat();
     } else if (!widget.updating && oldWidget.updating) {
       _finishTurn();
     }
@@ -495,7 +498,7 @@ Future<void> subscriptionMenu(
               title: 'Delete subscription?',
               subtitle: 'Every server it brought in goes with it',
               icon: Icons.delete_outline_rounded,
-              width: 410,
+              width: ConnectiveTheme.dialogWidth,
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(c, false),
@@ -510,7 +513,8 @@ Future<void> subscriptionMenu(
               ],
               child: Text('"${sub.name}" and its servers will be removed.',
                   style: ConnectiveTheme.of(c).body.copyWith(
-                      height: 1.5, color: ConnectiveTheme.of(c).textSecondary)),
+                      height: ConnectiveTheme.lineHeightRelaxed,
+                      color: ConnectiveTheme.of(c).textSecondary)),
             ),
           ) ??
           false;
@@ -584,12 +588,14 @@ Future<void> showSubscriptionDialog(
           elevation: 0,
           insetPadding: const EdgeInsets.all(ConnectiveTheme.s24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
+            constraints:
+                const BoxConstraints(maxWidth: ConnectiveTheme.dialogMaxWidth),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: t.surface,
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
-                border: Border.all(color: t.border, width: 1),
+                border: Border.all(
+                    color: t.border, width: ConnectiveTheme.borderWidth),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(ConnectiveTheme.rXl),
@@ -617,7 +623,7 @@ Future<void> showSubscriptionDialog(
                             ),
                             child: Icon(
                               Icons.cloud_download_outlined,
-                              size: 18,
+                              size: ConnectiveTheme.s18,
                               color: t.textSecondary,
                             ),
                           ),
@@ -637,7 +643,6 @@ Future<void> showSubscriptionDialog(
                           CIconButton(
                             icon: Icons.close_rounded,
                             tooltip: 'Close',
-                            size: 28,
                             onPressed: () => Navigator.pop(c),
                           ),
                         ],
@@ -718,7 +723,9 @@ Future<void> showSubscriptionDialog(
                       ),
                       decoration: BoxDecoration(
                         border: Border(
-                          top: BorderSide(color: t.divider, width: 1),
+                          top: BorderSide(
+                              color: t.divider,
+                              width: ConnectiveTheme.borderWidth),
                         ),
                       ),
                       child: Row(
@@ -805,7 +812,8 @@ class _DialogSaveButtonState extends State<_DialogSaveButton> {
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
               side: const BorderSide(
-                  color: ConnectiveTheme.transparent, width: 1),
+                  color: ConnectiveTheme.transparent,
+                  width: ConnectiveTheme.borderWidth),
             ),
           ),
           textStyle: WidgetStateProperty.all(t.buttonText),
@@ -818,7 +826,7 @@ class _DialogSaveButtonState extends State<_DialogSaveButton> {
                   width: ConnectiveTheme.s14,
                   height: ConnectiveTheme.s14,
                   child: CircularProgressIndicator(
-                    strokeWidth: 1.5,
+                    strokeWidth: ConnectiveTheme.strokeHairline,
                     color: t.onAccent,
                   ),
                 )
