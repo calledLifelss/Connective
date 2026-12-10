@@ -49,6 +49,10 @@ jobs:
           "C:\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
           & C:\flutter\bin\flutter.bat --version
           if ($LASTEXITCODE -ne 0) { throw 'flutter --version failed' }
+          # Fresh SDK downloads don't enable the Windows desktop
+          # target by default (the old setup action did it for us).
+          & C:\flutter\bin\flutter.bat config --enable-windows-desktop
+          if ($LASTEXITCODE -ne 0) { throw 'flutter config failed' }
 
       - name: backend tests
         working-directory: backend
