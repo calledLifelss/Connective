@@ -610,8 +610,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       surface: Color.lerp(_surface, other._surface, t)!,
       surfaceHover: Color.lerp(_surfaceHover, other._surfaceHover, t)!,
       surfacePressed: Color.lerp(_surfacePressed, other._surfacePressed, t)!,
-      surfaceSelected:
-          Color.lerp(_surfaceSelected, other._surfaceSelected, t)!,
+      surfaceSelected: Color.lerp(_surfaceSelected, other._surfaceSelected, t)!,
       border: Color.lerp(_border, other._border, t)!,
       divider: Color.lerp(_divider, other._divider, t)!,
       textPrimary: Color.lerp(_textPrimary, other._textPrimary, t)!,
@@ -899,7 +898,8 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
           }),
           overlayColor: WidgetStateProperty.all(Colors.transparent),
           iconSize: WidgetStateProperty.all(iconSize),
-          minimumSize: WidgetStateProperty.all(const Size(controlHeight, controlHeight)),
+          minimumSize:
+              WidgetStateProperty.all(const Size(controlHeight, controlHeight)),
           shape: WidgetStateProperty.all(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(rSm)),
           ),
@@ -943,7 +943,8 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         }),
         checkColor: WidgetStateProperty.all(t.onAccent),
         side: BorderSide(color: t.border, width: 1.5),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(rCheck)),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(rCheck)),
         overlayColor: WidgetStateProperty.all(Colors.transparent),
       ),
       dialogTheme: DialogThemeData(
@@ -1252,7 +1253,6 @@ extension ConnectiveThemeTokens on ConnectiveTheme {
   /// Keyboard focus ring: 2px accent at 60% alpha (focus only, never
   /// used for the selected state).
   Color get focusRing => _accent.withValues(alpha: 0.60);
-
 }
 
 /// Motion tokens (spec section 9.1 and 9.2). Every duration and curve used by
