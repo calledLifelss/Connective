@@ -31,6 +31,8 @@ $ErrorActionPreference = 'Stop'
 try { Start-Transcript -Path (Join-Path $PSScriptRoot 'build.log') -Force | Out-Null } catch {}
 # Windows PowerShell 5.1 defaults can refuse modern TLS handshakes.
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# Progress bars make multi-GB downloads crawl; silence them.
+$ProgressPreference = 'SilentlyContinue'
 
 function Say([string]$m) { Write-Host "== $m" -ForegroundColor Cyan; Write-Host "" }
 function Fail([string]$m) { Write-Host "FAILED: $m" -ForegroundColor Red; throw $m }
@@ -51,15 +53,24 @@ function Ensure-OnPath([string]$Dir) {
     if ($env:PATH -notlike "*$Dir*") { $env:PATH = "$Dir;$env:PATH" }
 }
 
-function Download([string]$Url, [string]$Out) {
-    if (Test-Path $Out) { return }
+function Download([string]$Url, [string]$Out, [long]$MinBytes = 0) {
+    # A previous interrupted run can leave a partial file behind:
+    # never trust an existing file below the expected size floor.
+    if ((Test-Path $Out) -and ((Get-Item $Out).Length -ge $MinBytes)) { return }
+    if (Test-Path $Out) {
+        Write-Host "existing partial download ($(Get-Item $Out | Select-Object -ExpandProperty Length) bytes) - re-downloading"
+        Remove-Item $Out -Force
+    }
     Say "downloading $Url"
     Invoke-WebRequest $Url -OutFile $Out
+    if ($MinBytes -gt 0 -and (Get-Item $Out).Length -lt $MinBytes) {
+        Fail "download incomplete: $Out ($((Get-Item $Out).Length) bytes < $MinBytes)"
+    }
 }
 
 # ---------------------------------------------------------------- git (flutter needs it)
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Say 'git not found — trying winget, then portable MinGit'
+    Say 'git not found - trying winget, then portable MinGit'
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         winget install -e --id Git.Git --silent --accept-source-agreements --accept-package-agreements
         $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
@@ -67,7 +78,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         # Portable fallback (no admin, no winget): MinGit latest.
         $mingitZip = Join-Path $Tools 'mingit.zip'
-        Download 'https://github.com/git-for-windows/git/releases/latest/download/MinGit-64-bit.zip' $mingitZip
+        Download 'https://github.com/git-for-windows/git/releases/latest/download/MinGit-64-bit.zip' $mingitZip 31457280
         $mingitDir = Join-Path $Tools 'mingit'
         New-Item -ItemType Directory -Force -Path $mingitDir | Out-Null
         tar -xf $mingitZip -C $mingitDir
@@ -75,7 +86,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         Ensure-OnPath (Join-Path $mingitDir 'cmd')
     }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        Fail 'git unavailable — install Git for Windows manually (https://git-scm.com/download/win), then re-run build.bat'
+        Fail 'git unavailable - install Git for Windows manually (https://git-scm.com/download/win), then re-run build.bat'
     }
 }
 
@@ -85,12 +96,12 @@ $GoDir = Join-Path $Tools 'go'
 $GoBin = Join-Path $GoDir 'bin\go.exe'
 if (-not (Test-Path $GoBin)) {
     $goZip = Join-Path $Tools 'go-win.zip'
-    Download 'https://go.dev/dl/go1.27.5.windows-amd64.zip' $goZip
-    Say 'extracting Go (tar — handles Flutter-style long paths too)'
+    Download 'https://go.dev/dl/go1.27.5.windows-amd64.zip' $goZip 62914560
+    Say 'extracting Go (tar - handles Flutter-style long paths too)'
     New-Item -ItemType Directory -Force -Path $GoDir | Out-Null
     tar -xf $goZip -C $Tools
     if ($LASTEXITCODE -ne 0) { Fail 'Go extract failed' }
-    # zip contains a top-level go\ dir: $Tools\go already is the SDK root after tar into $Tools? tar extracts "go/..." under $Tools → $Tools\go. Our $GoDir IS $Tools\go. ok.
+    # zip contains a top-level go\ dir: $Tools\go already is the SDK root after tar into $Tools? tar extracts "go/..." under $Tools - $Tools\go. Our $GoDir IS $Tools\go. ok.
 }
 if (-not (Test-Path $GoBin)) { Fail "go.exe not found at $GoBin after extract" }
 Ensure-OnPath (Join-Path $GoDir 'bin')
@@ -106,7 +117,7 @@ if (-not (Test-Path $FlutterBat)) {
     if (-not $entry) { Fail 'stable flutter release not found in manifest' }
     $url = "https://storage.googleapis.com/flutter_infra_release/releases/$($entry.archive)"
     $zip = Join-Path $Tools 'flutter.zip'
-    Download $url $zip
+    Download $url $zip 1610612736
     Say "extracting Flutter SDK ($($entry.version)) with tar (Expand-Archive truncates long paths)"
     tar -xf $zip -C $Tools
     if ($LASTEXITCODE -ne 0) { Fail 'Flutter extract failed' }
@@ -126,9 +137,9 @@ $vcvars = @(
     "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $vcvars) {
-    Say 'not found — installing VS 2022 Build Tools with the C++ workload via winget (several GB, one-time)'
+    Say 'not found - installing VS 2022 Build Tools with the C++ workload via winget (several GB, one-time)'
     winget install -e --id Microsoft.VisualStudio.2022.BuildTools --silent --accept-source-agreements --accept-package-agreements --override "--wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-    if ($LASTEXITCODE -ne 0) { Fail 'VS Build Tools install failed — install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
+    if ($LASTEXITCODE -ne 0) { Fail 'VS Build Tools install failed - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
     $vcvars = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 }
 Write-Host "MSVC: $vcvars"
@@ -220,9 +231,9 @@ Write-Host "portable tree: $Portable"
 Say 'installer: locating Inno Setup'
 $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) {
-    Say 'not found — installing via winget'
+    Say 'not found - installing via winget'
     winget install -e --id JRSoftware.InnoSetup --silent --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) { Write-Host 'WARNING: Inno Setup install failed — portable tree is ready; install Inno Setup manually and re-run for the .exe' -ForegroundColor Yellow }
+    if ($LASTEXITCODE -ne 0) { Write-Host 'WARNING: Inno Setup install failed - portable tree is ready; install Inno Setup manually and re-run for the .exe' -ForegroundColor Yellow }
 }
 if (Test-Path $iscc) {
     Say 'compiling installer'
@@ -235,7 +246,7 @@ if (Test-Path $iscc) {
         Write-Host "installer: $(Join-Path $PSScriptRoot $setup.Name)" -ForegroundColor Green
     }
 } else {
-    Write-Host 'WARNING: Inno Setup not available — skipping installer, portable/ tree is ready to run.' -ForegroundColor Yellow
+    Write-Host 'WARNING: Inno Setup not available - skipping installer, portable/ tree is ready to run.' -ForegroundColor Yellow
 }
 
 Write-Host ""

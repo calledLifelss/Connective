@@ -30,9 +30,21 @@ func run(args []string) int {
 	}
 	sock, method := args[0], args[1]
 	req := map[string]any{"v": "1", "id": "1", "type": method}
+	// Params JSON via argv[2], or via env IPCPROBE_PARAMS when argv[2]
+	// is "@": PowerShell mangles embedded double quotes when passing
+	// JSON as a native-command argument (observed on real Windows:
+	// '{"tunEnabled":true}' arrived as {tunEnabled:true}), while env
+	// vars pass through byte-exact.
+	arg2 := ""
 	if len(args) == 3 {
+		arg2 = args[2]
+	}
+	if arg2 == "@" {
+		arg2 = os.Getenv("IPCPROBE_PARAMS")
+	}
+	if arg2 != "" {
 		var params any
-		if err := json.Unmarshal([]byte(args[2]), &params); err != nil {
+		if err := json.Unmarshal([]byte(arg2), &params); err != nil {
 			fmt.Fprintln(os.Stderr, "bad params json:", err)
 			return 3
 		}

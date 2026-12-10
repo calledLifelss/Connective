@@ -51,7 +51,12 @@ function Step([string]$Name, [scriptblock]$Body) {
 function Invoke-Probe([string]$Method, [string]$ParamsJson = $null, [switch]$AllowFail) {
     $out = ''
     if ($ParamsJson) {
-        $out = & $script:Probe $script:Sock $Method $ParamsJson 2>&1
+        # Params via env var, NOT argv: PowerShell mangles embedded
+        # double quotes when passing JSON to a native exe
+        # ('{"tunEnabled":true}' arrives as {tunEnabled:true}).
+        # ipcprobe reads IPCPROBE_PARAMS when argv[2] is '@'.
+        $env:IPCPROBE_PARAMS = $ParamsJson
+        $out = & $script:Probe $script:Sock $Method '@' 2>&1
     } else {
         $out = & $script:Probe $script:Sock $Method 2>&1
     }
@@ -102,6 +107,13 @@ Step 'env-report' {
 Step 'install-default-dir' {
     $p = Start-Process -FilePath $script:Installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+    # Resolve the real install root: 32-bit installers land in
+    # Program Files (x86) even on x64 Windows ({autopf} follows the
+    # installer's architecture). Probe both, remember the winner.
+    $resolved = @('C:\Program Files\Connective', 'C:\Program Files (x86)\Connective') |
+        Where-Object { Test-Path (Join-Path $_ 'current.txt') } | Select-Object -First 1
+    if (-not $resolved) { throw 'no install root found under either Program Files location' }
+    $script:AppRoot = $resolved
     $ver = (Get-Content (Join-Path $script:AppRoot 'current.txt') -Raw).Trim()
     if (-not $ver) { throw 'current.txt empty' }
     $tree = Join-Path $script:AppRoot "versions\$ver"
@@ -354,7 +366,8 @@ Step 'ipc-functions' {
     if ([int]$now.testConcurrency -ne 9) { throw "settings round-trip failed: testConcurrency=$($now.testConcurrency)" }
     Invoke-Probe 'settings.update' (@{ testConcurrency = [int]$orig.testConcurrency } | ConvertTo-Json -Compress) | Out-Null
     # MTU validation rejects out-of-range instead of normalizing
-    $bad = & $script:Probe $script:Sock 'settings.update' '{"mtu":100}' 2>&1
+    $env:IPCPROBE_PARAMS = '{"mtu":100}'
+    $bad = & $script:Probe $script:Sock 'settings.update' '@' 2>&1
     if ($LASTEXITCODE -eq 0) { throw 'settings.update accepted mtu=100 (must reject <1280)' }
     # logs flow: connect attempts + core lines land in the ring buffer
     $logs = Invoke-Probe 'logs.get'

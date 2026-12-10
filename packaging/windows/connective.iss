@@ -34,6 +34,12 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=commandline
+; Without this, Inno builds a 32-bit installer and {autopf} resolves
+; to C:\Program Files (x86) even on 64-bit Windows (observed on a
+; real dual-boot install: shortcut pointed into Program Files (x86)).
+; The app is x64-only (Flutter windows x64 runner), so force 64-bit.
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=installer-out
 OutputBaseFilename=Connective-{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
