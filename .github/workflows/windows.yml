@@ -122,7 +122,7 @@ jobs:
           # Surface WHICH tests failed in the step summary + annotations
           # (raw logs are not API-readable; these are).
           $log = Get-Content C:\flutter-test.log -Raw
-          $failed = [regex]::Matches($log, '(?m)^.*\[E\].*$') | ForEach-Object { $_.Value.Trim() }
+          $failed = [regex]::Matches($log, '(?m)The test description was:\s*\r?\n\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique
           $tail = ($log -split "`n" | Select-Object -Last 12) -join "`n"
           $summary = @("# Frontend tests (windows) — exit $testCode", "")
           if ($testCode -ne 0) {
@@ -149,12 +149,14 @@ jobs:
           # Per-test failure annotations from THIS succeeding step:
           # ::error:: lines emitted by the FAILED step itself were
           # not API-visible in testing; a later succeeding step's
-          # annotations are (verified with a probe).
+          # annotations are (verified with a probe). The CI reporter
+          # format has NO [E] markers — failures are named in
+          # "The test description was:" blocks.
           if (Test-Path C:\flutter-test.log) {
             $log = Get-Content C:\flutter-test.log -Raw
-            $failed = [regex]::Matches($log, '(?m)^.*\[E\].*$') | ForEach-Object { $_.Value.Trim() }
-            foreach ($f in $failed) { Write-Host "::error::frontend: $f" }
-            if (-not $failed) { Write-Host '::error::frontend: no [E] lines parsed (see lab-logs artifact)' }
+            $failed = [regex]::Matches($log, '(?m)The test description was:\s*\r?\n\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique
+            foreach ($f in $failed) { Write-Host "::error::frontend failed: $f" }
+            if (-not $failed) { Write-Host '::error::frontend: no failure names parsed (see lab-logs artifact)' }
           }
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -68,7 +68,7 @@ jobs:
               echo "# Frontend tests (linux) — exit $code"
               echo
               echo "## Failures"
-              grep -E '\[E\]' /tmp/flutter-test.log | sed 's/^/- /' || true
+              grep -A1 'The test description was:' /tmp/flutter-test.log | grep -v '^--$' | sed 's/^/- /' || true
               echo
               echo '## Log tail'
               echo '```'
@@ -84,11 +84,10 @@ jobs:
         # step itself did not surface via the annotations API in
         # testing; a later succeeding step's do (verified probe).
         run: |
-          grep -E '\[E\]' /tmp/flutter-test.log | while IFS= read -r line; do
-            echo "::error::frontend: $line"
-          done
-          grep -A5 'Failing tests:' /tmp/flutter-test.log | while IFS= read -r line; do
-            echo "::error::failing: $line"
+          # CI reporter format: no [E] markers — names live in
+          # "The test description was:" blocks.
+          grep -A1 'The test description was:' /tmp/flutter-test.log | grep -v '^--$' | while IFS= read -r line; do
+            echo "::error::frontend failed: $line"
           done
           true
       # Compile the Linux runner on every push: a broken CMake/runner
