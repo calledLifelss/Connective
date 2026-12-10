@@ -84,6 +84,10 @@ qemu_base() {
                 -tpmdev "emulator,id=tpm0,chardev=chrtpm"
                 -device "tpm-tis,tpmdev=tpm0" )
     fi
+    # Forward caller args (install media, -display, -daemonize...).
+    # This was missing: every script launch silently ran without
+    # its install media attached.
+    args+=("$@")
     qemu-system-x86_64 "${args[@]}"
 }
 
