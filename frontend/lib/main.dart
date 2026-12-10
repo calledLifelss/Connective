@@ -174,15 +174,25 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
     windowManager.addListener(this);
     // A logout, `kill` or session teardown must take the tunnel down
     // with the UI, not leave connectived orphaned.
-    for (final sig in const [
-      ProcessSignal.sigterm,
-      ProcessSignal.sigint,
-      ProcessSignal.sighup,
-    ]) {
-      try {
-        _signalSubs.add(sig.watch().listen((_) => _quit()));
-      } catch (_) {
-        // Windows only supports a subset of signals.
+    //
+    // Windows: watch NOTHING. Dart throws SignalException when
+    // listening for SIGTERM/SIGHUP there — and asynchronously, so a
+    // try/catch around listen() does NOT contain it (it escapes into
+    // the zone and crashes every widget test pumping this app; this
+    // was the dominant Windows CI failure). Graceful quit on Windows
+    // comes from the window-close path (_quit via windowManager),
+    // and a GUI app receives no console-control signals anyway.
+    if (!Platform.isWindows) {
+      for (final sig in const [
+        ProcessSignal.sigterm,
+        ProcessSignal.sigint,
+        ProcessSignal.sighup,
+      ]) {
+        try {
+          _signalSubs.add(sig.watch().listen((_) => _quit(), onError: (_) {}));
+        } catch (_) {
+          // A platform without this signal: skip it, others may work.
+        }
       }
     }
   }

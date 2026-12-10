@@ -234,15 +234,28 @@ class Lab {
   HttpServer? _subServer;
   IOSink? _daemonLog;
 
+  void _killQuietly(Process? p, {required bool force}) {
+    if (p == null) return;
+    try {
+      // Windows: SIGTERM is unsupported (throws SignalException,
+      // surfacing after test completion) — TerminateProcess only.
+      if (Platform.isWindows || force) {
+        p.kill(ProcessSignal.sigkill);
+      } else {
+        p.kill(ProcessSignal.sigterm);
+      }
+    } catch (_) {}
+  }
+
   Future<void> stop() async {
-    daemon?.kill(ProcessSignal.sigterm);
+    _killQuietly(daemon, force: false);
     for (final p in procs) {
-      p.kill(ProcessSignal.sigterm);
+      _killQuietly(p, force: false);
     }
     await Future.delayed(const Duration(seconds: 1));
-    daemon?.kill(ProcessSignal.sigkill);
+    _killQuietly(daemon, force: true);
     for (final p in procs) {
-      p.kill(ProcessSignal.sigkill);
+      _killQuietly(p, force: true);
     }
     await _subServer?.close(force: true);
     await _daemonLog?.flush();

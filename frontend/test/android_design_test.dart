@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:connective/models/server.dart';
 import 'package:connective/models/stats.dart';
@@ -361,6 +362,8 @@ void main() {
 
       await _stopTimers(tester);
       store.dispose();
-    });
+      // Linux-rendered pixel references; font rasterization differs
+      // per OS (same skip as the desktop goldens in golden_test.dart).
+    }, skip: Platform.isWindows);
   }
 }
