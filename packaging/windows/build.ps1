@@ -1,0 +1,224 @@
+<#
+.SYNOPSIS
+  One-click native Windows build for Connective. Double-click
+  build.bat (it re-launches elevated), or run this script from an
+  admin PowerShell. It bootstraps everything missing (Go, Flutter,
+  sing-box, wintun, Inno Setup, VS Build Tools via winget), builds
+  the backend + Flutter app, stages the versioned tree, and compiles
+  the Inno Setup installer next to this script.
+
+  Layout expected:
+    <folder>\build.bat / build.ps1
+    <folder>\src\backend, src\frontend, src\packaging
+
+  Outputs:
+    <folder>\portable\versions\<ver>\...   runnable tree (no install)
+    <folder>\Connective-<ver>-windows-x64-setup.exe  (when Inno found)
+
+  Pinned downloads (host-verified):
+    sing-box 1.14.1 windows-amd64 sha256 5197f16d...baa89
+    wintun 0.14.1                  sha256 07c25618...4ef51
+#>
+[CmdletBinding()]
+param(
+    [string]$SrcRoot = (Join-Path $PSScriptRoot 'src')
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Say([string]$m) { Write-Host "== $m" -ForegroundColor Cyan; Write-Host "" }
+function Fail([string]$m) { Write-Host "FAILED: $m" -ForegroundColor Red; throw $m }
+
+$Tools   = Join-Path $PSScriptRoot '.tools'
+$Stage   = Join-Path $PSScriptRoot 'stage'
+$Portable = Join-Path $PSScriptRoot 'portable'
+New-Item -ItemType Directory -Force -Path $Tools, $Stage, $Portable | Out-Null
+
+# ---------------------------------------------------------------- version
+Say 'reading version from pubspec.yaml'
+$pubspec = Get-Content (Join-Path $SrcRoot 'frontend\pubspec.yaml') -Raw
+if ($pubspec -notmatch 'version:\s*([0-9]+\.[0-9]+\.[0-9]+)') { Fail 'cannot parse version from pubspec.yaml' }
+$Ver = $Matches[1]
+Write-Host "version: $Ver"
+
+function Ensure-OnPath([string]$Dir) {
+    if ($env:PATH -notlike "*$Dir*") { $env:PATH = "$Dir;$env:PATH" }
+}
+
+function Download([string]$Url, [string]$Out) {
+    if (Test-Path $Out) { return }
+    Say "downloading $Url"
+    Invoke-WebRequest $Url -OutFile $Out
+}
+
+# ---------------------------------------------------------------- git (flutter needs it)
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Say 'git not found — installing via winget'
+    winget install -e --id Git.Git --silent --accept-source-agreements --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) { Fail 'git install failed — install Git for Windows manually: https://git-scm.com/download/win' }
+    $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
+}
+
+# ---------------------------------------------------------------- Go
+Say 'toolchains: Go'
+$GoDir = Join-Path $Tools 'go'
+$GoBin = Join-Path $GoDir 'bin\go.exe'
+if (-not (Test-Path $GoBin)) {
+    $goZip = Join-Path $Tools 'go-win.zip'
+    Download 'https://go.dev/dl/go1.27.5.windows-amd64.zip' $goZip
+    Say 'extracting Go (tar — handles Flutter-style long paths too)'
+    New-Item -ItemType Directory -Force -Path $GoDir | Out-Null
+    tar -xf $goZip -C $Tools
+    if ($LASTEXITCODE -ne 0) { Fail 'Go extract failed' }
+    # zip contains a top-level go\ dir: $Tools\go already is the SDK root after tar into $Tools? tar extracts "go/..." under $Tools → $Tools\go. Our $GoDir IS $Tools\go. ok.
+}
+if (-not (Test-Path $GoBin)) { Fail "go.exe not found at $GoBin after extract" }
+Ensure-OnPath (Join-Path $GoDir 'bin')
+& $GoBin version
+
+# ---------------------------------------------------------------- Flutter
+Say 'toolchains: Flutter'
+$FlutterDir = Join-Path $Tools 'flutter'
+$FlutterBat = Join-Path $FlutterDir 'bin\flutter.bat'
+if (-not (Test-Path $FlutterBat)) {
+    $rel = Invoke-RestMethod 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json'
+    $entry = $rel.releases | Where-Object { $_.hash -eq $rel.current_release.stable } | Select-Object -First 1
+    if (-not $entry) { Fail 'stable flutter release not found in manifest' }
+    $url = "https://storage.googleapis.com/flutter_infra_release/releases/$($entry.archive)"
+    $zip = Join-Path $Tools 'flutter.zip'
+    Download $url $zip
+    Say "extracting Flutter SDK ($($entry.version)) with tar (Expand-Archive truncates long paths)"
+    tar -xf $zip -C $Tools
+    if ($LASTEXITCODE -ne 0) { Fail 'Flutter extract failed' }
+}
+Ensure-OnPath (Join-Path $FlutterDir 'bin')
+& $FlutterBat --version
+if ($LASTEXITCODE -ne 0) { Fail 'flutter --version failed' }
+& $FlutterBat config --enable-windows-desktop | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail 'flutter config failed' }
+
+# ---------------------------------------------------------------- VS Build Tools check
+Say 'checking Visual Studio Build Tools (needed by flutter build windows)'
+$vcvars = @(
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $vcvars) {
+    Say 'not found — installing VS 2022 Build Tools with the C++ workload via winget (several GB, one-time)'
+    winget install -e --id Microsoft.VisualStudio.2022.BuildTools --silent --accept-source-agreements --accept-package-agreements --override "--wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    if ($LASTEXITCODE -ne 0) { Fail 'VS Build Tools install failed — install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
+    $vcvars = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+}
+Write-Host "MSVC: $vcvars"
+
+# ---------------------------------------------------------------- sing-box + wintun (pinned)
+Say 'fetching sing-box + wintun (pinned, hash-verified)'
+$Dist = Join-Path $Tools 'dist'
+New-Item -ItemType Directory -Force -Path $Dist | Out-Null
+$sbZip = Join-Path $Tools 'sing-box.zip'
+Download 'https://github.com/SagerNet/sing-box/releases/download/v1.14.1/sing-box-1.14.1-windows-amd64.zip' $sbZip
+$h = (Get-FileHash $sbZip -Algorithm SHA256).Hash.ToLower()
+if ($h -ne '5197f16d492d93202dc623622149a6ed040f8eca263128f91d603f2b901baa89') { Fail "sing-box sha256 mismatch: $h" }
+$sbDir = Join-Path $Tools 'sb'
+if (-not (Test-Path (Join-Path $sbDir 'sing-box.exe'))) {
+    New-Item -ItemType Directory -Force -Path $sbDir | Out-Null
+    tar -xf $sbZip -C $sbDir
+    if ($LASTEXITCODE -ne 0) { Fail 'sing-box extract failed' }
+}
+$sbExe = Get-ChildItem $sbDir -Recurse -Filter 'sing-box.exe' | Select-Object -First 1 -ExpandProperty FullName
+Copy-Item $sbExe (Join-Path $Dist 'sing-box.exe') -Force
+$sbLic = Get-ChildItem $sbDir -Recurse -Filter 'LICENSE' | Select-Object -First 1 -ExpandProperty FullName
+if ($sbLic) { Copy-Item $sbLic (Join-Path $Dist 'LICENSE-sing-box.txt') -Force }
+
+$wtZip = Join-Path $Tools 'wintun.zip'
+Download 'https://www.wintun.net/builds/wintun-0.14.1.zip' $wtZip
+$wh = (Get-FileHash $wtZip -Algorithm SHA256).Hash.ToLower()
+if ($wh -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') { Fail "wintun sha256 mismatch: $wh" }
+$wtDir = Join-Path $Tools 'wintun'
+if (-not (Test-Path (Join-Path $wtDir 'wintun.dll'))) {
+    New-Item -ItemType Directory -Force -Path $wtDir | Out-Null
+    tar -xf $wtZip -C $wtDir
+    if ($LASTEXITCODE -ne 0) { Fail 'wintun extract failed' }
+}
+$wtDll = Get-ChildItem $wtDir -Recurse -Filter 'wintun.dll' | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1 -ExpandProperty FullName
+Copy-Item $wtDll (Join-Path $Dist 'wintun.dll') -Force
+$wtLic = Get-ChildItem $wtDir -Recurse -Filter 'LICENSE.txt' | Select-Object -First 1 -ExpandProperty FullName
+if ($wtLic) { Copy-Item $wtLic (Join-Path $Dist 'wintun-LICENSE.txt') -Force }
+
+# ---------------------------------------------------------------- build backend
+Say 'building Go backend (connectived, connective-helper, connective-updater)'
+$backend = Join-Path $SrcRoot 'backend'
+Push-Location $backend
+try {
+    & $GoBin build -o (Join-Path $Dist 'connectived.exe') ./cmd/connectived
+    if ($LASTEXITCODE -ne 0) { Fail 'connectived build failed' }
+    & $GoBin build -o (Join-Path $Dist 'connective-helper.exe') ./cmd/connective-helper
+    if ($LASTEXITCODE -ne 0) { Fail 'helper build failed' }
+    & $GoBin build -o (Join-Path $Dist 'connective-updater.exe') ./cmd/connective-updater
+    if ($LASTEXITCODE -ne 0) { Fail 'updater build failed' }
+} finally { Pop-Location }
+
+# ---------------------------------------------------------------- build flutter app
+Say 'building Flutter windows app (this takes a few minutes first time)'
+$frontend = Join-Path $SrcRoot 'frontend'
+Push-Location $frontend
+try {
+    & $FlutterBat pub get
+    if ($LASTEXITCODE -ne 0) { Fail 'flutter pub get failed' }
+    & $FlutterBat build windows --release --build-name $Ver --build-number 1
+    if ($LASTEXITCODE -ne 0) { Fail 'flutter build windows failed' }
+} finally { Pop-Location }
+
+# ---------------------------------------------------------------- stage tree
+Say 'staging versioned tree'
+$tree = Join-Path $Stage "versions\$Ver"
+if (Test-Path $tree) { Remove-Item $tree -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $tree | Out-Null
+Copy-Item (Join-Path $frontend 'build\windows\x64\runner\Release\*') $tree -Recurse -Force
+Copy-Item (Join-Path $Dist 'connectived.exe'), (Join-Path $Dist 'connective-helper.exe'),
+          (Join-Path $Dist 'sing-box.exe'), (Join-Path $Dist 'wintun.dll') $tree -Force
+foreach ($lic in 'wintun-LICENSE.txt', 'LICENSE-sing-box.txt') {
+    $p = Join-Path $Dist $lic
+    if (Test-Path $p) { Copy-Item $p $tree -Force }
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'updater') | Out-Null
+Copy-Item (Join-Path $Dist 'connective-updater.exe') (Join-Path $Stage 'updater\connective-updater.exe') -Force
+$Ver | Out-File -FilePath (Join-Path $Stage 'current.txt') -NoNewline -Encoding ascii
+
+foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','sing-box.exe','wintun.dll') {
+    if (-not (Test-Path (Join-Path $tree $f))) { Fail "stage missing $f" }
+}
+
+# portable copy (runnable without installing)
+if (Test-Path $Portable) { Remove-Item $Portable -Recurse -Force }
+Copy-Item $Stage $Portable -Recurse -Force
+Write-Host "portable tree: $Portable"
+
+# ---------------------------------------------------------------- installer (Inno Setup)
+Say 'installer: locating Inno Setup'
+$iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if (-not (Test-Path $iscc)) {
+    Say 'not found — installing via winget'
+    winget install -e --id JRSoftware.InnoSetup --silent --accept-source-agreements --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) { Write-Host 'WARNING: Inno Setup install failed — portable tree is ready; install Inno Setup manually and re-run for the .exe' -ForegroundColor Yellow }
+}
+if (Test-Path $iscc) {
+    Say 'compiling installer'
+    $iss = Join-Path $SrcRoot 'packaging\windows\connective.iss'
+    & $iscc "/DAppVersion=$Ver" "/DSourceDir=$Stage" $iss
+    if ($LASTEXITCODE -ne 0) { Fail "ISCC failed: $LASTEXITCODE" }
+    $setup = Get-ChildItem (Join-Path $SrcRoot 'packaging\windows\installer-out\*-setup.exe') | Select-Object -First 1
+    if ($setup) {
+        Copy-Item $setup.FullName (Join-Path $PSScriptRoot $setup.Name) -Force
+        Write-Host "installer: $(Join-Path $PSScriptRoot $setup.Name)" -ForegroundColor Green
+    }
+} else {
+    Write-Host 'WARNING: Inno Setup not available — skipping installer, portable/ tree is ready to run.' -ForegroundColor Yellow
+}
+
+Write-Host ""
+Write-Host "BUILD DONE" -ForegroundColor Green
+Write-Host "  portable app : $Portable\versions\$Ver\connective.exe"
+Write-Host "  stage tree   : $Stage"
