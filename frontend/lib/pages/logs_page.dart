@@ -12,7 +12,11 @@ import '../widgets/common.dart';
 class LogsPage extends StatefulWidget {
   final AppStore store;
 
-  const LogsPage({super.key, required this.store});
+  /// Desktop pages carry their own title via [CPageScaffold]; the
+  /// Android embedding passes false because its app bar shows "Logs".
+  final bool showTitle;
+
+  const LogsPage({super.key, required this.store, this.showTitle = true});
 
   @override
   State<LogsPage> createState() => _LogsPageState();
@@ -78,103 +82,115 @@ class _LogsPageState extends State<LogsPage> {
           .reversed
           .toList();
 
-      return Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              ConnectiveTheme.pagePadding,
-              ConnectiveTheme.s12,
-              ConnectiveTheme.pagePadding,
-              0,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      // Display-only collapse: identical consecutive lines (same
+      // level + message, newest first) render as one row with an
+      // "xN" badge. The underlying buffer is untouched and Copy
+      // still copies every raw line via [entries].
+      final collapsed = _collapse(entries);
+
+      return CPageScaffold(
+        title: 'Logs',
+        showTitle: widget.showTitle,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: CSearchField(
-                        key: const Key('android-log-filter'),
-                        controller: _filterController,
-                        hint: 'Filter logs',
-                        prefixIcon: Icons.search_rounded,
-                        onChanged: (v) => setState(() => _filter = v),
-                      ),
-                    ),
-                    const SizedBox(width: ConnectiveTheme.s8),
-                    _LevelDropdown(store: store, labels: _levelLabels),
-                    const SizedBox(width: ConnectiveTheme.s8),
-                    CIconButton(
-                      icon: Icons.copy_rounded,
-                      tooltip: 'Copy visible',
-                      onPressed: () => _copy(entries),
-                    ),
-                    const SizedBox(width: ConnectiveTheme.s4),
-                    CIconButton(
-                      icon: Icons.delete_outline_rounded,
-                      tooltip: 'Clear',
-                      onPressed: store.clearLogs,
-                    ),
-                  ],
+                Expanded(
+                  child: CSearchField(
+                    key: const Key('android-log-filter'),
+                    controller: _filterController,
+                    hint: 'Filter logs',
+                    prefixIcon: Icons.search_rounded,
+                    onChanged: (v) => setState(() => _filter = v),
+                  ),
                 ),
-                const SizedBox(height: ConnectiveTheme.s8),
+                const SizedBox(width: ConnectiveTheme.s8),
+                _LevelDropdown(store: store, labels: _levelLabels),
+                const SizedBox(width: ConnectiveTheme.s8),
+                CIconButton(
+                  ghost: true,
+                  icon: Icons.refresh_rounded,
+                  tooltip: 'Refresh logs',
+                  onPressed: store.refreshLogs,
+                ),
+                const SizedBox(width: ConnectiveTheme.s4),
+                CIconButton(
+                  ghost: true,
+                  icon: Icons.copy_rounded,
+                  tooltip: 'Copy visible',
+                  onPressed: () => _copy(entries),
+                ),
+                const SizedBox(width: ConnectiveTheme.s4),
+                CIconButton(
+                  ghost: true,
+                  icon: Icons.delete_outline_rounded,
+                  tooltip: 'Clear',
+                  onPressed: store.clearLogs,
+                ),
+              ],
+            ),
+            const SizedBox(height: ConnectiveTheme.s8),
+            Text(
+              'Secrets are redacted before they reach this view.',
+              style: t.caption,
+            ),
+            const SizedBox(height: ConnectiveTheme.s12),
+            Row(
+              children: [
+                CStatusDot(
+                  color: t.success,
+                  size: ConnectiveTheme.dotSize,
+                ),
+                const SizedBox(width: ConnectiveTheme.s4),
                 Text(
-                  'Secrets are redacted before they reach this view.',
+                  'Live · ${entries.length} '
+                  '${entries.length == 1 ? 'entry' : 'entries'}',
                   style: t.caption,
                 ),
-                const SizedBox(height: ConnectiveTheme.s12),
-                Row(
-                  children: [
-                    Container(
-                      width: ConnectiveTheme.dotSize,
-                      height: ConnectiveTheme.dotSize,
-                      decoration: BoxDecoration(
-                        color: t.success,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: ConnectiveTheme.s4),
-                    Text(
-                      'Live · ${entries.length} '
-                      '${entries.length == 1 ? 'entry' : 'entries'}',
-                      style: t.caption,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: ConnectiveTheme.s8),
               ],
             ),
-          ),
-          Expanded(
-            child: ListView(
-              key: const Key('logs-list'),
-              padding: const EdgeInsets.fromLTRB(
-                ConnectiveTheme.pagePadding,
-                0,
-                ConnectiveTheme.pagePadding,
-                ConnectiveTheme.pagePadding,
+            const SizedBox(height: ConnectiveTheme.s8),
+            Expanded(
+              child: ListView(
+                key: const Key('logs-list'),
+                padding: const EdgeInsets.only(bottom: ConnectiveTheme.s24),
+                children: [
+                  CGroup(
+                    children: collapsed.isEmpty
+                        ? const [_EmptyLogs()]
+                        : [
+                            for (final c in collapsed)
+                              _LogRow(
+                                key: ValueKey(
+                                    '${c.entry.at.microsecondsSinceEpoch}-'
+                                    '${c.entry.message}'),
+                                entry: c.entry,
+                                count: c.count,
+                              ),
+                          ],
+                  ),
+                ],
               ),
-              children: [
-                CGroup(
-                  children: entries.isEmpty
-                      ? [
-                          const _EmptyLogs(),
-                        ]
-                      : [
-                          for (final e in entries)
-                            _LogRow(
-                              key: ValueKey('${e.at.microsecondsSinceEpoch}-'
-                                  '${e.message}'),
-                              entry: e,
-                            ),
-                        ],
-                ),
-              ],
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
+  }
+
+  static List<_CollapsedLog> _collapse(List<LogEntry> entries) {
+    final out = <_CollapsedLog>[];
+    for (final e in entries) {
+      if (out.isNotEmpty &&
+          out.last.entry.message == e.message &&
+          out.last.entry.level == e.level) {
+        out.last.count++;
+      } else {
+        out.add(_CollapsedLog(e));
+      }
+    }
+    return out;
   }
 
   Future<void> _copy(List<LogEntry> entries) async {
@@ -217,13 +233,15 @@ class _LevelDropdown extends StatelessWidget {
           ),
       ],
       child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: ConnectiveTheme.tagPadH,
-          vertical: ConnectiveTheme.tagPadV,
-        ),
+        height: ConnectiveTheme.s36,
+        padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: t.surfaceMuted,
           borderRadius: BorderRadius.circular(ConnectiveTheme.radiusButton),
+          border: Border.all(
+            color: t.border,
+            width: ConnectiveTheme.borderWidth,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -232,7 +250,7 @@ class _LevelDropdown extends StatelessWidget {
             const SizedBox(width: ConnectiveTheme.s4),
             Icon(
               Icons.expand_more_rounded,
-              size: ConnectiveTheme.iconSize,
+              size: ConnectiveTheme.s18,
               color: t.textSecondary,
             ),
           ],
@@ -259,10 +277,19 @@ class _EmptyLogs extends StatelessWidget {
   }
 }
 
+/// One collapsed display row: [entry] rendered [count] times in the
+/// underlying buffer (count > 1 only for identical consecutive lines).
+class _CollapsedLog {
+  final LogEntry entry;
+  int count = 1;
+  _CollapsedLog(this.entry);
+}
+
 class _LogRow extends StatelessWidget {
   final LogEntry entry;
+  final int count;
 
-  const _LogRow({super.key, required this.entry});
+  const _LogRow({super.key, required this.entry, this.count = 1});
 
   static final RegExp _ansiPattern = RegExp(
     r'(?:\x1B\[[0-9;?]*[ -/]*[@-~])|(?:\[[0-9;]*m)',
@@ -272,47 +299,86 @@ class _LogRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
     final message = entry.message.replaceAll(_ansiPattern, '');
+    final (levelColor, levelTint) = switch (entry.level) {
+      2 => (t.warning, t.warningTint),
+      3 => (t.danger, t.dangerTint),
+      _ => (t.textSecondary, t.neutralChip),
+    };
+    final emphasized = entry.level == 2 || entry.level == 3;
+
     return Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: ConnectiveTheme.rowPadH,
-        vertical: ConnectiveTheme.rowPadV,
+        horizontal: ConnectiveTheme.s16,
+        vertical: ConnectiveTheme.logRowPadV,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: ConnectiveTheme.logTimeWidth,
-            child: Text(
-              _clock(entry.at),
-              style: t.monoCaption.copyWith(color: t.textSecondary),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 2px left rule, warn/error only; the row itself is never
+            // tinted (only the pill + rule carry the colour).
+            Container(
+              width: ConnectiveTheme.s2,
+              color: emphasized ? levelColor : ConnectiveTheme.transparent,
             ),
-          ),
-          const SizedBox(width: ConnectiveTheme.s8),
-          CTag(
-            label: entry.levelName,
-            textColor: _levelColor(t, entry.level),
-          ),
-          const SizedBox(width: ConnectiveTheme.s8),
-          Expanded(
-            child: SelectableText(
-              message,
-              style: t.monoCaption.copyWith(color: t.textPrimary),
+            const SizedBox(width: ConnectiveTheme.s8),
+            SizedBox(
+              width: ConnectiveTheme.logTimeWidth,
+              child: Text(
+                _clock(entry.at),
+                style: t.monoCaption.copyWith(color: t.textTertiary),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: ConnectiveTheme.s8),
+            // Fixed-width pill: message text always starts at the
+            // same x regardless of level word length.
+            SizedBox(
+              width: ConnectiveTheme.logLevelWidth,
+              child: Container(
+                height: ConnectiveTheme.s24,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: levelTint,
+                  borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
+                ),
+                child: Text(
+                  entry.levelName,
+                  style: t.caption.copyWith(
+                    color: levelColor,
+                    fontSize: ConnectiveTheme.fs11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: ConnectiveTheme.s8),
+            Expanded(
+              child: SelectableText(
+                message,
+                style: t.logText,
+              ),
+            ),
+            if (count > 1) ...[
+              const SizedBox(width: ConnectiveTheme.s8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: ConnectiveTheme.s6,
+                  vertical: ConnectiveTheme.s2,
+                ),
+                decoration: BoxDecoration(
+                  color: t.neutralChip,
+                  borderRadius: BorderRadius.circular(ConnectiveTheme.rPill),
+                ),
+                child: Text(
+                  'x$count',
+                  style: t.caption.copyWith(color: t.textSecondary),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
-  }
-
-  static Color _levelColor(ConnectiveTheme t, int level) {
-    switch (level) {
-      case 2:
-        return t.warning;
-      case 3:
-        return t.danger;
-      default:
-        return t.textSecondary;
-    }
   }
 
   static String _clock(DateTime at) {

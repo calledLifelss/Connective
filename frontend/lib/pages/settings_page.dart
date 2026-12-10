@@ -14,28 +14,12 @@ class SettingsPage extends StatelessWidget {
 
   const SettingsPage({super.key, required this.store});
 
-  static const double _pageMaxWidth = 840;
-  static const double _pagePadH = 24;
-  static const double _pagePadTop = 20;
-  static const double _pagePadBottom = 32;
-  static const double _sectionGap = 24;
-  static const double _labelGap = 8;
-
-  static const double _numberFieldWidth = 96;
+  // Page framing lives in [CPageScaffold]; tile/path metrics are
+  // component-local and named here.
   static const double _pathFieldWidth = 280;
-  static const double _fieldHeight = 36;
-  static const double _fieldPadH = 12;
-
   static const double _tileWidth = 132;
   static const double _tileHeight = 84;
   static const double _tileGap = 16;
-  static const double _tileBorder = 1;
-  static const double _tileBorderSelected = 2;
-
-  static const double _updateCheckIcon = 14;
-  static const double _tinySpinner = 14;
-  static const double _noticeIcon = 16;
-  static const double _pathButtonGap = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -44,93 +28,91 @@ class SettingsPage extends StatelessWidget {
       builder: (context, _) {
         final s = store.settings;
         final t = ConnectiveTheme.of(context);
-        return ListView(
-          key: const Key('settings-scroll'),
-          padding: const EdgeInsets.fromLTRB(
-            _pagePadH,
-            _pagePadTop,
-            _pagePadH,
-            _pagePadBottom,
+        return CPageScaffold(
+          title: 'Preferences',
+          child: ListView(
+            key: const Key('settings-scroll'),
+            padding: const EdgeInsets.only(bottom: ConnectiveTheme.s32),
+            children: [
+              if (store.lastError != null) _errorNotice(t),
+              _section(context, 'Connection', [
+                _switchRow(
+                  icon: Icons.power_settings_new_rounded,
+                  title: 'Auto-connect on startup',
+                  value: s.autoConnect,
+                  onChanged: (v) =>
+                      store.updateSettings(s.copyWith(autoConnect: v)),
+                ),
+                _switchRow(
+                  icon: Icons.sync_rounded,
+                  title: 'Update subscriptions on startup',
+                  value: s.updateOnStart,
+                  onChanged: (v) =>
+                      store.updateSettings(s.copyWith(updateOnStart: v)),
+                ),
+                _numberRow(
+                  icon: Icons.lan_outlined,
+                  title: 'Local proxy port',
+                  caption: 'Mixed SOCKS5+HTTP inbound',
+                  fieldKey: ValueKey(s.mixedPort),
+                  value: '${s.mixedPort}',
+                  onSubmitted: (v) => store.updateSettings(
+                      s.copyWith(mixedPort: int.tryParse(v) ?? s.mixedPort)),
+                ),
+              ]),
+              _section(context, 'Auto server', [
+                _numberRow(
+                  icon: Icons.monitor_heart_outlined,
+                  title: 'Health check interval',
+                  caption: 'Seconds between path probes',
+                  fieldKey: ValueKey(s.healthIntervalSec),
+                  value: '${s.healthIntervalSec}',
+                  suffix: 's',
+                  onSubmitted: (v) => store.updateSettings(s.copyWith(
+                      healthIntervalSec:
+                          int.tryParse(v) ?? s.healthIntervalSec)),
+                ),
+                _numberRow(
+                  icon: Icons.timer_outlined,
+                  title: 'Test timeout',
+                  caption: 'Milliseconds per server test',
+                  fieldKey: ValueKey(s.testTimeoutMs),
+                  value: '${s.testTimeoutMs}',
+                  suffix: 'ms',
+                  onSubmitted: (v) => store.updateSettings(s.copyWith(
+                      testTimeoutMs: int.tryParse(v) ?? s.testTimeoutMs)),
+                ),
+                _numberRow(
+                  icon: Icons.speed_rounded,
+                  title: 'Test concurrency',
+                  caption: 'Parallel server tests',
+                  fieldKey: ValueKey(s.testConcurrency),
+                  value: '${s.testConcurrency}',
+                  onSubmitted: (v) => store.updateSettings(s.copyWith(
+                      testConcurrency: int.tryParse(v) ?? s.testConcurrency)),
+                ),
+              ]),
+              _appearanceSection(context, s),
+              _updatesSection(context, s),
+              _section(context, 'Notifications', [
+                _switchRow(
+                  icon: Icons.notifications_none_rounded,
+                  title: 'Desktop notifications',
+                  caption: 'Connect, failover, updates (never spam)',
+                  value: store.notificationsEnabled,
+                  onChanged: store.setNotifications,
+                ),
+                _switchRow(
+                  icon: Icons.rocket_launch_outlined,
+                  title: 'Launch on login',
+                  caption: 'Start Connective with the desktop session',
+                  value: store.launchOnLogin,
+                  onChanged: store.setLaunchOnLogin,
+                ),
+              ]),
+              _advancedSection(context, s),
+            ],
           ),
-          children: [
-            _frame(Text('Preferences', style: t.pageTitle)),
-            if (store.lastError != null) _errorNotice(t),
-            _section(context, 'Connection', [
-              _switchRow(
-                icon: Icons.power_settings_new_rounded,
-                title: 'Auto-connect on startup',
-                value: s.autoConnect,
-                onChanged: (v) =>
-                    store.updateSettings(s.copyWith(autoConnect: v)),
-              ),
-              _switchRow(
-                icon: Icons.sync_rounded,
-                title: 'Update subscriptions on startup',
-                value: s.updateOnStart,
-                onChanged: (v) =>
-                    store.updateSettings(s.copyWith(updateOnStart: v)),
-              ),
-              _numberRow(
-                icon: Icons.lan_outlined,
-                title: 'Local proxy port',
-                caption: 'Mixed SOCKS5+HTTP inbound',
-                fieldKey: ValueKey(s.mixedPort),
-                value: '${s.mixedPort}',
-                onSubmitted: (v) => store.updateSettings(
-                    s.copyWith(mixedPort: int.tryParse(v) ?? s.mixedPort)),
-              ),
-            ]),
-            _section(context, 'Auto server', [
-              _numberRow(
-                icon: Icons.monitor_heart_outlined,
-                title: 'Health check interval',
-                caption: 'Seconds between path probes',
-                fieldKey: ValueKey(s.healthIntervalSec),
-                value: '${s.healthIntervalSec}',
-                suffix: 's',
-                onSubmitted: (v) => store.updateSettings(s.copyWith(
-                    healthIntervalSec: int.tryParse(v) ?? s.healthIntervalSec)),
-              ),
-              _numberRow(
-                icon: Icons.timer_outlined,
-                title: 'Test timeout',
-                caption: 'Milliseconds per server test',
-                fieldKey: ValueKey(s.testTimeoutMs),
-                value: '${s.testTimeoutMs}',
-                suffix: 'ms',
-                onSubmitted: (v) => store.updateSettings(s.copyWith(
-                    testTimeoutMs: int.tryParse(v) ?? s.testTimeoutMs)),
-              ),
-              _numberRow(
-                icon: Icons.speed_rounded,
-                title: 'Test concurrency',
-                caption: 'Parallel server tests',
-                fieldKey: ValueKey(s.testConcurrency),
-                value: '${s.testConcurrency}',
-                onSubmitted: (v) => store.updateSettings(s.copyWith(
-                    testConcurrency: int.tryParse(v) ?? s.testConcurrency)),
-              ),
-            ]),
-            _appearanceSection(context, s),
-            _updatesSection(context, s),
-            _section(context, 'Notifications', [
-              _switchRow(
-                icon: Icons.notifications_none_rounded,
-                title: 'Desktop notifications',
-                caption: 'Connect, failover, updates (never spam)',
-                value: store.notificationsEnabled,
-                onChanged: store.setNotifications,
-              ),
-              _switchRow(
-                icon: Icons.rocket_launch_outlined,
-                title: 'Launch on login',
-                caption: 'Start Connective with the desktop session',
-                value: store.launchOnLogin,
-                onChanged: store.setLaunchOnLogin,
-              ),
-            ]),
-            _advancedSection(context, s),
-          ],
         );
       },
     );
@@ -140,13 +122,10 @@ class SettingsPage extends StatelessWidget {
   // Frame and section helpers
   // ---------------------------------------------------------------------------
 
+  /// Full-width inside the scaffold column (framing is owned by
+  /// [CPageScaffold], not repeated per section).
   Widget _frame(Widget child) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _pageMaxWidth),
-        child: SizedBox(width: double.infinity, child: child),
-      ),
-    );
+    return SizedBox(width: double.infinity, child: child);
   }
 
   Widget _section(
@@ -156,13 +135,13 @@ class SettingsPage extends StatelessWidget {
   ) {
     final t = ConnectiveTheme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(top: _sectionGap),
+      padding: const EdgeInsets.only(top: ConnectiveTheme.s24),
       child: _frame(
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(label, style: t.sectionLabel),
-            const SizedBox(height: _labelGap),
+            const SizedBox(height: ConnectiveTheme.s8),
             CGroup(children: rows),
           ],
         ),
@@ -193,7 +172,7 @@ class SettingsPage extends StatelessWidget {
             children: [
               Icon(
                 Icons.error_outline_rounded,
-                size: _noticeIcon,
+                size: ConnectiveTheme.s16,
                 color: t.danger,
               ),
               const SizedBox(width: ConnectiveTheme.s8),
@@ -249,8 +228,8 @@ class SettingsPage extends StatelessWidget {
       title: title,
       caption: caption,
       trailing: SizedBox(
-        width: _numberFieldWidth,
-        child: _SettingsField(
+        width: ConnectiveTheme.numericFieldWidth,
+        child: CCompactField(
           fieldKey: fieldKey,
           initialValue: value,
           textAlign: TextAlign.end,
@@ -359,7 +338,7 @@ class SettingsPage extends StatelessWidget {
         children: [
           Icon(
             Icons.error_outline_rounded,
-            size: _noticeIcon,
+            size: ConnectiveTheme.s16,
             color: t.danger,
           ),
           const SizedBox(width: ConnectiveTheme.s8),
@@ -383,8 +362,8 @@ class SettingsPage extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            width: _tinySpinner,
-            height: _tinySpinner,
+            width: ConnectiveTheme.s14,
+            height: ConnectiveTheme.s14,
             child: CircularProgressIndicator(
               strokeWidth: ConnectiveTheme.strokeHairline,
               color: t.accent,
@@ -503,15 +482,16 @@ class SettingsPage extends StatelessWidget {
         children: [
           SizedBox(
             width: _pathFieldWidth,
-            child: _SettingsField(
+            child: CCompactField(
               initialValue: value.isEmpty ? 'Auto-detect' : value,
               mono: true,
               readOnly: true,
               onTap: () => _editPath(context, title, value, save),
             ),
           ),
-          const SizedBox(width: _pathButtonGap),
+          const SizedBox(width: ConnectiveTheme.s8),
           CIconButton(
+            ghost: true,
             icon: Icons.folder_open_rounded,
             tooltip: 'Browse…',
             onPressed: () => _editPath(context, title, value, save),
@@ -563,7 +543,8 @@ class SettingsPage extends StatelessWidget {
 // -----------------------------------------------------------------------------
 
 /// Theme preview tile: a tiny flat schematic in the target theme's colours,
-/// with the label and caption underneath. Selected uses a 2px accent border.
+/// with the label and caption underneath. Selected uses a 1px accent
+/// border; unselected the hairline; same size and radius either way.
 class _ThemeTile extends StatelessWidget {
   final ConnectiveTheme previewTheme;
   final String label;
@@ -601,25 +582,27 @@ class _ThemeTile extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   AnimatedContainer(
-                    duration:
-                        ConnectiveMotion.dur(context, ConnectiveMotion.selection),
+                    duration: ConnectiveMotion.dur(
+                        context, ConnectiveMotion.selection),
                     curve: ConnectiveMotion.standard,
                     width: SettingsPage._tileWidth,
                     height: SettingsPage._tileHeight,
-                    clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(ConnectiveTheme.rLg),
-                    ),
-                    foregroundDecoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(ConnectiveTheme.rLg),
                       border: Border.all(
+                        // Same 1px in both states; selected is accent.
                         color: selected ? t.accent : t.border,
-                        width: selected
-                            ? SettingsPage._tileBorderSelected
-                            : SettingsPage._tileBorder,
+                        width: ConnectiveTheme.borderWidth,
                       ),
                     ),
-                    child: _ThemePreview(theme: previewTheme),
+                    // Clip the preview at the inner radius so its square
+                    // corners never poke past the border (ragged dots).
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        ConnectiveTheme.rLg - ConnectiveTheme.borderWidth,
+                      ),
+                      child: _ThemePreview(theme: previewTheme),
+                    ),
                   ),
                   const SizedBox(height: ConnectiveTheme.s8),
                   Text(
@@ -827,7 +810,8 @@ class _UpToDateActionState extends State<_UpToDateAction> {
               duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
               curve: ConnectiveMotion.standard,
               height: ConnectiveTheme.s36,
-              padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s14),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s14),
               decoration: BoxDecoration(
                 color: _pressed
                     ? t.surfacePressed
@@ -850,7 +834,7 @@ class _UpToDateActionState extends State<_UpToDateAction> {
                     ),
                   ),
                   _DrawCheck(
-                    size: SettingsPage._updateCheckIcon,
+                    size: ConnectiveTheme.s14,
                     color: t.success,
                   ),
                   const SizedBox(width: ConnectiveTheme.s4),
@@ -872,7 +856,7 @@ class _UpToDateActionState extends State<_UpToDateAction> {
   }
 }
 
-/// "Up to date" tick that draws itself once over 180ms.
+/// "Up to date" tick (static; no draw-in animation).
 class _DrawCheck extends StatelessWidget {
   final double size;
   final Color color;
@@ -881,14 +865,9 @@ class _DrawCheck extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: ConnectiveMotion.dur(context, ConnectiveMotion.checkDraw),
-      curve: ConnectiveMotion.standard,
-      builder: (context, v, _) => CustomPaint(
-        size: Size.square(size),
-        painter: _CheckPainter(progress: v, color: color),
-      ),
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _CheckPainter(progress: 1, color: color),
     );
   }
 }
@@ -922,63 +901,4 @@ class _CheckPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CheckPainter old) =>
       old.progress != progress || old.color != color;
-}
-
-/// Compact field matching [CField]'s 36px/radius/type treatment while
-/// keeping the historical "commit on Enter" behaviour and mono path text.
-class _SettingsField extends StatelessWidget {
-  final String initialValue;
-  final String? suffixText;
-  final TextAlign textAlign;
-  final TextInputType? keyboardType;
-  final ValueChanged<String>? onSubmitted;
-  final bool mono;
-  final bool readOnly;
-  final VoidCallback? onTap;
-  final Key? fieldKey;
-
-  const _SettingsField({
-    required this.initialValue,
-    this.suffixText,
-    this.textAlign = TextAlign.start,
-    this.keyboardType,
-    this.onSubmitted,
-    this.mono = false,
-    this.readOnly = false,
-    this.onTap,
-    this.fieldKey,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    return CFocusRingScope(
-      radius: ConnectiveTheme.rMd,
-      child: TextFormField(
-        key: fieldKey ?? ValueKey(initialValue),
-        initialValue: initialValue,
-        keyboardType: keyboardType,
-        textAlign: textAlign,
-        readOnly: readOnly,
-        onTap: onTap,
-        cursorColor: t.accent,
-        style: mono
-            ? t.logText.copyWith(fontSize: ConnectiveTheme.fs12)
-            : t.body.copyWith(color: t.textPrimary),
-        decoration: InputDecoration(
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: SettingsPage._fieldPadH,
-            vertical: ConnectiveTheme.s9,
-          ),
-          constraints: const BoxConstraints(
-            minHeight: SettingsPage._fieldHeight,
-          ),
-          suffixText: suffixText,
-          suffixStyle: t.caption.copyWith(color: t.textTertiary),
-        ),
-        onFieldSubmitted: onSubmitted,
-      ),
-    );
-  }
 }

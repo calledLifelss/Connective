@@ -1538,6 +1538,7 @@ class CField extends StatefulWidget {
   final bool enabled;
   final TextInputType? keyboardType;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
   final int? maxLines;
   final TextAlign textAlign;
   final double? width;
@@ -1554,6 +1555,7 @@ class CField extends StatefulWidget {
     this.enabled = true,
     this.keyboardType,
     this.onChanged,
+    this.onSubmitted,
     this.maxLines = 1,
     this.textAlign = TextAlign.start,
     this.width,
@@ -1641,6 +1643,7 @@ class _CFieldState extends State<CField> {
                     enabled: widget.enabled,
                     keyboardType: widget.keyboardType,
                     onChanged: widget.onChanged,
+                    onSubmitted: widget.onSubmitted,
                     maxLines: widget.maxLines,
                     textAlign: widget.textAlign,
                     cursorColor: t.accent,

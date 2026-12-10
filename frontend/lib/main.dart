@@ -1191,7 +1191,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
       AndroidServersPage(store: widget.store),
       AndroidSubscriptionsPage(store: widget.store),
       AndroidSettingsPage(store: widget.store, bridge: widget.bridge),
-      LogsPage(store: widget.store),
+      LogsPage(store: widget.store, showTitle: false),
     ];
     const labels = [
       'Home',
