@@ -305,13 +305,21 @@ Write-Host "portable tree: $Portable"
 
 # ---------------------------------------------------------------- installer (Inno Setup)
 Say 'installer: locating Inno Setup'
-$iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-if (-not (Test-Path $iscc)) {
+# Winget may install Inno Setup per-user (%LOCALAPPDATA%\Programs)
+# instead of machine-wide - observed live. Check all locations.
+$isccCandidates = @(
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+)
+$iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) {
     Say 'not found - installing via winget'
     winget install -e --id JRSoftware.InnoSetup --silent --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) { Write-Host 'WARNING: Inno Setup install failed - portable tree is ready; install Inno Setup manually and re-run for the .exe' -ForegroundColor Yellow }
+    $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $iscc) { Write-Host 'WARNING: Inno Setup not found after winget install - portable tree is ready; install Inno Setup manually and re-run for the .exe' -ForegroundColor Yellow }
 }
-if (Test-Path $iscc) {
+if ($iscc) {
     Say 'compiling installer'
     $iss = Join-Path $SrcRoot 'packaging\windows\connective.iss'
     & $iscc "/DAppVersion=$Ver" "/DSourceDir=$Stage" $iss
