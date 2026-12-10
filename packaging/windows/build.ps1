@@ -136,29 +136,70 @@ if ($LASTEXITCODE -ne 0) { Fail 'flutter config failed' }
 
 # ---------------------------------------------------------------- VS Build Tools check
 Say 'checking Visual Studio Build Tools (needed by flutter build windows)'
-$vcvars = @(
-    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $vcvars) {
+$vsRoots = @(
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise"
+)
+$vsRoot = $vsRoots | Where-Object { Test-Path (Join-Path $_ 'VC\Auxiliary\Build\vcvars64.bat') } | Select-Object -First 1
+$vcvars = if ($vsRoot) { Join-Path $vsRoot 'VC\Auxiliary\Build\vcvars64.bat' } else { $null }
+# vcvars64.bat alone is NOT a usable toolchain: a partial VS install
+# can ship it while cl.exe / the Windows SDK are missing, and flutter
+# then fails with "Unable to find suitable Visual Studio toolchain"
+# (observed live). Require cl.exe AND the Windows SDK (rc.exe).
+function Test-Toolchain($root) {
+    if (-not $root) { return $false }
+    $cl = Get-ChildItem (Join-Path $root 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
+    $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.*\x64\rc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    return ($null -ne $cl -and $null -ne $sdk)
+}
+$hasToolchain = Test-Toolchain $vsRoot
+if (-not $hasToolchain) {
     # Direct bootstrapper invocation (no winget --override quoting,
     # which PowerShell mangles into a workload-less interactive
-    # install — observed live: GUI opens, nothing installs, flutter
+    # install - observed live: GUI opens, nothing installs, flutter
     # then reports "Unable to find suitable Visual Studio toolchain").
     Say 'not found - downloading VS 2022 Build Tools bootstrapper (several GB, one-time)'
     $vsExe = Join-Path $Tools 'vs_BuildTools.exe'
-    Download 'https://download.microsoft.com/download/f/3f04bbe-7fdf-4462-9a07-dc3fb104a498/vs_BuildTools.exe' $vsExe 4194304
+    # The download.microsoft.com GUID path rotates with VS releases
+    # (a hardcoded one 404s within weeks) - resolve the current
+    # installer URL from winget's manifest instead.
+    $vsUrl = $null
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        $show = winget show -e --id Microsoft.VisualStudio.2022.BuildTools 2>$null
+        $line = $show | Where-Object { $_ -match 'Installer URL' } | Select-Object -First 1
+        if ($line) { $vsUrl = ($line -split '\s+')[-1].Trim() }
+    }
+    if (-not $vsUrl) { $vsUrl = 'https://download.microsoft.com/download/f/3f04bbe-7fdf-4462-9a07-dc3fb104a498/vs_BuildTools.exe' }
+    Download $vsUrl $vsExe 4194304
     Say 'installing VS 2022 Build Tools + C++ workload (quiet, several GB)'
     & $vsExe --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended
-    if ($LASTEXITCODE -ne 0) { Fail 'VS Build Tools install failed - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
-    $vcvars = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+    $installRoot = if ($vsRoot) { $vsRoot } else { "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools" }
+    $vcvars = Join-Path $installRoot 'VC\Auxiliary\Build\vcvars64.bat'
     if (-not (Test-Path $vcvars)) {
-        # VS may have landed in the other Program Files root.
-        $vcvars = "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+        $altRoot = "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools"
+        if (Test-Path (Join-Path $altRoot 'VC\Auxiliary\Build\vcvars64.bat')) { $installRoot = $altRoot; $vcvars = Join-Path $altRoot 'VC\Auxiliary\Build\vcvars64.bat' }
     }
-    if (-not (Test-Path $vcvars)) { Fail 'VS Build Tools install reported success but vcvars64.bat is missing - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
+    if (-not (Test-Toolchain $installRoot)) {
+        # Bootstrapper exits 0 without adding the workload when a
+        # partial instance already exists (observed live). Use the
+        # documented modify path on that instance instead.
+        Say 'bootstrapper left an incomplete C++ toolchain - applying the workload via vs_installer modify'
+        $vsInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+        if (-not (Test-Path $vsInstaller)) { Fail 'vs_installer.exe not found - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
+        & $vsInstaller modify --installPath "$installRoot" --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --quiet --norestart
+        # vs_installer modify may return while the engine keeps
+        # installing in the background, so poll for the completed
+        # toolchain instead of checking once (up to 45 minutes).
+        for ($i = 0; $i -lt 180; $i++) {
+            Start-Sleep -Seconds 15
+            if (Test-Toolchain $installRoot) { break }
+            Say "waiting for C++ tools install... ($i)"
+        }
+        $vcvars = Join-Path $installRoot 'VC\Auxiliary\Build\vcvars64.bat'
+    }
+    if (-not $vcvars -or -not (Test-Path $vcvars) -or -not (Test-Toolchain $installRoot)) { Fail 'VS Build Tools install reported success but the C++ toolchain (vcvars64.bat / cl.exe / Windows SDK) is missing - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
 }
 Write-Host "MSVC: $vcvars"
 

@@ -23,6 +23,8 @@ if "%ERR%"=="0" (
     echo ===== BUILD SUCCEEDED =====
 ) else (
     echo ===== BUILD FAILED exit %ERR% ===
+    echo Full log: %~dp0build.log
+    echo Please send build.log to the developer.
 )
 echo Press any key to close...
 pause >nul
