@@ -9,7 +9,14 @@ on:
   workflow_dispatch:
   push:
     branches: [windows-port-hardening]
-    paths: ['.github/workflows/windows-installer.yml']
+    paths:
+      - '.github/workflows/windows-installer.yml'
+      - 'frontend/windows/**'
+      - 'frontend/lib/**'
+      - 'frontend/pubspec.yaml'
+      - 'frontend/pubspec.lock'
+      - 'backend/**'
+      - 'packaging/windows/**'
 
 permissions:
   contents: read
