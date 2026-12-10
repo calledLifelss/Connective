@@ -147,12 +147,16 @@ $vcvars = if ($vsRoot) { Join-Path $vsRoot 'VC\Auxiliary\Build\vcvars64.bat' } e
 # vcvars64.bat alone is NOT a usable toolchain: a partial VS install
 # can ship it while cl.exe / the Windows SDK are missing, and flutter
 # then fails with "Unable to find suitable Visual Studio toolchain"
-# (observed live). Require cl.exe AND the Windows SDK (rc.exe).
+# (observed live). Require cl.exe, the Windows SDK (rc.exe) AND ATL
+# headers (atlbase.h): the default VCTools workload does not include
+# ATL, but flutter_local_notifications_windows includes atlbase.h and
+# fails C1083 without it (observed live).
 function Test-Toolchain($root) {
     if (-not $root) { return $false }
     $cl = Get-ChildItem (Join-Path $root 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
     $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.*\x64\rc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-    return ($null -ne $cl -and $null -ne $sdk)
+    $atl = Get-ChildItem (Join-Path $root 'VC\Tools\MSVC\*\atlmfc\include\atlbase.h') -ErrorAction SilentlyContinue | Select-Object -First 1
+    return ($null -ne $cl -and $null -ne $sdk -and $null -ne $atl)
 }
 function Test-InstallerBusy {
     # The bootstrapper often returns while its setup engine keeps
@@ -183,7 +187,7 @@ if (-not $hasToolchain) {
     if (-not $vsUrl) { $vsUrl = 'https://download.microsoft.com/download/f/3f04bbe-7fdf-4462-9a07-dc3fb104a498/vs_BuildTools.exe' }
     Download $vsUrl $vsExe 4194304
     Say 'installing VS 2022 Build Tools + C++ workload (quiet, several GB)'
-    & $vsExe --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended
+    & $vsExe --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.ATL --includeRecommended
     $installRoot = if ($vsRoot) { $vsRoot } else { "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools" }
     $vcvars = Join-Path $installRoot 'VC\Auxiliary\Build\vcvars64.bat'
     if (-not (Test-Path $vcvars)) {
@@ -197,7 +201,7 @@ if (-not $hasToolchain) {
         Say 'bootstrapper left an incomplete C++ toolchain - applying the workload via vs_installer modify'
         $vsInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
         if (-not (Test-Path $vsInstaller)) { Fail 'vs_installer.exe not found - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
-        & $vsInstaller modify --installPath "$installRoot" --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --quiet --norestart
+        & $vsInstaller modify --installPath "$installRoot" --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.ATL --includeRecommended --quiet --norestart
         # vs_installer modify may return while the engine keeps
         # installing in the background, so poll for the completed
         # toolchain instead of checking once (up to 45 minutes).
@@ -212,7 +216,7 @@ if (-not $hasToolchain) {
         }
         $vcvars = Join-Path $installRoot 'VC\Auxiliary\Build\vcvars64.bat'
     }
-    if (-not $vcvars -or -not (Test-Path $vcvars) -or -not (Test-Toolchain $installRoot) -or (Test-InstallerBusy)) { Fail 'VS Build Tools install reported success but the C++ toolchain (vcvars64.bat / cl.exe / Windows SDK) is missing or the installer is still running - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
+    if (-not $vcvars -or -not (Test-Path $vcvars) -or -not (Test-Toolchain $installRoot) -or (Test-InstallerBusy)) { Fail 'VS Build Tools install reported success but the C++ toolchain (vcvars64.bat / cl.exe / Windows SDK / ATL) is missing or the installer is still running - install manually from https://visualstudio.microsoft.com/downloads/ (Build Tools + "Desktop development with C++"), then re-run build.bat' }
 }
 Write-Host "MSVC: $vcvars"
 
