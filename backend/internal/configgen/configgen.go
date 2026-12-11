@@ -318,7 +318,7 @@ func dnsConfig(mode string) map[string]any {
 	if mode == "system" {
 		return map[string]any{
 			"servers": []any{
-				map[string]any{"tag": "local-dns", "type": "local", "detour": "direct"},
+				map[string]any{"tag": "local-dns", "type": "local"},
 			},
 			"rules": []any{},
 			"final": "local-dns",
@@ -327,7 +327,14 @@ func dnsConfig(mode string) map[string]any {
 	return map[string]any{
 		"servers": []any{
 			map[string]any{"tag": "proxy-dns", "type": "tls", "server": "8.8.8.8", "detour": "proxy"},
-			map[string]any{"tag": "local-dns", "type": "local", "detour": "direct"},
+			// No detour on local-dns: sing-box 1.14 rejects a detour
+			// to a direct outbound ("detour to an empty direct
+			// outbound makes no sense"), which broke EVERY hostname
+			// lookup — including resolving the VPN server itself —
+			// on bare-metal Windows (masked in lab tests by
+			// IP-literal servers). Type local already means the OS
+			// resolver directly.
+			map[string]any{"tag": "local-dns", "type": "local"},
 		},
 		"rules": []any{
 			map[string]any{"clash_mode": "direct", "server": "local-dns"},
