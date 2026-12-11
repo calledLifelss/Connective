@@ -674,3 +674,29 @@ func TestNoClientDaemonStaysUp(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 }
+
+// servers.test with no body (ipcprobe/simple clients) means
+// "test everything", not a JSON decode error.
+func TestTestServerEmptyBody(t *testing.T) {
+	d := testDaemon(t)
+	out, err := d.hTestServer(nil)
+	if err != nil {
+		t.Fatalf("empty-body servers.test: %v", err)
+	}
+	if m, ok := out.(map[string]bool); !ok || !m["started"] {
+		t.Fatalf("empty-body servers.test = %#v, want started", out)
+	}
+}
+
+// Disconnect is idempotent: calling it while already disconnected
+// (failed-connect cleanup already reset the machine, double-click,
+// racing UI actions) is a no-op success, not "not connected".
+func TestDisconnectIdempotentWhenDisconnected(t *testing.T) {
+	d := testDaemon(t)
+	if err := d.Disconnect("test"); err != nil {
+		t.Fatalf("disconnect while disconnected: %v", err)
+	}
+	if got := d.machine.State(); got != connection.StDisconnected {
+		t.Fatalf("state after idempotent disconnect = %s, want disconnected", got)
+	}
+}

@@ -1075,7 +1075,11 @@ func (d *Daemon) reconcileApplied() {
 func (d *Daemon) disconnect(reason string) error {
 	st := d.machine.State()
 	if st == connection.StDisconnected {
-		return fmt.Errorf("not connected")
+		// Idempotent: a disconnect racing a failed connect (whose
+		// cleanup already reset the machine) or a double-click in
+		// the UI is a successful no-op, not an error to surface.
+		d.log.Debug("disconnect ignored: already disconnected (%s)", reason)
+		return nil
 	}
 	// StError and wedged transients have no disconnecting edge; they
 	// still need the same cleanup, then a forced reset.
@@ -1278,11 +1282,18 @@ func (d *Daemon) applyKillSwitch(targets []*servers.Server) error {
 }
 
 func (d *Daemon) runHelper(args ...string) error {
-	// Every helper invocation is bounded (20s): an unbounded wait once
+	// Every helper invocation is bounded: an unbounded wait once
 	// wedged disconnect forever on cancel/rejection. run-core is never
 	// launched here (it goes through core.Manager with its own startup
-	// timeout); these are all short syscalls.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// timeout); these are all short syscalls. The one exception is a
+	// Windows UAC prompt, which needs a human: 20s killed the wrapper
+	// before the user could approve (observed live), so the
+	// interactive-elevation path gets a realistic approval window.
+	timeout := 20 * time.Second
+	if platform.IsWindows() && !platform.IsElevated() && len(platform.HelperRunnerOverride()) == 0 {
+		timeout = 120 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	bin, full, stdin, err := d.helperCommand(args)
 	if err != nil {
@@ -1488,16 +1499,18 @@ func (d *Daemon) proxyURL() string {
 // verifyOutbound proves the active path carries traffic through the
 // mixed inbound before the daemon claims "connected". A running core is
 // not enough: a dead server still yields an open mixed port and a core
-// process. Two quick rounds tolerate a core that has just bound its
-// listener but has not finished bringing up its outbound yet.
+// process. Two rounds tolerate a core that has just bound its listener
+// but has not finished bringing up its outbound/DNS yet; per-probe
+// timeouts are generous because cold-start DNS through the tunnel can
+// legitimately take several seconds (observed live in TUN mode).
 func (d *Daemon) verifyOutbound() error {
 	var last error
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(1 * time.Second)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		last = monitor.ProbeURLs(ctx, d.proxyURL(), d.probeURLs(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		last = monitor.ProbeURLs(ctx, d.proxyURL(), d.probeURLs(), 10*time.Second)
 		cancel()
 		if last == nil {
 			return nil
@@ -1687,17 +1700,31 @@ func (d *Daemon) settingsSnapshot() settings.Settings {
 	return d.settings
 }
 
-// probeURLs returns the health-probe targets: the configured URL plus a
-// well-known dual-stack fallback (see monitor.ProbeURLs).
+// probeURLs returns the health-probe targets: the configured URL plus
+// diverse well-known fallbacks (see monitor.ProbeURLs). The set spans
+// several CDNs/resolvers because any single target can be unreachable
+// or slow (cold DNS under TUN was observed timing out both gstatic
+// URLs at 5s while the tunnel carried traffic fine).
 func (d *Daemon) probeURLs() []string {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	primary := d.settings.ConnectionTestURL
-	fallback := "http://www.gstatic.com/generate_204"
-	if primary == "" || primary == fallback {
-		return []string{fallback}
+	d.mu.Unlock()
+	fallbacks := []string{
+		"http://connectivitycheck.gstatic.com/generate_204",
+		"http://www.gstatic.com/generate_204",
+		"http://cp.cloudflare.com/generate_204",
+		"http://example.com/",
 	}
-	return []string{primary, fallback}
+	out := make([]string, 0, len(fallbacks)+1)
+	seen := map[string]bool{}
+	for _, u := range append([]string{primary}, fallbacks...) {
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
+	}
+	return out
 }
 
 // reviveCheck quickly re-tests all servers after repeated failover
@@ -2332,6 +2359,12 @@ func (d *Daemon) hSelectServer(p json.RawMessage) (any, error) {
 }
 
 func (d *Daemon) hTestServer(p json.RawMessage) (any, error) {
+	// No-body calls (empty payload, as ipcprobe and simple clients
+	// send) mean "test everything", same as an empty serverIds list.
+	if len(p) == 0 || string(p) == "null" {
+		go d.testServers(nil)
+		return map[string]bool{"started": true}, nil
+	}
 	var req struct {
 		ServerIDs []string `json:"serverIds"`
 	}

@@ -24,25 +24,47 @@ import (
 	"time"
 )
 
-// ProbeURLs fetches each test URL in order through proxyURL and returns
-// nil on the first success. Multiple URLs matter: a single probe target
-// can be unreachable from a given network (IPv6-only hosts on IPv4-only
-// upstreams, CDN blocks) without the tunnel being broken. Only
-// all-failing means down.
+// ProbeURLs fetches each test URL through proxyURL concurrently and
+// returns nil on the first success (cancelling the rest). Multiple
+// URLs matter: a single probe target can be unreachable from a given
+// network (IPv6-only hosts on IPv4-only upstreams, CDN blocks, slow
+// cold DNS in TUN mode) without the tunnel being broken. Only
+// all-failing means down. Probing in parallel keeps the wall-clock
+// cost of a diverse URL set at ~one timeout instead of one timeout
+// per URL (observed live: sequential 5s probes against two gstatic
+// URLs timed out in TUN mode while the tunnel itself worked fine).
 func ProbeURLs(ctx context.Context, proxyURL string, testURLs []string, timeout time.Duration) error {
-	var errs []string
+	var urls []string
 	for _, u := range testURLs {
-		if u == "" {
-			continue
-		}
-		if err := Probe(ctx, proxyURL, u, timeout); err == nil {
-			return nil
-		} else {
-			errs = append(errs, u+": "+err.Error())
+		if u != "" {
+			urls = append(urls, u)
 		}
 	}
-	if len(errs) == 0 {
+	if len(urls) == 0 {
 		return fmt.Errorf("no test url configured")
+	}
+	if len(urls) == 1 {
+		return Probe(ctx, proxyURL, urls[0], timeout)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		idx int
+		err error
+	}
+	ch := make(chan result, len(urls))
+	for i, u := range urls {
+		go func(idx int, url string) {
+			ch <- result{idx, Probe(ctx, proxyURL, url, timeout)}
+		}(i, u)
+	}
+	errs := make([]string, len(urls))
+	for range urls {
+		r := <-ch
+		if r.err == nil {
+			return nil
+		}
+		errs[r.idx] = urls[r.idx] + ": " + r.err.Error()
 	}
 	return fmt.Errorf("all probes failed: %s", strings.Join(errs, "; "))
 }

@@ -125,3 +125,26 @@ func TestWatcherFires(t *testing.T) {
 		t.Fatalf("bad changes: %v", changes)
 	}
 }
+
+// Parallel probing: a slow-dead first URL must not delay a healthy
+// fallback (sequential probing burned the full timeout per URL and
+// rejected working tunnels on slow cold DNS — observed live).
+func TestProbeURLsParallelSlowDeadFastOK(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(3 * time.Second)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer slow.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer good.Close()
+
+	start := time.Now()
+	if err := ProbeURLs(context.Background(), "", []string{slow.URL, good.URL}, 5*time.Second); err != nil {
+		t.Fatalf("fast fallback should succeed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("parallel probe took %v, want < 2s (slow URL must not block)", elapsed)
+	}
+}
