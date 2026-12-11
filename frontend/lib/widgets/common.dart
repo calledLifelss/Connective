@@ -92,6 +92,33 @@ class ServerNameText extends StatelessWidget {
   /// other character — flag emoji and ⭐/♾️ markers included — is passed
   /// through untouched. Tests can use this to locate the rendered name.
   static String renderString(String raw) {
+    // Drop VS16 (U+FE0F) after ⭐/♾️: it requests emoji presentation,
+    // but the bundled Noto Color Emoji has no VS16 cmap entry, which
+    // makes some engines (Windows) drop the whole cluster — the
+    // markers rendered invisible. The bare codepoints are present
+    // in the bundled font and draw correctly everywhere.
+    final runes0 = raw.runes.toList();
+    var hasVs16 = false;
+    for (var i = 1; i < runes0.length; i++) {
+      if (runes0[i] == 0xFE0F &&
+          (runes0[i - 1] == 0x2B50 || runes0[i - 1] == 0x267E)) {
+        hasVs16 = true;
+        break;
+      }
+    }
+    if (hasVs16) {
+      final buf0 = StringBuffer();
+      for (var i = 0; i < runes0.length; i++) {
+        final r = runes0[i];
+        if (r == 0xFE0F &&
+            i > 0 &&
+            (runes0[i - 1] == 0x2B50 || runes0[i - 1] == 0x267E)) {
+          continue;
+        }
+        buf0.writeCharCode(r);
+      }
+      raw = buf0.toString();
+    }
     if (!_containsRtl(raw)) return raw;
     final runes = raw.runes.toList();
     bool isRunRune(int i) {

@@ -383,6 +383,10 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     // Server names carry ⭐ / ♾️ markers that must draw on Linux and in
     // headless goldens; the colour-emoji face supplies those glyphs.
     'Noto Color Emoji',
+    // System emoji/symbol faces as deeper fallback (Windows ships
+    // Segoe UI Emoji; Linux distros ship Noto Sans Symbols 2).
+    'Segoe UI Emoji',
+    'Noto Sans Symbols 2',
   ];
   static const String _monoFamily = 'JetBrains Mono';
   static const List<String> _monoFallback = <String>[
@@ -392,6 +396,8 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     // than stripping anything from the text.
     'Noto Color Emoji',
     'Vazirmatn',
+    'Segoe UI Emoji',
+    'Noto Sans Symbols 2',
   ];
 
   TextStyle _style({
