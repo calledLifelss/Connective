@@ -102,7 +102,7 @@ void main() {
     // the Server selection segment below (built in the scroll cache,
     // hence skipOffstage: false at the initial viewport).
     expect(find.text('Disconnected'), findsWidgets);
-    expect(find.textContaining('AUTO', skipOffstage: false), findsWidgets);
+    expect(find.text('Auto', skipOffstage: false), findsWidgets);
     expect(find.byKey(const Key('dash-connection-expanded')), findsOneWidget);
     // Add Subscription entry point lives under the connection section.
     expect(find.byKey(const Key('dash-add-subscription')), findsOneWidget);
@@ -202,7 +202,7 @@ void main() {
     await settle(tester);
     expect(store.autoMode, isTrue);
     expect(find.text('SELECTED', skipOffstage: false), findsNothing);
-    expect(find.textContaining('AUTO'), findsWidgets);
+    expect(find.text('Auto'), findsWidgets);
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
 
@@ -317,7 +317,7 @@ void main() {
     expect(find.byKey(const Key('dash-tun-toggle')), findsOneWidget);
     // AUTO lives in the Server selection segment (see above), which is
     // in the scroll cache but below the fold here.
-    expect(find.textContaining('AUTO', skipOffstage: false), findsWidgets);
+    expect(find.text('Auto', skipOffstage: false), findsWidgets);
 
     // The TUN switch on the dashboard drives the real backend setting.
     final tun = store.settings.tunEnabled;

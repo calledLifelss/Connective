@@ -78,7 +78,7 @@ void main() {
 
     // Everything lives on the dashboard: AUTO mode, TUN switch,
     // server toolbar, and the empty state.
-    expect(find.textContaining('AUTO'), findsWidgets);
+    expect(find.text('Auto', skipOffstage: false), findsWidgets);
     expect(find.byKey(const Key('dash-tun-toggle')), findsOneWidget);
     expect(find.byKey(const Key('dash-update-all')), findsOneWidget);
     expect(find.byKey(const Key('dash-add-server')), findsOneWidget);
@@ -112,14 +112,13 @@ void main() {
     await settle(tester);
     expect(find.text('Address'), findsWidgets);
 
-    // Connect through the real button (already on the dashboard).
-    // ScrollUntilVisible (not drag+tap): a fixed 3000px drag races
-    // layout timing on slow CI runners and taps empty space.
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('connect-button')),
-      300,
-      scrollable: find.byKey(const Key('dash-scroll')),
-    );
+    // Connect through the real button. The connection card is the
+    // top sliver: deep in the expanded list it unbuilds beyond the
+    // scroll cache, so scroll back to the top first (anchored,
+    // deterministic) instead of scrollUntilVisible on an unbuilt
+    // finder, which throws "Bad state: No element".
+    await tester.drag(
+        find.byKey(const Key('dash-scroll')), const Offset(0, 3000));
     await settle(tester);
     await tester.tap(find.byKey(const Key('connect-button')));
     // The daemon needs real seconds to start the core (plus
