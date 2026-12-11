@@ -1,6 +1,7 @@
 @Tags(['lab'])
 library;
 
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:connective/components/subscription_card.dart';
@@ -9,6 +10,7 @@ import 'package:connective/pages/routing_page.dart';
 import 'package:connective/models/stats.dart';
 import 'package:connective/models/update.dart';
 import 'package:connective/pages/settings_page.dart';
+import 'package:connective/services/backend_client.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:connective/stitch/live_state.dart';
 import 'package:connective/stitch/pages/logs_page.dart' as stitch_logs;
@@ -18,6 +20,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'lab.dart';
+
+/// Fake client for the logs golden: no socket, so no live daemon log
+/// events can append into the captured rows between pumps.
+class _FakeClient extends BackendClient {
+  final _events = StreamController<Map<String, dynamic>>.broadcast();
+
+  @override
+  Stream<Map<String, dynamic>> get events => _events.stream;
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  Future<void> connect(String address) async {}
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  Future<dynamic> call(String method,
+      [Map<String, dynamic>? payload]) async => null;
+}
 
 /// Design-system regression coverage for the Stitch desktop pages:
 /// every page is pumped overflow-free across the supported desktop
@@ -32,6 +59,7 @@ void main() {
   late Lab lab;
   late AppStore store;
   var pageSeq = 0;
+  final List<AppStore> fixtureStores = [];
 
   setUpAll(() async {
     lab = Lab();
@@ -55,9 +83,18 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 250));
     }
     store.foreignTun = [];
+    // Deterministic latencies: measured loopback values vary per run
+    // and flip quick-switch card order/labels between captures.
+    store.servers = [
+      for (final s in store.servers)
+        s.copyWith(latencyMs: s.name == 'T2' ? 45 : 23),
+    ];
   });
 
   tearDownAll(() async {
+    for (final fs in fixtureStores) {
+      fs.dispose();
+    }
     store.dispose();
     await lab.stop();
   });
@@ -115,6 +152,9 @@ void main() {
     // runs flips the settings button label / dashboard banner.
     store.updateState = UpdateStates.idle;
     store.updateInfo = null;
+    // Daemon-reported current version differs by lab-bin build age;
+    // the settings subtitle embeds it verbatim.
+    store.updateCurrent = '6.0.3';
     await t.pumpWidget(
       RepaintBoundary(
         key: const Key('design-root'),
@@ -142,8 +182,27 @@ void main() {
       case 'settings':
         return SettingsPage(store: store);
       case 'logs':
-        return stitch_logs.LogsPage(
-            state: StitchLiveState(store), onNavigate: (_) {});
+        // Fixture store (fake client, seeded lines, refresh disabled):
+        // real daemon lines and live event.log appends differ per run
+        // and per lab-bin build, which flaked the golden.
+        final fs = AppStore()..client = _FakeClient();
+        fixtureStores.add(fs);
+        fs.logs = [
+          LogEntry(
+              at: DateTime(2026, 12, 11, 9, 0, 0),
+              level: 1,
+              message: 'connectived listening (golden fixture)'),
+          LogEntry(
+              at: DateTime(2026, 12, 11, 9, 0, 1),
+              level: 2,
+              message: 'health check slow (golden fixture)'),
+          LogEntry(
+              at: DateTime(2026, 12, 11, 9, 0, 2),
+              level: 3,
+              message: 'connect failed: timeout (golden fixture)'),
+        ];
+        final st = StitchLiveState(fs)..onRefreshLogs = null;
+        return stitch_logs.LogsPage(state: st, onNavigate: (_) {});
       default:
         throw ArgumentError('unknown page $name');
     }
