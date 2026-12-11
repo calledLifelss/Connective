@@ -177,7 +177,28 @@ Step 'seed-loopback-servers' {
         }
     } -ArgumentList $script:SubPort, $subBody
     $script:SubJob = $job
-    Start-Sleep -Seconds 1
+    # Reruns: drop Lab subscriptions (and their stale servers) left
+    # by previous harness runs - their loopback ports are dead, and
+    # a failed refresh preserves them, poisoning every later connect
+    # with RST/502 from the mixed port (observed live on rerun).
+    $existingSubs = Invoke-Probe 'subscriptions.list' -AllowFail
+    $subList = if ($existingSubs -is [array]) { $existingSubs } elseif ($existingSubs.subscriptions) { $existingSubs.subscriptions } else { @() }
+    foreach ($old in $subList) {
+        if ($old.name -eq 'Lab') {
+            Invoke-Probe 'subscriptions.remove' (@{ id = $old.id } | ConvertTo-Json -Compress) | Out-Null
+        }
+    }
+    # Listener-job readiness: a fixed 1s sleep raced job startup on
+    # reruns (the update then failed 'actively refused' and stale
+    # servers silently satisfied the count check below).
+    $ready = $false
+    $subUrl = "http://127.0.0.1:$($script:SubPort)/sub"
+    foreach ($try in 1..40) {
+        $probe = & curl.exe -s --max-time 3 $subUrl
+        if ($probe -match 'ss://') { $ready = $true; break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $ready) { throw "subscription listener never came up on $subUrl (job state: $($job.State))" }
     if (-not (Invoke-Probe 'subscriptions.add' (@{ name = 'Lab'; url = "http://127.0.0.1:$($script:SubPort)/sub" } | ConvertTo-Json -Compress))) {
         throw 'subscriptions.add returned nothing'
     }
@@ -188,6 +209,16 @@ Step 'seed-loopback-servers' {
     if ($servers -is [array]) { $count = $servers.Count }
     elseif ($servers.servers) { $count = $servers.servers.Count }
     if ($count -lt 2) { throw "expected >=2 seeded servers, got $count" }
+    # The refreshed servers must be THIS run's lab endpoints, not
+    # stale preserved records from a previous run (count alone was
+    # satisfied by dead ports on rerun).
+    $addrList = if ($servers -is [array]) { $servers } elseif ($servers.servers) { $servers.servers } else { @() }
+    $fresh = @($addrList | Where-Object { $ports -contains [int]$_.port })
+    if ($fresh.Count -lt 2) { throw "seeded servers missing current lab ports ($($ports -join ',')): got ports $($addrList | ForEach-Object { $_.port })" }
+    $subsNow = Invoke-Probe 'subscriptions.list'
+    $subArr2 = if ($subsNow -is [array]) { $subsNow } elseif ($subsNow.subscriptions) { $subsNow.subscriptions } else { @() }
+    $mine = $subArr2 | Where-Object { $_.url -match [regex]::Escape(":$($script:SubPort)/") } | Select-Object -First 1
+    if ($mine -and $mine.lastError) { throw "lab subscription refresh failed: $($mine.lastError)" }
     Add-Result 'seed-loopback-servers' 'pass' "2 SS servers + subscription on loopback (sub port $($script:SubPort))"
 }
 

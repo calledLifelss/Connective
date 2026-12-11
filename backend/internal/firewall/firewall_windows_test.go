@@ -16,7 +16,7 @@ func TestNetshManagerEnableDisable(t *testing.T) {
 	fake.On("netsh advfirewall firewall show rule name=all",
 		"No rules match the specified criteria.\n", nil)
 	// Spot-check one allow; the helper test covers the full script.
-	fake.On("netsh advfirewall firewall add rule name=\"Connective Allow 127.0.0.0/8\" dir=out action=allow enable=yes remoteip=127.0.0.0/8",
+	fake.On("netsh advfirewall firewall add rule name=Connective Allow 127.0.0.0/8 dir=out action=allow enable=yes remoteip=127.0.0.0/8",
 		"Ok.\n", nil)
 	fake.On("netsh advfirewall set allprofiles firewallpolicy blockinbound,blockoutbound",
 		"Ok.\n", nil)
@@ -35,7 +35,7 @@ func TestNetshManagerEnableDisable(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range rules {
-		key := "netsh advfirewall firewall add rule name=\"" + OwnedPrefix + r.Name + "\" dir=out action=allow enable=yes remoteip=" + r.Remote
+		key := "netsh advfirewall firewall add rule name=" + OwnedPrefix + r.Name + " dir=out action=allow enable=yes remoteip=" + r.Remote
 		if r.Proto != "" {
 			key += " protocol=" + r.Proto
 		}
@@ -59,7 +59,7 @@ func TestNetshManagerEnableDisable(t *testing.T) {
 	// OFF restores the snapshot policy captured at Enable.
 	fake.On("netsh advfirewall firewall show rule name=all",
 		"Rule Name:  Connective Allow 127.0.0.0/8\n", nil)
-	fake.On("netsh advfirewall firewall delete rule name=\"Connective Allow 127.0.0.0/8\"",
+	fake.On("netsh advfirewall firewall delete rule name=Connective Allow 127.0.0.0/8",
 		"Ok.\n", nil)
 	if err := mgr.Disable(); err != nil {
 		t.Fatalf("disable: %v", err)

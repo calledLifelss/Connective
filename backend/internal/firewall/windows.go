@@ -240,7 +240,7 @@ func DeleteOwned(r platform.Runner) error {
 		if line == name || !strings.HasPrefix(name, OwnedPrefix) {
 			continue
 		}
-		if _, err := r.Run(ctx, "netsh", "advfirewall", "firewall", "delete", "rule", "name=\""+name+"\""); err != nil && firstErr == nil {
+		if _, err := r.Run(ctx, "netsh", "advfirewall", "firewall", "delete", "rule", "name="+name); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -249,8 +249,13 @@ func DeleteOwned(r platform.Runner) error {
 
 func addRule(r platform.Runner, rule AllowRule) error {
 	ctx := context.Background()
+	// No embedded quotes around the name value: Go's Windows argv
+	// escaping turns them into \" sequences that netsh's own parser
+	// then mangles (observed live: profile-validation error on a
+	// rule with no profile argument). A single argv element with a
+	// space is quoted by exec itself and reaches netsh intact.
 	args := []string{"advfirewall", "firewall", "add", "rule",
-		"name=\"" + OwnedPrefix + rule.Name + "\"",
+		"name=" + OwnedPrefix + rule.Name,
 		"dir=out", "action=allow", "enable=yes",
 		"remoteip=" + rule.Remote}
 	if rule.Proto != "" {

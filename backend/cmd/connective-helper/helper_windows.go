@@ -217,7 +217,7 @@ func tunCleanup(args []string) error {
 		return fmt.Errorf("tun-cleanup: refusing to touch foreign interface %q (only %s is managed)", name, platform.OwnTunName)
 	}
 	ctx := context.Background()
-	out, err := winRunner.Run(ctx, "netsh", "interface", "show", "interface", "name="+strconvQuote(name))
+	out, err := winRunner.Run(ctx, "netsh", "interface", "show", "interface", "name="+name)
 	if err != nil || strings.Contains(out, "There is no such interface") ||
 		strings.Contains(out, "The following command was not found") {
 		return nil // already gone: success
@@ -228,10 +228,10 @@ func tunCleanup(args []string) error {
 	// either deleted, or re-enabled so the next core can open it by
 	// name instead of instantly "verifying" a dead adapter and then
 	// failing routing forever.
-	if _, err := winRunner.Run(ctx, "netsh", "interface", "delete", "interface", "name="+strconvQuote(name)); err == nil {
+	if _, err := winRunner.Run(ctx, "netsh", "interface", "delete", "interface", "name="+name); err == nil {
 		return nil
 	}
-	if out2, err := winRunner.Run(ctx, "netsh", "interface", "set", "interface", "name="+strconvQuote(name), "admin=enable"); err != nil {
+	if out2, err := winRunner.Run(ctx, "netsh", "interface", "set", "interface", "name="+name, "admin=enable"); err != nil {
 		return fmt.Errorf("tun-cleanup: delete/enable %q: %s: %w", name, oneLine(out2), err)
 	}
 	return nil
@@ -316,8 +316,6 @@ func looksLikeCore(pid int) (bool, error) {
 	}
 	return looks(out), nil
 }
-
-func strconvQuote(s string) string { return "\"" + s + "\"" }
 
 func oneLine(s string) string {
 	s = strings.TrimSpace(s)

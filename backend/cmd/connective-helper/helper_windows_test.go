@@ -91,14 +91,14 @@ func TestKillswitchOnOffWindows(t *testing.T) {
 	add := func(key string) {
 		fake.On("netsh advfirewall firewall add rule "+key, "Ok.\n", nil)
 	}
-	add("name=\"Connective Allow 127.0.0.0/8\" dir=out action=allow enable=yes remoteip=127.0.0.0/8")
-	add("name=\"Connective Allow ::1\" dir=out action=allow enable=yes remoteip=::1")
-	add("name=\"Connective Allow 10.0.0.0/8\" dir=out action=allow enable=yes remoteip=10.0.0.0/8")
-	add("name=\"Connective Allow 172.16.0.0/12\" dir=out action=allow enable=yes remoteip=172.16.0.0/12")
-	add("name=\"Connective Allow 192.168.0.0/16\" dir=out action=allow enable=yes remoteip=192.168.0.0/16")
-	add("name=\"Connective Allow fe80::/10\" dir=out action=allow enable=yes remoteip=fe80::/10")
-	add("name=\"Connective Allow DHCP\" dir=out action=allow enable=yes remoteip=255.255.255.255 protocol=UDP remoteport=67")
-	fake.On("netsh advfirewall firewall delete rule name=\"Connective Allow 127.0.0.0/8\"", "Ok.\n", nil)
+	add("name=Connective Allow 127.0.0.0/8 dir=out action=allow enable=yes remoteip=127.0.0.0/8")
+	add("name=Connective Allow ::1 dir=out action=allow enable=yes remoteip=::1")
+	add("name=Connective Allow 10.0.0.0/8 dir=out action=allow enable=yes remoteip=10.0.0.0/8")
+	add("name=Connective Allow 172.16.0.0/12 dir=out action=allow enable=yes remoteip=172.16.0.0/12")
+	add("name=Connective Allow 192.168.0.0/16 dir=out action=allow enable=yes remoteip=192.168.0.0/16")
+	add("name=Connective Allow fe80::/10 dir=out action=allow enable=yes remoteip=fe80::/10")
+	add("name=Connective Allow DHCP dir=out action=allow enable=yes remoteip=255.255.255.255 protocol=UDP remoteport=67")
+	fake.On("netsh advfirewall firewall delete rule name=Connective Allow 127.0.0.0/8", "Ok.\n", nil)
 	fake.On("netsh advfirewall set allprofiles firewallpolicy blockinbound,blockoutbound", "Ok.\n", nil)
 
 	state := filepath.Join(t.TempDir(), "ks.state")
@@ -133,10 +133,11 @@ func TestTunCleanupWindows(t *testing.T) {
 	if err := tunCleanup([]string{"--if", "Ethernet0"}); err == nil {
 		t.Fatal("foreign interface must be refused")
 	}
-	// tunCleanup passes name="connective0" (strconvQuote): fixture key
-	// must match exactly or FakeRunner errors and the absent-path
-	// passes for the wrong reason.
-	fake.On("netsh interface show interface name=\"connective0\"",
+	// tunCleanup passes name=connective0 unquoted (embedded quotes
+	// break Go-exec'd netsh parsing): fixture key must match exactly
+	// or FakeRunner errors and the absent-path passes for the wrong
+	// reason.
+	fake.On("netsh interface show interface name=connective0",
 		"There is no such interface.\n", nil)
 	if err := tunCleanup([]string{"--if", "connective0"}); err != nil {
 		t.Fatalf("absent own interface must succeed: %v", err)
