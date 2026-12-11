@@ -72,6 +72,10 @@ func runCore(args []string) error {
 		return fmt.Errorf("run-core: %w", err)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
+	// The core is a console-subsystem binary: without CREATE_NO_WINDOW
+	// it opens a visible terminal for the whole session (observed
+	// live in the VM after update). Stdio still pipes to ours.
+	platform.ApplyHideWindow(cmd)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
