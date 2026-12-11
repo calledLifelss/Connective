@@ -139,24 +139,26 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     );
   }
 
-  /// Soft dark theme — Direction-B graphite.
+  /// Dark theme — Stitch redesign tokens (zinc-tinted graphite,
+  /// light-blue primary with dark on-primary, emerald tertiary).
   factory ConnectiveTheme.dark() {
     return ConnectiveTheme._make(
-      bg: const Color(0xFF0E1014),
-      surface: const Color(0xFF151821),
-      border: const Color(0xFF232733),
-      textPrimary: const Color(0xFFE8EAF0),
-      textSecondary: const Color(0xFFA3AABA),
-      textTertiary: const Color(0xFF7C8497),
-      accent: const Color(0xFF4C86F0),
-      accentHover: const Color(0xFF6398F3),
-      accentPressed: const Color(0xFF3D73D6),
-      success: _lift(const Color(0xFF1F9D63), 0.10),
-      warning: _lift(const Color(0xFFC98A0B), 0.10),
-      danger: _lift(const Color(0xFFD64545), 0.10),
-      chartUp: _lift(const Color(0xFF0E9F8E), 0.10),
+      bg: const Color(0xFF0F0F12),
+      surface: const Color(0xFF151619),
+      border: const Color(0xFF2C2E34),
+      textPrimary: const Color(0xFFF4F4F5),
+      textSecondary: const Color(0xFFA1A1AA),
+      textTertiary: const Color(0xFF71717A),
+      accent: const Color(0xFF93C5FD),
+      accentHover: const Color(0xFFBFDBFE),
+      accentPressed: const Color(0xFF60A5FA),
+      success: const Color(0xFF34D399),
+      warning: const Color(0xFFFBBF24),
+      danger: const Color(0xFFF87171),
+      chartUp: const Color(0xFF34D399),
       favorite: _lift(const Color(0xFFE0A526), 0.10),
       scrimAlpha: 0.55,
+      onAccent: const Color(0xFF0B2545),
     );
   }
 
@@ -181,6 +183,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     required Color chartUp,
     required Color favorite,
     required double scrimAlpha,
+    Color? onAccent,
   }) {
     Color blend(Color fg, double alpha) =>
         Color.alphaBlend(fg.withValues(alpha: alpha), surface);
@@ -201,7 +204,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
       accentPressed: accentPressed,
       accentTint: blend(accent, 0.08),
       accentBorder: accent.withValues(alpha: 0.40),
-      onAccent: const Color(0xFFFFFFFF),
+      onAccent: onAccent ?? const Color(0xFFFFFFFF),
       success: success,
       successTint: blend(success, 0.10),
       warning: warning,
@@ -237,7 +240,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   static const double rSm = 8;
   static const double rFocus = 9;
   static const double rMd = 10;
-  static const double rLg = 14;
+  static const double rLg = 12;
   static const double rXl = 16;
   static const double rPill = 999;
 
@@ -366,7 +369,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // Layout metrics shared by the shell and pages (spec sections 0 and 2).
   // ---------------------------------------------------------------------------
 
-  static const double sidebarWidth = 208;
+  static const double sidebarWidth = 224;
   static const double contentMaxWidth = 840;
   static const double pagePadH = 24;
   static const double pagePadTop = 24;
@@ -375,11 +378,11 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // Typography (spec section 1)
   // ---------------------------------------------------------------------------
 
-  static const String _textFamily = 'Red Hat Text';
+  static const String _textFamily = 'Inter';
   static const List<String> _textFallback = <String>[
+    'Vazirmatn',
     'Adwaita Sans',
     'Cantarell',
-    'Vazirmatn',
     // Server names carry ⭐ / ♾️ markers that must draw on Linux and in
     // headless goldens; the colour-emoji face supplies those glyphs.
     'Noto Color Emoji',
@@ -407,13 +410,14 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
     Color? color,
     bool mono = false,
     bool tabular = false,
+    String? fontFamily,
   }) {
     return TextStyle(
       fontSize: size,
       fontWeight: weight,
       height: height,
       color: color,
-      fontFamily: mono ? _monoFamily : _textFamily,
+      fontFamily: fontFamily ?? (mono ? _monoFamily : _textFamily),
       fontFamilyFallback: mono ? _monoFallback : _textFallback,
       fontFeatures:
           tabular ? const <FontFeature>[FontFeature.tabularFigures()] : null,
@@ -425,6 +429,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         weight: FontWeight.w600,
         height: 28 / 20,
         color: _textPrimary,
+        fontFamily: 'Space Grotesk',
       );
 
   /// Direction-B screen title (20 / w600).
@@ -510,6 +515,7 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         weight: FontWeight.w600,
         height: 18 / 14,
         color: _textPrimary,
+        fontFamily: 'Space Grotesk',
       );
 
   TextStyle get chipText => _style(
