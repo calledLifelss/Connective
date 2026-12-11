@@ -288,6 +288,7 @@ if (Test-Path $tree) { Remove-Item $tree -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $tree | Out-Null
 Copy-Item (Join-Path $frontend 'build\windows\x64\runner\Release\*') $tree -Recurse -Force
 Copy-Item (Join-Path $Dist 'connectived.exe'), (Join-Path $Dist 'connective-helper.exe'),
+          (Join-Path $Dist 'connective-updater.exe'),
           (Join-Path $Dist 'sing-box.exe'), (Join-Path $Dist 'wintun.dll') $tree -Force
 foreach ($lic in 'wintun-LICENSE.txt', 'LICENSE-sing-box.txt') {
     $p = Join-Path $Dist $lic
@@ -297,7 +298,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'updater') | Out-Nul
 Copy-Item (Join-Path $Dist 'connective-updater.exe') (Join-Path $Stage 'updater\connective-updater.exe') -Force
 $Ver | Out-File -FilePath (Join-Path $Stage 'current.txt') -NoNewline -Encoding ascii
 
-foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','sing-box.exe','wintun.dll') {
+foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','connective-updater.exe','sing-box.exe','wintun.dll') {
     if (-not (Test-Path (Join-Path $tree $f))) { Fail "stage missing $f" }
 }
 

@@ -254,13 +254,13 @@ jobs:
           $tree = "$stage\versions\${{ env.VER }}"
           New-Item -ItemType Directory -Force -Path $tree | Out-Null
           Copy-Item frontend\build\windows\x64\runner\Release\* $tree -Recurse -Force
-          Copy-Item C:\dist\connectived.exe, C:\dist\connective-helper.exe, C:\dist\sing-box.exe, C:\dist\wintun.dll, C:\dist\wintun-LICENSE.txt, C:\dist\LICENSE-sing-box.txt $tree -Force
+          Copy-Item C:\dist\connectived.exe, C:\dist\connective-helper.exe, C:\dist\connective-updater.exe, C:\dist\sing-box.exe, C:\dist\wintun.dll, C:\dist\wintun-LICENSE.txt, C:\dist\LICENSE-sing-box.txt $tree -Force
           New-Item -ItemType Directory -Force -Path "$stage\updater" | Out-Null
           Copy-Item C:\dist\connective-updater.exe "$stage\updater\" -Force
           "${{ env.VER }}" | Out-File -FilePath "$stage\current.txt" -NoNewline -Encoding ascii
           # Fail staging here, not in smoke: a missing helper used to
           # compile and "pass" because nothing asserted the payload.
-          foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','sing-box.exe','wintun.dll','wintun-LICENSE.txt','LICENSE-sing-box.txt') {
+          foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','connective-updater.exe','sing-box.exe','wintun.dll','wintun-LICENSE.txt','LICENSE-sing-box.txt') {
             if (-not (Test-Path "$tree\$f")) { throw "stage missing required file: $f" }
           }
           if (-not (Test-Path "$stage\updater\connective-updater.exe")) { throw 'stage missing updater' }
