@@ -558,86 +558,99 @@ class _StatusSection extends StatelessWidget {
             ? 'Connection failed'
             : ConnectionStates.label(state);
 
-    // Deliberately spare: status dot + state title, server name
-    // (bundled flag asset + verbatim name, like the rows),
-    // protocol caption, latency. No "Protected" pill and no
-    // SELECTED/Manual chip here; that state lives only in the Server
-    // selection segment below.
-    final identity = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: ConnectiveTheme.s4),
-          child: _StateDot(state: state, size: ConnectiveTheme.s10),
-        ),
-        const SizedBox(width: ConnectiveTheme.s12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CStatusSwap(
-                child: Text(
-                  statusTitle,
-                  key: ValueKey('status-$statusTitle'),
-                  style: t.statusTitle,
-                ),
-              ),
-              const SizedBox(height: ConnectiveTheme.s4),
-              if (shown != null)
-                _HeroServerLine(server: shown, latencySuffix: lat)
-              else
-                Text(
-                  store.autoMode ? 'No server available' : 'No server selected',
-                  style: t.caption.copyWith(color: t.textSecondary),
-                ),
-              if (shown != null) ...[
-                const SizedBox(height: ConnectiveTheme.s4),
-                Text(
-                  shown.compactInfo,
-                  style: t.caption.copyWith(color: t.textTertiary),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-
-    final action = _ConnectionActionColumn(
-      store: store,
-      state: state,
-      connected: connected,
-      busy: busy,
-      onConnect: onConnect,
-    );
+    // Stitch cockpit layout: status row on top, then the orb action
+    // beside the server identity (flag + headline name, latency
+    // pill, protocol, hint). The orb IS the connect button.
+    final hint = daemonDown
+        ? 'Backend unavailable'
+        : busy
+            ? 'Working — please wait…'
+            : connected
+                ? 'Connected — click to disconnect'
+                : 'Click to connect';
 
     return Padding(
       padding: const EdgeInsets.all(ConnectiveTheme.s16),
       child: LayoutBuilder(builder: (context, box) {
-        final stacked = box.maxWidth < 540;
+        final orbSize = box.maxWidth < 540 ? 88.0 : 112.0;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (stacked) ...[
-              identity,
-              const SizedBox(height: ConnectiveTheme.s16),
-              Align(alignment: Alignment.centerLeft, child: action),
-            ] else
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: identity),
-                  const SizedBox(width: ConnectiveTheme.s16),
-                  action,
-                ],
-              ),
-            if (!connected && busy) ...[
-              const SizedBox(height: ConnectiveTheme.s8),
-              Text(
-                'Working — please wait…',
-                style: t.caption.copyWith(color: t.textSecondary),
-              ),
-            ],
+            Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: ConnectiveTheme.s4),
+                  child: _StateDot(state: state, size: ConnectiveTheme.s10),
+                ),
+                const SizedBox(width: ConnectiveTheme.s12),
+                Expanded(
+                  child: CStatusSwap(
+                    child: Text(
+                      statusTitle,
+                      key: ValueKey('status-$statusTitle'),
+                      style: t.statusTitle,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: ConnectiveTheme.s16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _OrbButton(
+                  state: state,
+                  connected: connected,
+                  busy: busy,
+                  enabled: !daemonDown,
+                  onConnect: onConnect,
+                  size: orbSize,
+                ),
+                const SizedBox(width: ConnectiveTheme.s20),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: shown != null
+                                ? _HeroServerLine(server: shown)
+                                : Text(
+                                    store.autoMode
+                                        ? 'No server available'
+                                        : 'No server selected',
+                                    style: t.caption
+                                        .copyWith(color: t.textSecondary),
+                                  ),
+                          ),
+                          if (lat.isNotEmpty) ...[
+                            const SizedBox(width: ConnectiveTheme.s8),
+                            _LatencyPill(label: lat, connected: connected),
+                          ],
+                        ],
+                      ),
+                      if (shown != null) ...[
+                        const SizedBox(height: ConnectiveTheme.s4),
+                        Text(
+                          shown.compactInfo,
+                          style:
+                              t.monoCaption.copyWith(color: t.textSecondary),
+                        ),
+                      ],
+                      const SizedBox(height: ConnectiveTheme.s4),
+                      Text(
+                        hint,
+                        style: t.caption.copyWith(color: t.textTertiary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: ConnectiveTheme.s12),
+            _TunSection(store: store),
           ],
         );
       }),
@@ -645,66 +658,122 @@ class _StatusSection extends StatelessWidget {
   }
 }
 
-class _ConnectionActionColumn extends StatelessWidget {
-  final AppStore store;
+/// Circular connect orb (Stitch cockpit): the one-tap connect/
+/// disconnect action. Keeps the `connect-button` key tests drive.
+class _OrbButton extends StatelessWidget {
   final String state;
   final bool connected;
   final bool busy;
+  final bool enabled;
   final Future<void> Function() onConnect;
+  final double size;
 
-  const _ConnectionActionColumn({
-    required this.store,
+  const _OrbButton({
     required this.state,
     required this.connected,
     required this.busy,
+    required this.enabled,
     required this.onConnect,
+    required this.size,
   });
 
   @override
   Widget build(BuildContext context) {
-    final daemonDown = !store.backendAlive;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (daemonDown)
-          // No daemon means no tunnel: the action is inert here, and the
-          // retry lives in the "Backend unavailable" notice as a secondary
-          // button so it is not duplicated.
-          const CButton(
-            key: Key('connect-button'),
-            label: 'Connect',
-            icon: Icons.bolt_rounded,
-            onPressed: null,
-          )
-        else if (connected)
-          CButton(
-            key: const Key('connect-button'),
-            label: 'Disconnect',
-            icon: Icons.link_off,
-            onPressed: busy ? null : onConnect,
-          )
-        else
-          CButton(
-            key: const Key('connect-button'),
-            label: state == ConnectionStates.error ? 'Retry' : 'Connect',
-            icon: Icons.bolt_rounded,
-            variant: CButtonVariant.primary,
-            loading: busy,
-            onPressed: busy ? null : onConnect,
+    final t = ConnectiveTheme.of(context);
+    final ring =
+        connected ? t.success : busy ? t.accent : t.border;
+    return Semantics(
+      button: true,
+      label: connected ? 'Disconnect' : 'Connect',
+      child: InkWell(
+        key: const Key('connect-button'),
+        onTap: (enabled && !busy) ? onConnect : null,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: t.surfaceHover,
+            border: Border.all(color: ring, width: 2),
+            boxShadow: connected
+                ? [
+                    BoxShadow(
+                      color: t.success.withValues(alpha: 0.35),
+                      blurRadius: 28,
+                      spreadRadius: 2,
+                    ),
+                  ]
+                : null,
           ),
-        const SizedBox(height: ConnectiveTheme.s12),
-        _TunSection(store: store),
-      ],
+          child: busy
+              ? const Padding(
+                  padding: EdgeInsets.all(28),
+                  child: CircularProgressIndicator(strokeWidth: 3),
+                )
+              : Icon(
+                  Icons.power_settings_new,
+                  size: size * 0.42,
+                  color: connected
+                      ? t.success
+                      : enabled
+                          ? t.textSecondary
+                          : t.textTertiary,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Latency pill (Stitch hero): status dot + tabular mono latency.
+class _LatencyPill extends StatelessWidget {
+  final String label;
+  final bool connected;
+
+  const _LatencyPill({required this.label, required this.connected});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ConnectiveTheme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ConnectiveTheme.s12,
+        vertical: ConnectiveTheme.s4,
+      ),
+      decoration: BoxDecoration(
+        color: t.surfaceHover,
+        borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
+        border: Border.all(color: t.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: connected ? t.success : t.textTertiary,
+            ),
+          ),
+          const SizedBox(width: ConnectiveTheme.s6),
+          Text(
+            label,
+            style: t.monoCaption.copyWith(
+              color: connected ? t.success : t.textSecondary,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 class _HeroServerLine extends StatelessWidget {
   final Server server;
-  final String latencySuffix;
 
-  const _HeroServerLine({required this.server, required this.latencySuffix});
+  const _HeroServerLine({required this.server});
 
   @override
   Widget build(BuildContext context) {
@@ -713,43 +782,25 @@ class _HeroServerLine extends StatelessWidget {
     // swapped for the asset (same treatment as server rows; other
     // markers like ⭐/♾️ stay verbatim). OS flag emoji is unreliable
     // on Windows (regional indicators often drop), hence the asset.
+    // Headline style per the Stitch hero (Space Grotesk 20px).
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: ConnectiveTheme.s2),
-          child: CountryFlag(
-            code: countryCodeOf(
-              country: server.country,
-              displayName: server.rawName,
-            ),
-            width: 26,
-            height: 19,
+        CountryFlag(
+          code: countryCodeOf(
+            country: server.country,
+            displayName: server.rawName,
           ),
+          width: 26,
+          height: 19,
         ),
         const SizedBox(width: ConnectiveTheme.s8),
         Expanded(
           child: ServerNameText(
             stripLeadingFlag(server.rawName),
-            style: t.body.copyWith(
-              fontSize: ConnectiveTheme.fs14,
-              fontWeight: FontWeight.w600,
-              color: t.textPrimary,
-            ),
+            style: t.pageTitle,
           ),
         ),
-        if (latencySuffix.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(left: ConnectiveTheme.s8),
-            child: Text(
-              latencySuffix,
-              style: t.body.copyWith(
-                fontSize: ConnectiveTheme.fs13,
-                color: t.textSecondary,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
       ],
     );
   }
@@ -771,7 +822,7 @@ class _LiveTrafficSection extends StatelessWidget {
     final connected = ConnectionStates.isConnected(store.connectionState);
     final cells = <Widget>[
       _TrafficCell(
-        label: 'Down',
+        label: 'Downlink',
         icon: Icons.arrow_downward_rounded,
         // Tinted with the chart's down-line colour (no legend needed).
         iconColor: t.chartDown,
@@ -779,7 +830,7 @@ class _LiveTrafficSection extends StatelessWidget {
         semantic: 'download rate',
       ),
       _TrafficCell(
-        label: 'Up',
+        label: 'Uplink',
         icon: Icons.arrow_upward_rounded,
         iconColor: t.chartUp,
         value: connected ? ConnectiveTheme.rate(s.upRate) : '—',
@@ -792,7 +843,7 @@ class _LiveTrafficSection extends StatelessWidget {
         semantic: 'session total',
       ),
       _TrafficCell(
-        label: 'Time',
+        label: 'Uptime',
         icon: Icons.schedule_rounded,
         value: ConnectiveTheme.duration(s.durationMs),
         semantic: 'connection duration',
