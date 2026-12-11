@@ -129,9 +129,18 @@ class ServerNameText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
+    final effective = style ?? t.rowTitle;
     return Text(
       renderString(text),
-      style: style ?? t.rowTitle,
+      style: effective,
+      // Emoji markers (⭐/♾️) have taller glyph boxes than the text
+      // fonts; at the theme's 1.38 line height they clip top/bottom.
+      // Force a taller strut so the line box always fits them.
+      strutStyle: StrutStyle(
+        fontSize: effective.fontSize ?? 13,
+        height: 1.5,
+        forceStrutHeight: true,
+      ),
       textAlign: textAlign,
       softWrap: true,
       maxLines: null,

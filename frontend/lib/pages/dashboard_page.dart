@@ -10,6 +10,7 @@ import '../models/server.dart';
 import '../models/stats.dart';
 import '../state/app_store.dart';
 import '../theme/connective_theme.dart';
+import '../utils/country.dart';
 import '../widgets/common.dart';
 
 /// Home: the everyday connection experience.
@@ -436,9 +437,16 @@ class _CompactBar extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: [
+                        CountryFlag(
+                          code: countryCodeOf(
+                            country: shownServer.country,
+                            displayName: shownServer.rawName,
+                          ),
+                        ),
+                        const SizedBox(width: ConnectiveTheme.s4),
                         Flexible(
                           child: ServerNameText(
-                            shownServer.rawName,
+                            stripLeadingFlag(shownServer.rawName),
                             style: t.body.copyWith(color: t.textSecondary),
                           ),
                         ),
@@ -551,7 +559,7 @@ class _StatusSection extends StatelessWidget {
             : ConnectionStates.label(state);
 
     // Deliberately spare: status dot + state title, server name
-    // (verbatim, flag emoji included — no drawn flag beside it),
+    // (bundled flag asset + verbatim name, like the rows),
     // protocol caption, latency. No "Protected" pill and no
     // SELECTED/Manual chip here; that state lives only in the Server
     // selection segment below.
@@ -701,14 +709,28 @@ class _HeroServerLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = ConnectiveTheme.of(context);
-    // The stored name verbatim (its own flag emoji, if any, is the one
-    // flag shown — no drawn flag asset beside it).
+    // Bundled flag asset + stored name with its leading flag emoji
+    // swapped for the asset (same treatment as server rows; other
+    // markers like ⭐/♾️ stay verbatim). OS flag emoji is unreliable
+    // on Windows (regional indicators often drop), hence the asset.
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Padding(
+          padding: const EdgeInsets.only(top: ConnectiveTheme.s2),
+          child: CountryFlag(
+            code: countryCodeOf(
+              country: server.country,
+              displayName: server.rawName,
+            ),
+            width: 26,
+            height: 19,
+          ),
+        ),
+        const SizedBox(width: ConnectiveTheme.s8),
         Expanded(
           child: ServerNameText(
-            server.rawName,
+            stripLeadingFlag(server.rawName),
             style: t.body.copyWith(
               fontSize: ConnectiveTheme.fs14,
               fontWeight: FontWeight.w600,
