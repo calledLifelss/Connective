@@ -17,7 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// Hermetic visual-refinement goldens (no backend lab): a fake client
 /// boots the store, then public state is seeded with the shapes the
 /// refinement pass cares about — flag-emoji names (shown verbatim, no
-/// drawn flag beside them), ⭐/♾️ markers, a Persian-containing name, an
+/// drawn flag beside them), ⭐/♾ markers, a Persian-containing name, an
 /// offline row, an info entry, and repeated log lines. Window size is
 /// 1100x760, plus the 900px minimum-width dashboard.
 class _FakeClient extends BackendClient {

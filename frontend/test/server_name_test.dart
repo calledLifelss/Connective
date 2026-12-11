@@ -8,7 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// BUG 1 regression coverage: server names are rendered verbatim, never
-/// truncated, and the ⭐/♾️ markers survive the model layer.
+/// truncated, and the ⭐/♾ markers survive the model layer.
 void main() {
   const star = '\u2B50 Turkey-2';
   const infinity = '\u267E\uFE0F 28 Days - 18.29GB';
@@ -126,7 +126,7 @@ void main() {
 
     // Verbatim rule: nothing is ever stripped from a stored name. The
     // flag emoji in the name is the one flag shown (no drawn flag asset
-    // is rendered beside it), and ⭐/♾️ markers survive untouched.
+    // is rendered beside it), and ⭐/♾ markers survive untouched.
     test('flag emoji and markers are preserved verbatim', () {
       const usFlag = '\u{1F1FA}\u{1F1F8} United States-1';
       const turkeyStar = '\u2B50 Turkey-2';

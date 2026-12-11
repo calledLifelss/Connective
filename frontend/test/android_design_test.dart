@@ -118,7 +118,7 @@ AppStore _seededStore() {
       {
         'id': 's2',
         'name': 'de1.amirz.org',
-        'remark': 'Germany-1 ♾️',
+        'remark': 'Germany-1 ♾',
         'subscriptionId': 'sub-1',
         'address': 'de1.amirz.org',
         'port': 443,
@@ -251,7 +251,7 @@ void main() {
     await _settle(tester);
 
     expect(find.text('Netherlands-2 ⭐'), findsOneWidget);
-    expect(find.text('Germany-1 ♾️'), findsOneWidget);
+    expect(find.text('Germany-1 ♾'), findsOneWidget);
     expect(find.text('Japan-3'), findsOneWidget);
     expect(find.text('nl2.amirz.org'), findsNothing);
 
