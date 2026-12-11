@@ -287,7 +287,10 @@ jobs:
           # fail here, not for users.
           $dir = 'C:\Connective CI'
           Write-Host "installing $($setup.FullName) -> $dir ..."
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES","/DIR=$dir" -Wait -PassThru
+          # Quote /DIR: Start-Process joins -ArgumentList elements with
+          # bare spaces, so an unquoted spaced path splits into two
+          # arguments and Inno installs to the wrong directory.
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES","`"/DIR=$dir""" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
           Write-Host "installed."
           $tree = "$dir\versions\${{ env.VER }}"
