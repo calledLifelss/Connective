@@ -7,7 +7,10 @@ URL:            https://github.com/connective/connective
 Source0:        %{name}-%{version}.tar.gz
 
 BuildArch:      x86_64
-BuildRequires:  patchelf
+# No BuildRequires: patchelf is used opportunistically below (|| :)
+# but declared deps break rpmbuild on Ubuntu CI runners, whose rpm
+# DB cannot see dpkg-installed packages (observed live: release job
+# failed "patchelf is needed" despite apt installing it).
 # Prebuilt binaries (flutter AOT, Go, upstream sing-box): no debuginfo.
 %global debug_package %{nil}
 Requires:       gtk3
