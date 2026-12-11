@@ -38,3 +38,21 @@ staging/
 *secret*
 *.token
 .env
+
+# Android/Gradle build cache + outputs - churns every build, never commit
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+**/.gradle/
+
+# Android native libs - build artifacts, rebuilt by scripts/build-android-libs.sh
+# (see frontend/android/app/libs/README.md - intentionally NOT committed)
+frontend/android/app/libs/*.aar
+frontend/android/app/libs/*.jar
+
+# Android run logs
+**/logcat*.txt
+
+# Local scratch / prompt notes
+backend/cmd/turkeytest_tmp/
+claude-prompt-*.md
