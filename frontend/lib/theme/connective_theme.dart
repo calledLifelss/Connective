@@ -378,9 +378,13 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
   // Typography (spec section 1)
   // ---------------------------------------------------------------------------
 
-  static const String _textFamily = 'Inter';
+  // Bundled font as primary: rendering is identical on every
+  // machine (an unbundled Inter primary made goldens depend on
+  // whether the host happened to have Inter installed — CI did,
+  // the recapture container did not, and they diverged).
+  static const String _textFamily = 'Vazirmatn';
   static const List<String> _textFallback = <String>[
-    'Vazirmatn',
+    'Inter',
     'Adwaita Sans',
     'Cantarell',
     // Server names carry ⭐ / ♾️ markers that must draw on Linux and in
@@ -429,7 +433,6 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         weight: FontWeight.w600,
         height: 28 / 20,
         color: _textPrimary,
-        fontFamily: 'Space Grotesk',
       );
 
   /// Direction-B screen title (20 / w600).
@@ -515,7 +518,6 @@ class ConnectiveTheme extends ThemeExtension<ConnectiveTheme> {
         weight: FontWeight.w600,
         height: 18 / 14,
         color: _textPrimary,
-        fontFamily: 'Space Grotesk',
       );
 
   TextStyle get chipText => _style(
