@@ -87,7 +87,12 @@ void main() {
   }
 
   Future<void> flushTimers(WidgetTester tester) async {
-    await tester.pump(const Duration(seconds: 30));
+    // 90s: tap-triggered DaemonClient calls create their 60s timeout
+    // timers in the fake zone; if the RPC response hasn't drained
+    // (real-zone socket) by test end they read as pending timers.
+    // Pumping past 60s fires them harmlessly (the store's guarded
+    // handlers absorb the timeout).
+    await tester.pump(const Duration(seconds: 90));
   }
 
   Future<void> seedLab(WidgetTester tester) async {
@@ -209,6 +214,12 @@ void main() {
             .runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
         await settle(tester);
       }
+      // Drain the disconnect RPC response in the real zone so its
+      // 60s fake-zone timeout timer is cancelled, not left pending
+      // (CI-only failure: locally the connect fails fast instead).
+      await tester
+          .runAsync(() => Future.delayed(const Duration(seconds: 2)));
+      await settle(tester);
     }
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
@@ -249,6 +260,9 @@ void main() {
       gone = store.connectionState == 'disconnected';
     }
     expect(gone, isTrue);
+    // Drain the disconnect RPC response (see selection test).
+    await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
+    await settle(tester);
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
 

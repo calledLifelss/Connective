@@ -79,8 +79,11 @@ void main() {
   }
 
   /// Flush pending fake-zone timers before teardown (debounces etc.).
+  /// 90s: tap-triggered DaemonClient calls create 60s timeout timers
+  /// in the fake zone; pumping past 60s fires them harmlessly if the
+  /// RPC response hasn't drained before the test ends.
   Future<void> flushTimers(WidgetTester tester) async {
-    await tester.pump(const Duration(seconds: 30));
+    await tester.pump(const Duration(seconds: 90));
   }
 
   testWidgets('dashboard shows backend state and connects', (tester) async {
@@ -132,6 +135,10 @@ void main() {
       gone = store.connectionState == 'disconnected';
     }
     expect(gone, isTrue);
+    // Drain the disconnect RPC response so its fake-zone 60s timeout
+    // timer is cancelled rather than pending at test end.
+    await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
+    await settle(tester);
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
 
