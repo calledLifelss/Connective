@@ -799,6 +799,10 @@ func (d *Daemon) startCore(cfgPath, clashSecret string) (*core.Manager, int, err
 			Binary: sb, Args: []string{"run", "-c", cfgPath},
 			StartupTimeout: 20 * time.Second, ShutdownTimeout: 5 * time.Second,
 			Ready: ready, OnLog: func(l string) { d.logCoreLine(l) },
+			// Proxy-only mode spawns the core directly (no helper):
+			// without this its console window sits on the desktop
+			// for the whole session (observed live in the guest VM).
+			HideWindow: platform.IsWindows(),
 		})
 	}
 	if err := mgr.Start(); err != nil {
