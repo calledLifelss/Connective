@@ -16,8 +16,12 @@ const DefaultOutbound = "blockinbound,allowoutbound"
 
 // LAN cidrs + loopback always allowed under lockdown (mirrors the
 // Linux nftables model: established, lo, LAN, DHCP, TUN, endpoints).
+// No "::1" entry: netsh advfirewall rejects loopback remoteip in
+// every form (bare, /128, quoted, expanded — verified on Win10 VM),
+// while other IPv6 forms (fe80::/10, fd00::/8) are accepted. Windows
+// Firewall does not filter loopback traffic, so no rule is needed.
 var lanCIDRs = []string{
-	"127.0.0.0/8", "::1",
+	"127.0.0.0/8",
 	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10",
 }
 

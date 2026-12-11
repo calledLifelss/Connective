@@ -92,7 +92,6 @@ func TestKillswitchOnOffWindows(t *testing.T) {
 		fake.On("netsh advfirewall firewall add rule "+key, "Ok.\n", nil)
 	}
 	add("name=Connective Allow 127.0.0.0/8 dir=out action=allow enable=yes remoteip=127.0.0.0/8")
-	add("name=Connective Allow ::1 dir=out action=allow enable=yes remoteip=::1")
 	add("name=Connective Allow 10.0.0.0/8 dir=out action=allow enable=yes remoteip=10.0.0.0/8")
 	add("name=Connective Allow 172.16.0.0/12 dir=out action=allow enable=yes remoteip=172.16.0.0/12")
 	add("name=Connective Allow 192.168.0.0/16 dir=out action=allow enable=yes remoteip=192.168.0.0/16")
