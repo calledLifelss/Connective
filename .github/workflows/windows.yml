@@ -391,7 +391,7 @@ jobs:
             $delta = "C:\upd\delta-${{ env.VER }}-windows-x64.zip"
             if (Test-Path $delta) {
               if ([string]::IsNullOrEmpty($env:STABLE_VER)) { throw 'delta exists but STABLE_VER unknown' }
-              $arts += "delta:$delta:$env:STABLE_VER"
+              $arts += "delta:${delta}:$env:STABLE_VER"
             }
             # Release notes from docs/RELEASE_NOTES_v<VER>.md "What's new"
             # bullets (parity with the Linux job) — blank update dialogs
