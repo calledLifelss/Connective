@@ -126,14 +126,18 @@ void main() {
 
     // Verbatim rule: nothing is ever stripped from a stored name. The
     // flag emoji in the name is the one flag shown (no drawn flag asset
-    // is rendered beside it), and ⭐/♾ markers survive untouched.
+    // is rendered beside it), and ⭐/♾ markers survive untouched —
+    // except VS16 presentation selectors, which renderString drops
+    // so the bare codepoints draw from the bundled emoji font on
+    // Windows (see ServerNameText.renderString).
     test('flag emoji and markers are preserved verbatim', () {
       const usFlag = '\u{1F1FA}\u{1F1F8} United States-1';
       const turkeyStar = '\u2B50 Turkey-2';
       const unlimitedInfo = '\u267E\uFE0F 28 Days - 18.29GB';
       expect(ServerNameText.renderString(usFlag), usFlag);
       expect(ServerNameText.renderString(turkeyStar), turkeyStar);
-      expect(ServerNameText.renderString(unlimitedInfo), unlimitedInfo);
+      expect(ServerNameText.renderString(unlimitedInfo),
+          '\u267E 28 Days - 18.29GB');
       expect(serverWith(usFlag).rawName, usFlag);
     });
 
