@@ -74,19 +74,30 @@ class _AndroidDebugPageState extends State<AndroidDebugPage> {
             Padding(
               padding:
                   const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s12, vertical: ConnectiveTheme.s6),
+              // Chips scroll horizontally so the action buttons are
+              // never pushed off-screen (previously the Row overflowed
+              // on narrow phones and Export was unreachable).
               child: Row(
                 children: [
-                  for (var i = 0; i < 4; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(right: ConnectiveTheme.s6),
-                      child: ChoiceChip(
-                        label: Text(DebugEntry.levelName(i)),
-                        selected: _minLevel == i,
-                        onSelected: (_) =>
-                            setState(() => _minLevel = i),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < 4; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(right: ConnectiveTheme.s6),
+                              child: ChoiceChip(
+                                label: Text(DebugEntry.levelName(i)),
+                                selected: _minLevel == i,
+                                onSelected: (_) =>
+                                    setState(() => _minLevel = i),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  const Spacer(),
+                  ),
                   IconButton(
                     tooltip: _paused ? 'Resume' : 'Pause',
                     icon: Icon(

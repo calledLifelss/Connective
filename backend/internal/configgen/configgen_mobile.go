@@ -71,6 +71,15 @@ type AndroidOptions struct {
 	// the core's own server-bound sockets re-enter the TUN and loop
 	// forever (same rationale as desktop Options.ExcludeAddrs).
 	ExcludeAddrs []string
+	// ServerPins maps a server hostname to a pre-resolved IP that
+	// replaces the outbound "server" field (TLS/Reality server_name
+	// still carries the hostname). The engine fills this from its
+	// pre-connect resolution pass: post-TUN, sing-box would otherwise
+	// resolve the proxy hostname via platform local-dns on the
+	// underlying network's DNS servers, whose answers prove
+	// unreliable in the field (empty NOERROR on-device 2026-12-10,
+	// stalling every proxy dial and proxy-DNS exchange with it).
+	ServerPins map[string]string
 	// DNSMode selects the DNS posture ("proxy-aware" default, "system").
 	DNSMode string
 	// Split records the Android per-app selection for auditability.
@@ -90,6 +99,7 @@ func GenerateAndroid(s *servers.Server, opts AndroidOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	applyServerPin(outbound, opts, s)
 	cfg := androidBase(opts)
 	cfg["outbounds"] = append([]any{outbound}, systemOutbounds()...)
 	cfg["route"] = androidRouteConfig(opts.Mode, "proxy")
@@ -111,6 +121,7 @@ func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts Android
 		if err != nil {
 			return nil, fmt.Errorf("server %q: %w", s.DisplayName(), err)
 		}
+		applyServerPin(ob, opts, s)
 		outbounds = append(outbounds, ob)
 		tags = append(tags, tag)
 		tagOf[s.ID] = tag
@@ -144,6 +155,24 @@ func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts Android
 	cfg["outbounds"] = outbounds
 	cfg["route"] = androidRouteConfig(opts.Mode, ProxyTag)
 	return json.MarshalIndent(cfg, "", "  ")
+}
+
+// applyServerPin replaces the outbound's "server" hostname with the
+// pre-resolved IP from opts.ServerPins (no-op without a pin, or when
+// the outbound type has no top-level "server" field to replace).
+// TLS/Reality "server_name" is deliberately untouched: it keeps the
+// hostname/SNI the handshake authenticates against.
+func applyServerPin(outbound map[string]any, opts AndroidOptions, s *servers.Server) {
+	if s == nil || len(opts.ServerPins) == 0 {
+		return
+	}
+	pin := opts.ServerPins[s.Address]
+	if pin == "" {
+		return
+	}
+	if _, ok := outbound["server"]; ok {
+		outbound["server"] = pin
+	}
 }
 
 func androidBase(opts AndroidOptions) map[string]any {

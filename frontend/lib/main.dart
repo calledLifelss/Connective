@@ -846,6 +846,12 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
     with WidgetsBindingObserver {
   int _index = 0;
 
+  // This State sits ABOVE the MaterialApp it builds, so
+  // Navigator.of(context) finds no Navigator ancestor and the
+  // Session Logs push silently threw (on-device 2026-12-10: the
+  // AppBar session-logs button did nothing). Route via key instead.
+  final _navigatorKey = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
@@ -870,7 +876,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
 
   void _openSessionLogs() {
     widget.debug.info('Flutter', 'session logs opened');
-    Navigator.of(context).push(
+    _navigatorKey.currentState?.push(
       MaterialPageRoute(
         builder: (_) => Scaffold(
           appBar: AppBar(title: const Text('Session Logs')),
@@ -949,6 +955,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
       Icons.terminal_rounded,
     ];
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Connective',
       theme: ConnectiveTheme.buildLightTheme(),
       darkTheme: ConnectiveTheme.buildDarkTheme(),

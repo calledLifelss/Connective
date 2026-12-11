@@ -49,17 +49,7 @@ func tunExcludeAddrs(list []*servers.Server, log *logging.Logger) []string {
 		if s == nil || s.Address == "" {
 			continue
 		}
-		if ip := net.ParseIP(s.Address); ip != nil {
-			if ip.To4() != nil {
-				add(ip.String() + "/32")
-			} else {
-				add(ip.String() + "/128")
-			}
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", s.Address)
-		cancel()
+		ips, err := lookupServerIPs(s.Address)
 		if err != nil {
 			log.Warn("mobile: exclude addrs: cannot resolve %q, skipping server exclusion: %v",
 				logging.Redact(s.Address), err)
@@ -74,4 +64,66 @@ func tunExcludeAddrs(list []*servers.Server, log *logging.Logger) []string {
 		}
 	}
 	return out
+}
+
+// lookupServerIPs resolves one server address to IPs: literals pass
+// through as a single-element list, hostnames resolve with a bounded
+// timeout (pre-connect, via the Go resolver on the underlying
+// network — the same resolution the IP pins below rely on).
+func lookupServerIPs(address string) ([]net.IP, error) {
+	if ip := net.ParseIP(address); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return net.DefaultResolver.LookupIP(ctx, "ip", address)
+}
+
+// serverIPPins maps each hostname server address to one resolved IP
+// (first IPv4 preferred, else first IPv6) for pinning into the
+// generated outbound config (configgen AndroidOptions.ServerPins).
+//
+// Why: after the TUN is up, sing-box resolves the proxy server's
+// hostname via the platform local-dns transport (route
+// default_domain_resolver) on the underlying network's DNS servers.
+// Those answers are not reliable in the field — on-device
+// 2026-12-10 the router/carrier DNS returned NOERROR-with-SOA empty
+// answers for tr3.amirmci.com, so every proxy dial failed at
+// resolution, proxy-dns (DoT via proxy) stalled with it, and traffic
+// verification died on DNS timeouts despite a healthy TUN. Pinning
+// the IP resolved pre-connect (when the Go resolver demonstrably
+// works — the same pass that fills route_exclude_address) removes
+// that dependency; TLS/Reality server_name keeps the hostname.
+// Unresolvable names get no pin (hostname stays, old behavior).
+// Literal-IP servers need no pin and are skipped.
+func serverIPPins(list []*servers.Server, log *logging.Logger) map[string]string {
+	pins := map[string]string{}
+	for _, s := range list {
+		if s == nil || s.Address == "" || net.ParseIP(s.Address) != nil {
+			continue
+		}
+		if _, done := pins[s.Address]; done {
+			continue
+		}
+		ips, err := lookupServerIPs(s.Address)
+		if err != nil {
+			log.Warn("mobile: server pin: cannot resolve %q, keeping hostname: %v",
+				logging.Redact(s.Address), err)
+			continue
+		}
+		pick := ""
+		for _, ip := range ips {
+			if v4 := ip.To4(); v4 != nil {
+				pick = v4.String()
+				break
+			}
+		}
+		if pick == "" && len(ips) > 0 {
+			pick = ips[0].String()
+		}
+		if pick != "" {
+			pins[s.Address] = pick
+		}
+	}
+	return pins
 }

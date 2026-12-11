@@ -25,16 +25,21 @@ android {
         // Android 8.0 (API 26) minimum, per prototype requirements.
         minSdk 26
         targetSdk 34
-        versionCode 1
+        // Explicit versionCode drives split-per-abi codes
+        // (arm64 = 2000 + this, x86_64 = 4000 + this; pubspec build
+        // number is ignored for splits). Bump this integer per
+        // release so over-installs never hit version downgrades.
+        versionCode 5
         // Real app identity (launcher label "Connective", logo icon).
         // The build is still the debuggable prototype build type; the
         // full build id is in the in-app Debug Logs header.
         versionName "6.0.0"
 
-        ndk {
-            // arm64 devices + x86_64 emulator/dev support.
-            abiFilters "arm64-v8a", "x86_64"
-        }
+        // No ndk.abiFilters: ABIs come from the combined AAR
+        // (arm64-v8a + x86_64) and, for split builds, from AGP abi
+        // splits. Hardcoding abiFilters here conflicts with
+        // --split-per-abi ("Conflicting configuration ... abiFilters
+        // cannot be present when splits abi filters are set").
         // Pinned to the NDK available to the build (r26c). Without this
         // the Flutter Gradle plugin tries to sdkmanager-install its own
         // default NDK, which fails on networks without Google access.
@@ -49,6 +54,12 @@ android {
             // prototype's deliverable) are unaffected.
             minifyEnabled true
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // No upload keystore exists yet: sign release builds with
+            // the debug key so stripped-down sideload APKs are
+            // installable today. Replace with a real upload key
+            // before any store submission (signingConfig from
+            // key.properties), never commit a keystore.
+            signingConfig signingConfigs.getByName("debug")
         }
         debug {
             // Keep the VPN service debuggable on dev builds.

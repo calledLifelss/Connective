@@ -78,13 +78,16 @@ fi
 # SagerNet/sing-box#3233) and the Go 1.26 linker blocks std linknames
 # by default. This preserves upstream behavior exactly; it does not
 # weaken anything else.
+# -s -w strips the Go symbol table + DWARF from libgojni.so (the
+# single biggest size win for the shipped APKs; Go panic stacks keep
+# function names via the pclntab but lose file/line detail).
 cd "$BIND"
 gomobile bind -v \
   -o "$LIBS/combined.aar" \
   -target android/arm64,android/amd64 \
   -androidapi 26 \
   -javapkg=connective \
-  -ldflags="-checklinkname=0" \
+  -ldflags="-checklinkname=0 -s -w" \
   -tags "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api" \
   connective/backend/mobile github.com/sagernet/sing-box/experimental/libbox
 

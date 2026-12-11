@@ -11,6 +11,7 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
+import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
@@ -30,6 +31,21 @@ import kotlinx.coroutines.runBlocking
 class AndroidLocalDNS(private val monitor: NetworkMonitor) : LocalDNSTransport {
     private val executor = Executors.newCachedThreadPool()
 
+    // Answer-vs-cancel race: plain resume() throws
+    // IllegalStateException when the continuation was already
+    // resumed (e.g. ctx.onCancel fires after onAnswer). Guard every
+    // resume path with a once-flag (CancellableContinuation.tryResume
+    // is internal API in this kotlinx version, so we cannot use it).
+    private class OnceResume<T>(private val cont: Continuation<T>) {
+        private val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun resume(value: T) {
+            if (done.compareAndSet(false, true)) cont.resume(value)
+        }
+        fun resumeWithException(e: Throwable) {
+            if (done.compareAndSet(false, true)) cont.resumeWithException(e)
+        }
+    }
+
     override fun raw(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -40,15 +56,16 @@ class AndroidLocalDNS(private val monitor: NetworkMonitor) : LocalDNSTransport {
         }
         return runBlocking {
             suspendCoroutine { cont ->
+                    val resume = OnceResume(cont)
                 val signal = CancellationSignal()
                 ctx.onCancel {
                     signal.cancel()
-                    cont.resumeWithException(CancellationException())
+                    resume.resumeWithException(CancellationException())
                 }
                 val callback = object : DnsResolver.Callback<ByteArray> {
                     override fun onAnswer(answer: ByteArray, rcode: Int) {
                         if (rcode == 0) ctx.rawSuccess(answer) else ctx.errorCode(rcode)
-                        cont.resume(Unit)
+                        resume.resume(Unit)
                     }
 
                     override fun onError(error: DnsResolver.DnsException) {
@@ -56,9 +73,9 @@ class AndroidLocalDNS(private val monitor: NetworkMonitor) : LocalDNSTransport {
                         val cause = error.cause
                         if (cause is ErrnoException) {
                             ctx.errnoCode(cause.errno)
-                            cont.resume(Unit)
+                            resume.resume(Unit)
                         } else {
-                            cont.resumeWithException(error)
+                            resume.resumeWithException(error)
                         }
                     }
                 }
@@ -78,10 +95,11 @@ class AndroidLocalDNS(private val monitor: NetworkMonitor) : LocalDNSTransport {
         return runBlocking {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 suspendCoroutine { cont ->
+                    val resume = OnceResume(cont)
                     val signal = CancellationSignal()
                     ctx.onCancel {
                         signal.cancel()
-                        cont.resumeWithException(CancellationException())
+                        resume.resumeWithException(CancellationException())
                     }
                     val callback = object : DnsResolver.Callback<Collection<InetAddress>> {
                         override fun onAnswer(answer: Collection<InetAddress>, rcode: Int) {
@@ -90,7 +108,7 @@ class AndroidLocalDNS(private val monitor: NetworkMonitor) : LocalDNSTransport {
                             } else {
                                 ctx.errorCode(rcode)
                             }
-                            cont.resume(Unit)
+                            resume.resume(Unit)
                         }
 
                         override fun onError(error: DnsResolver.DnsException) {
@@ -98,9 +116,9 @@ class AndroidLocalDNS(private val monitor: NetworkMonitor) : LocalDNSTransport {
                             val cause = error.cause
                             if (cause is ErrnoException) {
                                 ctx.errnoCode(cause.errno)
-                                cont.resume(Unit)
+                                resume.resume(Unit)
                             } else {
-                                cont.resumeWithException(error)
+                                resume.resumeWithException(error)
                             }
                         }
                     }
@@ -118,10 +136,10 @@ class AndroidLocalDNS(private val monitor: NetworkMonitor) : LocalDNSTransport {
                         try {
                             val addrs = active.getAllByName(domain)
                             ctx.success(addrs.mapNotNull { it.hostAddress }.joinToString("\n"))
-                            cont.resume(Unit)
+                            resume.resume(Unit)
                         } catch (e: UnknownHostException) {
                             ctx.errorCode(3) // NXDOMAIN
-                            cont.resume(Unit)
+                            resume.resume(Unit)
                         }
                     }
                 }

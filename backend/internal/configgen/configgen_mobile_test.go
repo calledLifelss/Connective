@@ -137,6 +137,45 @@ func TestGenerateAndroidDropsLoopbackExcludes(t *testing.T) {
 	}
 }
 
+// A pinned server IP replaces only the outbound "server" field:
+// TLS/Reality server_name must keep the hostname/SNI, and unpinned
+// servers keep their hostname (post-TUN local-dns cannot be trusted
+// to resolve proxy hostnames — on-device 2026-12-10).
+func TestGenerateAndroidServerPin(t *testing.T) {
+	s := testVLESSServer() // hostname-less fixture uses an IP literal; pin key is by Address.
+	s.Address = "tr3.example.com"
+	opts := DefaultAndroidOptions()
+	opts.ServerPins = map[string]string{"tr3.example.com": "87.120.106.17"}
+	raw, err := GenerateAndroid(s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	_ = json.Unmarshal(raw, &cfg)
+	ob := cfg["outbounds"].([]any)[0].(map[string]any)
+	if ob["server"] != "87.120.106.17" {
+		t.Fatalf("pin must replace outbound server, got %v", ob["server"])
+	}
+	tlsCfg, _ := ob["tls"].(map[string]any)
+	if tlsCfg["server_name"] != "example.com" {
+		t.Fatalf("pin must not touch TLS server_name, got %v", tlsCfg["server_name"])
+	}
+	if strings.Contains(string(raw), `"server": "tr3.example.com"`) {
+		t.Fatalf("hostname must not remain as dial target: %s", raw)
+	}
+
+	// No pin: hostname stays the dial target (old behavior).
+	raw, err = GenerateAndroid(s, DefaultAndroidOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(raw, &cfg)
+	ob = cfg["outbounds"].([]any)[0].(map[string]any)
+	if ob["server"] != "tr3.example.com" {
+		t.Fatalf("unpinned server must keep hostname, got %v", ob["server"])
+	}
+}
+
 // Per-app split rides include/exclude_package (VPN builder), never
 // process_name.
 func TestGenerateAndroidSplitPackages(t *testing.T) {

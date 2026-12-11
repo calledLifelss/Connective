@@ -2,9 +2,14 @@ package com.connective.app
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.VpnService
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -139,13 +144,29 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "android.apps" -> {
-                        try {
-                            val apps = installedLaunchableApps()
-                            DebugLog.i("Kotlin", "android.apps: ${apps.size} launchable apps listed")
-                            result.success(apps)
-                        } catch (e: Exception) {
-                            DebugLog.e("Kotlin", "android.apps FAILED err=${e.message}", e)
-                            result.error("APPS", e.message, null)
+                        // Icon rasterization for ~100 apps belongs off
+                        // the platform (main) thread.
+                        background.execute {
+                            try {
+                                val apps = installedLaunchableApps()
+                                DebugLog.i("Kotlin", "android.apps: ${apps.size} launchable apps listed")
+                                runOnUiThread { result.success(apps) }
+                            } catch (e: Exception) {
+                                DebugLog.e("Kotlin", "android.apps FAILED err=${e.message}", e)
+                                runOnUiThread { result.error("APPS", e.message, null) }
+                            }
+                        }
+                    }
+                    "android.appinfo" -> {
+                        val pkg = call.argument<String>("packageName")
+                        background.execute {
+                            try {
+                                val info = if (pkg.isNullOrEmpty()) null else appInfoOrNull(pkg)
+                                runOnUiThread { result.success(info) }
+                            } catch (e: Exception) {
+                                DebugLog.e("Kotlin", "android.appinfo FAILED err=${e.message}", e)
+                                runOnUiThread { result.error("APPINFO", e.message, null) }
+                            }
                         }
                     }
                     "system.vpnSettings" -> {
@@ -326,7 +347,7 @@ class MainActivity : FlutterActivity() {
 
     /** Launchable apps only: no QUERY_ALL_PACKAGES, no broad
      * visibility. Manual package entry covers the rest. */
-    private fun installedLaunchableApps(): List<Map<String, String>> {
+    private fun installedLaunchableApps(): List<Map<String, String?>> {
         val pm = packageManager
         val intent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolve = if (Build.VERSION.SDK_INT >= 33) {
@@ -339,10 +360,55 @@ class MainActivity : FlutterActivity() {
             .mapNotNull {
                 val pkg = it.activityInfo?.packageName ?: return@mapNotNull null
                 val label = it.loadLabel(pm).toString()
-                mapOf("packageName" to pkg, "label" to label)
+                mapOf(
+                    "packageName" to pkg,
+                    "label" to label,
+                    "icon" to iconPngBase64(it.loadIcon(pm)),
+                )
             }
             .distinctBy { it["packageName"] }
             .sortedBy { (it["label"] ?: "").lowercase() }
+    }
+
+    /** Label + icon for one package (split-picker rows for manually
+     * added packages that the launchable query did not return).
+     * Null when the package is not installed/visible. */
+    private fun appInfoOrNull(pkg: String): Map<String, String?>? {
+        val pm = packageManager
+        val info = try {
+            pm.getApplicationInfo(pkg, 0)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return null
+        }
+        return mapOf(
+            "packageName" to pkg,
+            "label" to pm.getApplicationLabel(info).toString(),
+            "icon" to iconPngBase64(info.loadIcon(pm)),
+        )
+    }
+
+    /** Downscaled PNG (96px) of an app icon, base64 for the picker.
+     * Null on any failure (row falls back to a generic glyph). */
+    private fun iconPngBase64(drawable: Drawable?): String? {
+        if (drawable == null) return null
+        return try {
+            val size = 96
+            val bmp = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+                Bitmap.createScaledBitmap(drawable.bitmap, size, size, true)
+            } else {
+                val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(b)
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(canvas)
+                b
+            }
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (e: Exception) {
+            DebugLog.w("Kotlin", "icon encode FAILED err=${e.message}")
+            null
+        }
     }
 
     /** Explicit full-close path (the ONLY exit that tears down the

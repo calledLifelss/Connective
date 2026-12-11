@@ -124,6 +124,11 @@ class ConnectiveVpnService :
             setup.workingPath = "$base/work"
             setup.tempPath = "$cacheDir/libbox"
             setup.fixAndroidStack = true
+            // Required for sing-box's own log lines to reach
+            // writeDebugMessage (daemon forwards only when debug):
+            // without it outbound/DNS errors are invisible in the
+            // session log and "TUN up, no traffic" is undiagnosable.
+            setup.debug = true
             setup.appVersion = BuildConfig.VERSION_NAME
             DebugLog.i("Kotlin", "Libbox.setup begin base=$base")
             Libbox.setup(setup)
@@ -443,8 +448,13 @@ class ConnectiveVpnService :
 
     override fun autoDetectInterfaceControl(fd: Int) {
         // Same as the upstream client: core sockets must not re-enter
-        // the TUN or handshakes loop forever.
-        protect(fd)
+        // the TUN or handshakes loop forever. protect() returns false
+        // when not prepared/revoked — log it, since a refused protect
+        // is a prime suspect in "TUN up but no traffic" failures
+        // (route excludes still shield the server IPs themselves).
+        if (!protect(fd)) {
+            DebugLog.w("Kotlin", "autoDetectInterfaceControl: protect($fd) refused")
+        }
     }
 
     /**
@@ -713,6 +723,11 @@ class ConnectiveVpnService :
         for (network in cm.allNetworks) {
             val props = cm.getLinkProperties(network) ?: continue
             val caps = cm.getNetworkCapabilities(network) ?: continue
+            // Never report any VPN transport (ours by name below, or
+            // another app's) as an underlying interface: libbox would
+            // treat the tunnel as the default egress (see
+            // NetworkMonitor for the full failure mode).
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             val name = props.interfaceName ?: continue
             if (name == mine) continue // never report our own TUN
             val ni = try {

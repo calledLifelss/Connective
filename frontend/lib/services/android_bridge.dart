@@ -143,6 +143,17 @@ class AndroidBridge extends BackendClient {
     return const [];
   }
 
+  /// Label + icon for one package ([{packageName, label, icon}]),
+  /// or null when not installed/visible. Used by the split-tunnel
+  /// picker to render friendly names/icons for manually added
+  /// packages that the launchable-apps query did not return.
+  Future<Map<String, dynamic>?> appInfo(String packageName) async {
+    final out =
+        await _methods.invokeMethod('android.appinfo', {'packageName': packageName});
+    if (out is Map) return Map<String, dynamic>.from(out);
+    return null;
+  }
+
   /// Honest lockdown report from the engine (android.lockdown).
   Future<Map<String, dynamic>> lockdown() async {
     final out = await call('android.lockdown');

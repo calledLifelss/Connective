@@ -39,6 +39,12 @@ void main() {
     for (var i = 0; i < 40 && store.testingServers.isNotEmpty; i++) {
       await Future.delayed(const Duration(milliseconds: 250));
     }
+    // Deterministic latencies (see design_system_test): measured
+    // loopback values flip quick-switch order/labels between runs.
+    store.servers = [
+      for (final s in store.servers)
+        s.copyWith(latencyMs: s.name == 'T2' ? 45 : 23),
+    ];
   });
 
   tearDown(() async {
@@ -56,6 +62,7 @@ void main() {
     // Pin update state (see design_system_test): no banner/label flips.
     store.updateState = UpdateStates.idle;
     store.updateInfo = null;
+    store.updateCurrent = '6.0.3';
     // Resize the real test surface: a SizedBox larger than the
     // 800x600 default surface just gets clamped by the root RenderView.
     t.view.devicePixelRatio = 1;

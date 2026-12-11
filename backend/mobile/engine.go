@@ -636,6 +636,11 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 	// IP prefixes first: sing-box rejects bare hostnames in
 	// route_exclude_address at config decode.
 	exclude := tunExcludeAddrs(list, e.log)
+	// Pin pre-resolved server IPs into the outbounds: post-TUN DNS
+	// for the proxy hostname goes through platform local-dns on the
+	// underlying network, whose answers proved unreliable on-device
+	// (empty NOERROR -> every proxy dial stalls -> verify times out).
+	pins := serverIPPins(list, e.log)
 	var pkgs []string
 	if st.SplitMode == settings.SplitBypass || st.SplitMode == settings.SplitOnly {
 		// Desktop exe basenames are meaningless on Android; only real
@@ -652,6 +657,7 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 		LogLevel:     "info",
 		ClashPort:    st.ClashAPIPort,
 		ExcludeAddrs: exclude,
+		ServerPins:   pins,
 		DNSMode:      st.DNSMode,
 		Split:        configgen.AndroidSplit{Mode: splitModeOrOff(st.SplitMode), Packages: pkgs},
 	}

@@ -9,6 +9,25 @@ import (
 	"connective/backend/internal/servers"
 )
 
+// Server pins: literal IPs need no pin (already dial-by-IP),
+// unresolvable names get no pin (hostname fallback). Hostname
+// pinning itself is covered by the configgen test (no network
+// dependency here beyond the guaranteed NXDOMAIN/timeout skip).
+func TestServerIPPinsSkipLiteralsAndUnresolvable(t *testing.T) {
+	log := logging.New(logging.DEBUG, 100)
+	list := []*servers.Server{
+		{Address: "203.0.113.7"},
+		{Address: "2001:db8::1"},
+		{Address: "nonexistent-host.invalid"},
+		{Address: ""},
+		nil,
+	}
+	pins := serverIPPins(list, log)
+	if len(pins) != 0 {
+		t.Errorf("want no pins for literals/unresolvable, got %v", pins)
+	}
+}
+
 // Bare hostnames must never reach route_exclude_address: sing-box
 // decodes it as []netip.Prefix and rejects names at config load
 // (2026-10-02 on-device CONNECT FAILED with www.gov.ua). Loopback

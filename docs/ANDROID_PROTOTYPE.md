@@ -136,12 +136,29 @@ flutter build apk --debug
 # Install: adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-The APK under `frontend/android/` is always the debug prototype
+The default APK under `frontend/android/` is the debug prototype
 build (build type debug, `isDebuggable=true`, same applicationId
 `com.connective.app`), presented with the real app identity:
-label "Connective" and the Connective logo launcher icon. There
-is no store-release flavor in this tree — a signed release build
-is explicitly out of scope.
+label "Connective" and the Connective logo launcher icon.
+
+Stripped-down release APKs (release build type, R8-minified,
+split-per-ABI — arm64 ≈85 MB vs ≈272 MB debug universal): rebuild
+the AAR first (`scripts/build-android-libs.sh`, which now also
+passes `-ldflags="-s -w"` to gomobile), remove the
+`integration_test` block from `GeneratedPluginRegistrant.java`
+(release classpath lacks that plugin; `pub get` re-adds it), then:
+
+```bash
+flutter build apk --release --no-pub --split-per-abi \
+  --target-platform android-arm64,android-x64
+# → app-arm64-v8a-release.apk / app-x86_64-release.apk
+# (release signing falls back to the debug key in build.gradle
+# until a real upload keystore exists; not debuggable, no
+# run-as log pull — use the debug APK for diagnostics)
+```
+
+There is no store-release flavor in this tree — a signed release
+build for submission (real upload key) is explicitly out of scope.
 
 ## Debug diagnostics (debug prototype only)
 

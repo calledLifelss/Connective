@@ -5,7 +5,7 @@ name: windows
 # GitHub Release; this job uploads the Windows sidecar assets.
 on:
   push:
-    branches: [main]
+    branches: [main, windows-port-hardening]
     tags: ['v*']
   pull_request:
 
@@ -329,6 +329,7 @@ jobs:
           Write-Host 'smoke ok: payload, daemon+socket, uninstall preserves user data.'
 
       - name: upload installer artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-installer
