@@ -72,11 +72,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path C:\dist | Out-Null
-          go build -o C:\dist\connectived.exe ./cmd/connectived
+          go build -ldflags "-H=windowsgui" -o C:\dist\connectived.exe ./cmd/connectived
           if ($LASTEXITCODE -ne 0) { throw 'connectived build failed' }
-          go build -o C:\dist\connective-helper.exe ./cmd/connective-helper
+          go build -ldflags "-H=windowsgui" -o C:\dist\connective-helper.exe ./cmd/connective-helper
           if ($LASTEXITCODE -ne 0) { throw 'helper build failed' }
-          go build -o C:\dist\connective-updater.exe ./cmd/connective-updater
+          go build -ldflags "-H=windowsgui" -o C:\dist\connective-updater.exe ./cmd/connective-updater
           if ($LASTEXITCODE -ne 0) { throw 'updater build failed' }
 
       - name: fetch sing-box + wintun

@@ -259,11 +259,14 @@ Say 'building Go backend (connectived, connective-helper, connective-updater)'
 $backend = Join-Path $SrcRoot 'backend'
 Push-Location $backend
 try {
-    & $GoBin build -o (Join-Path $Dist 'connectived.exe') ./cmd/connectived
+    # -H=windowsgui: console-subsystem binaries flash a terminal
+    # window whenever an elevated child (helper via UAC, core via
+    # helper) is spawned; GUI subsystem never creates one.
+    & $GoBin build -ldflags "-H=windowsgui" -o (Join-Path $Dist 'connectived.exe') ./cmd/connectived
     if ($LASTEXITCODE -ne 0) { Fail 'connectived build failed' }
-    & $GoBin build -o (Join-Path $Dist 'connective-helper.exe') ./cmd/connective-helper
+    & $GoBin build -ldflags "-H=windowsgui" -o (Join-Path $Dist 'connective-helper.exe') ./cmd/connective-helper
     if ($LASTEXITCODE -ne 0) { Fail 'helper build failed' }
-    & $GoBin build -o (Join-Path $Dist 'connective-updater.exe') ./cmd/connective-updater
+    & $GoBin build -ldflags "-H=windowsgui" -o (Join-Path $Dist 'connective-updater.exe') ./cmd/connective-updater
     if ($LASTEXITCODE -ne 0) { Fail 'updater build failed' }
 } finally { Pop-Location }
 
