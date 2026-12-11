@@ -40,7 +40,7 @@ jobs:
         shell: pwsh
         run: |
           $rel = Invoke-RestMethod https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json
-          $entry = $rel.releases | Where-Object { $_.hash -eq $rel.current_release.stable } | Select-Object -First 1
+          $entry = $rel.releases | Where-Object { $_.version -eq '3.47.5' } | Select-Object -First 1
           if (-not $entry) { throw 'stable flutter release not found in manifest' }
           $url = "https://storage.googleapis.com/flutter_infra_release/releases/$($entry.archive)"
           Write-Host "flutter $($entry.version) from $url"
