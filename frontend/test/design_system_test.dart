@@ -7,6 +7,7 @@ import 'package:connective/components/subscription_card.dart';
 import 'package:connective/pages/dashboard_page.dart';
 import 'package:connective/pages/routing_page.dart';
 import 'package:connective/models/stats.dart';
+import 'package:connective/models/update.dart';
 import 'package:connective/pages/settings_page.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:connective/stitch/live_state.dart';
@@ -110,6 +111,10 @@ void main() {
     // Golden hygiene: setup-time failures (e.g. a slow lab latency
     // test) must not paint the dashboard error notice into captures.
     store.lastError = null;
+    // Pin update state: a daemon background check completing between
+    // runs flips the settings button label / dashboard banner.
+    store.updateState = UpdateStates.idle;
+    store.updateInfo = null;
     await t.pumpWidget(
       RepaintBoundary(
         key: const Key('design-root'),

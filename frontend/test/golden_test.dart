@@ -5,6 +5,7 @@ import 'dart:io' show Platform;
 
 import 'package:connective/main.dart';
 import 'package:connective/models/stats.dart';
+import 'package:connective/models/update.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +53,9 @@ void main() {
   }
 
   Future<void> pumpApp(WidgetTester t) async {
+    // Pin update state (see design_system_test): no banner/label flips.
+    store.updateState = UpdateStates.idle;
+    store.updateInfo = null;
     // Resize the real test surface: a SizedBox larger than the
     // 800x600 default surface just gets clamped by the root RenderView.
     t.view.devicePixelRatio = 1;

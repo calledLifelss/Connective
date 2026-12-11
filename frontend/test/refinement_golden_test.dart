@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:connective/models/server.dart';
 import 'package:connective/models/stats.dart';
 import 'package:connective/models/subscription.dart';
+import 'package:connective/models/update.dart';
 import 'package:connective/pages/dashboard_page.dart';
 import 'package:connective/pages/routing_page.dart';
 import 'package:connective/pages/settings_page.dart';
@@ -103,6 +104,8 @@ void main() {
     store.client = _FakeClient();
     await store.boot('fake-sock');
     store.lastError = null;
+    store.updateState = UpdateStates.idle;
+    store.updateInfo = null;
     store.foreignTun = const [];
     store.subscriptions = [
       Subscription(
