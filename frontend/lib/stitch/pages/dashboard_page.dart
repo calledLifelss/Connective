@@ -1684,7 +1684,12 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Widget _serverRow(_Server srv) {
-    final selected = srv.name == s.activeNode && !srv.offline;
+    // Live: the ACTIVE highlight + Connected chip must reflect an
+    // actual tunnel, not merely the pinned selection (a failed
+    // connect previously left the row claiming "Connected").
+    final selected = srv.name == s.activeNode &&
+        !srv.offline &&
+        (s.isConnected || !s.isLive);
     return HoverBuilder(
       builder: (context, hovered) {
         return GestureDetector(
