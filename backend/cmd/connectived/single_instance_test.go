@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,11 +68,14 @@ func TestLiveDaemonPid(t *testing.T) {
 	}
 
 	// Live connectived-shaped process: recognised. (/proc cmdline is
-	// empty until execve completes — poll briefly instead of racing.)
+	// empty until execve completes — poll instead of racing; CI
+	// runners under parallel load can take seconds to schedule the
+	// child through execve, so budget generously and report the raw
+	// cmdline on failure instead of a bare mismatch.)
 	daemon := spawnNamed("connectived")
 	writePid(daemon.Process.Pid)
 	got := 0
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if got = liveDaemonPid(sock); got == daemon.Process.Pid {
 			break
@@ -79,7 +83,8 @@ func TestLiveDaemonPid(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if got != daemon.Process.Pid {
-		t.Fatalf("live connectived: got %d, want %d", got, daemon.Process.Pid)
+		raw, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", daemon.Process.Pid))
+		t.Fatalf("live connectived: got %d, want %d, cmdline=%q", got, daemon.Process.Pid, raw)
 	}
 
 	// Dead daemon PID (stale pidfile): ignored.
