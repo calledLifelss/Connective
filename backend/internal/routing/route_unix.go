@@ -30,8 +30,30 @@ func DefaultRoute() (iface, gateway string, err error) {
 // policy rules. This is the only honest check under sing-box >= 1.14,
 // whose auto_route installs table-2022 policy routing instead of
 // replacing the main-table default.
+// ipBinary locates iproute2's ip binary. PATH alone is not reliable:
+// daemons launched from a desktop shell or a test runner often have
+// a PATH without /usr/sbin, where ip lives on Debian/Ubuntu — every
+// connect then failed routing verification with "executable file not
+// found" even though ip was installed (observed in container CI
+// repro). Fall back to the well-known absolute locations.
+func ipBinary() (string, error) {
+	if p, err := exec.LookPath("ip"); err == nil {
+		return p, nil
+	}
+	for _, c := range []string{"/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"} {
+		if _, err := os.Stat(c); err == nil {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("routing: ip (iproute2) not found in PATH or /usr/sbin, /sbin, /usr/bin")
+}
+
 func EgressIface(ip string) (string, error) {
-	out, err := exec.Command("ip", "route", "get", ip).Output()
+	bin, err := ipBinary()
+	if err != nil {
+		return "", err
+	}
+	out, err := exec.Command(bin, "route", "get", ip).Output()
 	if err != nil {
 		return "", fmt.Errorf("routing: ip route get: %w", err)
 	}

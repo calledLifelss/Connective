@@ -45,6 +45,28 @@ func TestVerifyTUNDefaultLive(t *testing.T) {
 	}
 }
 
+// ipBinary must not depend on PATH containing /usr/sbin (desktop
+// shells and test runners often lack it; observed live: every lab
+// connect failed "ip: executable file not found" in container CI).
+func TestIPBinaryFallbackWithoutPATH(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	p, err := ipBinary()
+	if err != nil {
+		// Host truly has no iproute2 anywhere standard: the error is
+		// the correct outcome, just keep it informative.
+		if p != "" {
+			t.Fatalf("ipBinary returned %q with err %v", p, err)
+		}
+		return
+	}
+	if p == "" || p[0] != '/' {
+		t.Fatalf("ipBinary = %q, want absolute path", p)
+	}
+	if iface, err := EgressIface("127.0.0.1"); err != nil || iface != "lo" {
+		t.Fatalf("EgressIface without PATH = %q, %v; want lo", iface, err)
+	}
+}
+
 func TestEgressIface(t *testing.T) {
 	iface, err := EgressIface("127.0.0.1")
 	if err != nil {
