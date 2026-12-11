@@ -1,0 +1,347 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connective — Logs</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#93C5FD',
+        'on-primary': '#0B2545',
+        'primary-container': '#2563EB',
+        'on-primary-container': '#EFF6FF',
+        'secondary': '#7DD3FC',
+        'on-secondary': '#082F49',
+        'secondary-container': '#0284C7',
+        'on-secondary-container': '#131415',
+        'tertiary': '#34D399',
+        'on-tertiary': '#022C22',
+        'tertiary-container': '#059669',
+        'on-tertiary-container': '#1B1C1C',
+        'error': '#FCA5A5',
+        'on-error': '#450A0A',
+        'error-container': '#991B1B',
+        'on-error-container': '#FEF2F2',
+        'background': '#0F0F12',
+        'on-background': '#F4F4F5',
+        'surface': '#151619',
+        'surface-dim': '#0F0F12',
+        'surface-bright': '#34363D',
+        'surface-container-lowest': '#0F0F12',
+        'surface-container-low': '#1B1C20',
+        'surface-container': '#23252A',
+        'surface-container-high': '#2C2E34',
+        'surface-container-highest': '#363840',
+        'on-surface': '#F4F4F5',
+        'surface-variant': '#2C2E34',
+        'on-surface-variant': '#A1A1AA',
+        'outline': '#71717A',
+        'outline-variant': '#2E3037',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#1E293B',
+        'inverse-primary': '#1D4ED8',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Space Grotesk"', 'sans-serif'],
+        'headline': ['"Space Grotesk"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'tab-slide': '200ms',
+        'pulse-ring': '2400ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'tab-slide': '0ms',
+        'pulse-ring': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'tab-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+        'pulse-ring': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    .log-scroll::-webkit-scrollbar { width: 6px; }
+    .log-scroll::-webkit-scrollbar-track { background: transparent; }
+    .log-scroll::-webkit-scrollbar-thumb { background: #2E3037; border-radius: 6px; }
+    .log-scroll::-webkit-scrollbar-thumb:hover { background: #71717A; }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-[1024px] flex bg-background bg-[radial-gradient(ellipse_at_top_left,_rgba(37,99,235,0.08),_transparent_55%),radial-gradient(ellipse_at_bottom_right,_rgba(52,211,153,0.05),_transparent_55%)]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Collapsible Left Navigation Rail -->
+    <aside id="left-sidebar" class="group/sidebar w-16 hover:w-56 shrink-0 min-h-[1024px] bg-surface-dim/85 backdrop-blur-md border-r border-on-surface/10 flex flex-col justify-between overflow-hidden transition-[width] duration-tab-slide ease-tab-slide z-30" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="p-gutter-md flex flex-col gap-gutter-xl">
+        <div class="flex items-center gap-gutter-md px-gutter-xs">
+          <div class="w-9 h-9 shrink-0 rounded-full bg-primary-container/20 border border-primary/40 flex items-center justify-center text-primary">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">all_inclusive</span>
+          </div>
+          <div class="flex items-center justify-between flex-1 min-w-0 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change whitespace-nowrap">
+            <span class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Connective</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-on-surface/10" data-design-text-token="mono-sm">v6.0</span>
+          </div>
+        </div>
+
+        <nav aria-label="Main navigation" class="flex flex-col gap-gutter-xs">
+          <a href="../dashboard/Dashboard.html" title="Dashboard" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">dashboard</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="../routing/Routing.html" title="Routing" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">alt_route</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Routing</span>
+          </a>
+          <a href="../settings/Settings.html" title="Settings" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">tune</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Settings</span>
+          </a>
+          <a href="../logs/Logs.html" aria-current="page" title="Logs" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full bg-primary-container/20 text-on-surface border border-primary/35 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md text-primary shrink-0" aria-hidden="true">terminal</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Logs</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="m-gutter-sm p-gutter-sm rounded bg-surface-container/65 backdrop-blur-sm border border-on-surface/10 flex items-center gap-gutter-md whitespace-nowrap">
+        <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Live connection" class="inline-block w-2.5 h-2.5 ml-1.5 shrink-0 rounded-full bg-tertiary"></span>
+        <div class="min-w-0 flex-1 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change">
+          <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Netherlands-2</div>
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-mono-sm text-tertiary" data-design-text-token="mono-sm">Protected</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">VLESS</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Cockpit -->
+    <main class="flex-1 min-w-0 flex flex-col">
+      <!-- Compact Top Status Strip -->
+      <header class="px-gutter-xl py-gutter-md bg-surface/75 backdrop-blur-md border-b border-on-surface/10 flex items-center justify-between gap-gutter-lg">
+        <div class="flex items-center gap-gutter-md min-w-0">
+          <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Logs</h1>
+          <span class="h-5 w-px bg-outline-variant" aria-hidden="true"></span>
+          <div class="flex items-center gap-gutter-sm">
+            <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-0.5 rounded-sm bg-tertiary-container/20 text-tertiary border border-tertiary/40 font-mono">
+              <span class="w-2 h-2 rounded-full bg-tertiary"></span>
+              <span class="font-mono text-mono-sm" data-design-text-token="mono-sm">Protected</span>
+            </span>
+            <span class="font-mono text-mono-md text-on-surface tabular-nums" data-design-text-token="mono-md">Netherlands-2 · 97 ms</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="inline-flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-full bg-surface-container/75 backdrop-blur-sm border border-on-surface/15 cursor-pointer hover:border-primary/60 transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">shield</span>
+            <span id="tun-label" class="font-mono text-mono-md text-primary" data-design-text-token="mono-md">TUN ON</span>
+            <button id="tun-toggle-btn" type="button" role="switch" aria-checked="true" aria-label="Toggle TUN mode" class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary-container transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <span id="tun-toggle-thumb" class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary-container transition-transform duration-state-change"></span>
+            </button>
+          </label>
+        </div>
+      </header>
+
+      <!-- Logs Console Cockpit -->
+      <div class="flex-1 p-gutter-lg flex flex-col gap-gutter-md">
+        <section aria-label="Core diagnostic logs" class="flex-1 bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+
+          <!-- Filter & Action Toolbar -->
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div class="relative flex-1">
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+              <input id="log-search" type="search" placeholder="Filter logs" aria-label="Filter logs" class="w-full pl-9 pr-gutter-md py-2 rounded-sm bg-surface-dim/75 border border-on-surface/10 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary">
+            </div>
+
+            <div class="flex items-center gap-gutter-sm shrink-0">
+              <select id="log-level-select" aria-label="Filter log level" class="px-gutter-md py-2 rounded-sm bg-surface-container-high border border-on-surface/15 font-label text-label-lg text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <option value="all">All</option>
+                <option value="ERROR">Error</option>
+                <option value="WARN">Warn</option>
+                <option value="INFO">Info</option>
+              </select>
+
+              <button id="refresh-logs-btn" type="button" aria-label="Refresh logs" class="w-9 h-9 rounded-full bg-surface-container-high/85 border border-on-surface/15 text-on-surface-variant hover:text-on-surface hover:border-primary/60 flex items-center justify-center transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">refresh</span>
+              </button>
+              <button id="copy-logs-btn" type="button" aria-label="Copy logs" class="w-9 h-9 rounded-full bg-surface-container-high/85 border border-on-surface/15 text-on-surface-variant hover:text-on-surface hover:border-primary/60 flex items-center justify-center transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_copy</span>
+              </button>
+              <button id="clear-logs-btn" type="button" aria-label="Clear logs" class="w-9 h-9 rounded-full bg-surface-container-high/85 border border-on-surface/15 text-on-surface-variant hover:text-error hover:border-error/60 flex items-center justify-center transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">delete</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-gutter-md">
+            <p class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Secrets are redacted before they reach this view.</p>
+            <div class="inline-flex items-center gap-gutter-xs font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">
+              <span class="w-2 h-2 rounded-full bg-tertiary"></span>
+              <span id="log-count-label">Live · 2000 entries</span>
+            </div>
+          </div>
+
+          <!-- Recessed Log Feed -->
+          <div id="log-feed" class="log-scroll flex-1 max-h-[680px] overflow-y-auto bg-surface-dim/70 border border-on-surface/10 shadow-[inset_0_4px_14px_rgba(0,0,0,0.45)] rounded divide-y divide-on-surface/10">
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="ERROR">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:50:48</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-error-container/60 text-error border border-error/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">ERROR</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">core: ERROR[4188] [703495887 0ms] connection: open connection to [2a00:1450:4025:402::54]:443 using outbound/direct[direct]: dial tcp [2a00:1450:4025:402::54]:443: connect: network is unreachable</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="INFO">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:50:46</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-tertiary-container/25 text-tertiary border border-tertiary/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">INFO</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">core: INFO[4186] inbound/tun[tun-in]: accepted tcp 172.19.0.1:51422 -&gt; 104.18.26.120:443 via outbound/vless[Netherlands-2]</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="ERROR">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:50:44</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-error-container/60 text-error border border-error/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">ERROR</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">core: ERROR[4185] [819139 0ms] connection: open connection to [2a00:1450:4025:401::5f]:443 using outbound/direct[direct]: dial tcp [2a00:1450:4025:401::5f]:443: connect: network is unreachable</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="WARN">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:50:12</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-primary-container/25 text-primary border border-primary/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">WARN</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">dns: WARN[4150] fallback to proxy-aware upstream 1.1.1.1:853 after local resolver timeout (240ms)</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="ERROR">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:49:42</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-error-container/60 text-error border border-error/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">ERROR</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">core: ERROR[4123] [2150772779 0ms] connection: open connection to [2a00:1450:400e:80b::200e]:80 using outbound/direct[direct]: dial tcp [2a00:1450:400e:80b::200e]:80: connect: network is unreachable</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="INFO">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:49:38</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-tertiary-container/25 text-tertiary border border-tertiary/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">INFO</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">router: INFO[4119] split-tunnel bypass matched process chromium-browser (pid 4821) -&gt; outbound/direct</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="ERROR">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:49:36</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-error-container/60 text-error border border-error/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">ERROR</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">core: ERROR[4117] [3047820539 5ms] connection: open connection to 192.168.1.101:8009 using outbound/direct[direct]: dial tcp 192.168.1.101:8009: connect: connection refused</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="ERROR">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:49:35</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-error-container/60 text-error border border-error/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">ERROR</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">core: ERROR[4116] [1212156534 0ms] connection: open connection to [2a00:1450:4025:402::54]:443 using outbound/direct[direct]: dial tcp [2a00:1450:4025:402::54]:443: connect: network is unreachable</span>
+            </div>
+            <div class="log-row px-gutter-md py-gutter-sm flex items-start gap-gutter-md" data-level="INFO">
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">09:49:29</span>
+              <span class="px-gutter-sm py-0.5 rounded-sm bg-tertiary-container/25 text-tertiary border border-tertiary/30 font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">INFO</span>
+              <span class="font-mono text-mono-sm text-on-surface break-all" data-design-text-token="mono-sm">outbound/vless[Netherlands-2]: REALITY handshake completed in 97ms (sni=www.microsoft.com, fingerprint=chrome)</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const searchInput = document.getElementById('log-search');
+      const levelSelect = document.getElementById('log-level-select');
+      const logFeed = document.getElementById('log-feed');
+      const clearBtn = document.getElementById('clear-logs-btn');
+      const countLbl = document.getElementById('log-count-label');
+
+      function filterLogs() {
+        const q = searchInput.value.trim().toLowerCase();
+        const lvl = levelSelect.value;
+        let visible = 0;
+        logFeed.querySelectorAll('.log-row').forEach(function (row) {
+          const matchesLvl = lvl === 'all' || row.getAttribute('data-level') === lvl;
+          const matchesQ = !q || row.textContent.toLowerCase().includes(q);
+          const show = matchesLvl && matchesQ;
+          row.style.display = show ? '' : 'none';
+          if (show) visible++;
+        });
+        if (countLbl) countLbl.textContent = (q || lvl !== 'all') ? ('Filtered · ' + visible + ' entries') : 'Live · 2000 entries';
+      }
+
+      if (searchInput) searchInput.addEventListener('input', filterLogs);
+      if (levelSelect) levelSelect.addEventListener('change', filterLogs);
+      if (clearBtn && logFeed) {
+        clearBtn.addEventListener('click', function () {
+          logFeed.innerHTML = '<div class="px-gutter-md py-gutter-lg text-center font-mono text-mono-sm text-on-surface-variant">Log buffer cleared</div>';
+          if (countLbl) countLbl.textContent = 'Live · 0 entries';
+        });
+      }
+
+      const tunBtn = document.getElementById('tun-toggle-btn');
+      const tunThumb = document.getElementById('tun-toggle-thumb');
+      const tunLabel = document.getElementById('tun-label');
+      if (tunBtn && tunThumb && tunLabel) {
+        tunBtn.addEventListener('click', function () {
+          const next = tunBtn.getAttribute('aria-checked') !== 'true';
+          tunBtn.setAttribute('aria-checked', String(next));
+          tunBtn.classList.toggle('bg-primary-container', next);
+          tunBtn.classList.toggle('bg-surface-container-highest', !next);
+          tunThumb.classList.toggle('translate-x-4', next);
+          tunThumb.classList.toggle('bg-on-primary-container', next);
+          tunThumb.classList.toggle('translate-x-0.5', !next);
+          tunThumb.classList.toggle('bg-on-surface-variant', !next);
+          tunLabel.textContent = next ? 'TUN ON' : 'TUN OFF';
+          tunLabel.classList.toggle('text-primary', next);
+          tunLabel.classList.toggle('text-on-surface-variant', !next);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

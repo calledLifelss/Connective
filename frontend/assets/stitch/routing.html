@@ -1,0 +1,533 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connective — Routing</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#93C5FD',
+        'on-primary': '#0B2545',
+        'primary-container': '#2563EB',
+        'on-primary-container': '#EFF6FF',
+        'secondary': '#7DD3FC',
+        'on-secondary': '#082F49',
+        'secondary-container': '#0284C7',
+        'on-secondary-container': '#131415',
+        'tertiary': '#34D399',
+        'on-tertiary': '#022C22',
+        'tertiary-container': '#059669',
+        'on-tertiary-container': '#1B1C1C',
+        'error': '#FCA5A5',
+        'on-error': '#450A0A',
+        'error-container': '#991B1B',
+        'on-error-container': '#FEF2F2',
+        'background': '#0F0F12',
+        'on-background': '#F4F4F5',
+        'surface': '#151619',
+        'surface-dim': '#0F0F12',
+        'surface-bright': '#34363D',
+        'surface-container-lowest': '#0F0F12',
+        'surface-container-low': '#1B1C20',
+        'surface-container': '#23252A',
+        'surface-container-high': '#2C2E34',
+        'surface-container-highest': '#363840',
+        'on-surface': '#F4F4F5',
+        'surface-variant': '#2C2E34',
+        'on-surface-variant': '#A1A1AA',
+        'outline': '#71717A',
+        'outline-variant': '#2E3037',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#1E293B',
+        'inverse-primary': '#1D4ED8',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Space Grotesk"', 'sans-serif'],
+        'headline': ['"Space Grotesk"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'tab-slide': '200ms',
+        'pulse-ring': '2400ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'tab-slide': '0ms',
+        'pulse-ring': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'tab-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+        'pulse-ring': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    .app-scroll::-webkit-scrollbar { width: 6px; }
+    .app-scroll::-webkit-scrollbar-track { background: transparent; }
+    .app-scroll::-webkit-scrollbar-thumb { background: #2E3037; border-radius: 6px; }
+    .app-scroll::-webkit-scrollbar-thumb:hover { background: #71717A; }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-[1024px] flex bg-background bg-[radial-gradient(ellipse_at_top_left,_rgba(37,99,235,0.08),_transparent_55%),radial-gradient(ellipse_at_bottom_right,_rgba(52,211,153,0.05),_transparent_55%)]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Collapsible Left Navigation Rail -->
+    <aside id="left-sidebar" class="group/sidebar w-16 hover:w-56 shrink-0 min-h-[1024px] bg-surface-dim/85 backdrop-blur-md border-r border-on-surface/10 flex flex-col justify-between overflow-hidden transition-[width] duration-tab-slide ease-tab-slide z-30" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="p-gutter-md flex flex-col gap-gutter-xl">
+        <div class="flex items-center gap-gutter-md px-gutter-xs">
+          <div class="w-9 h-9 shrink-0 rounded-full bg-primary-container/20 border border-primary/40 flex items-center justify-center text-primary">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">all_inclusive</span>
+          </div>
+          <div class="flex items-center justify-between flex-1 min-w-0 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change whitespace-nowrap">
+            <span class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Connective</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-on-surface/10" data-design-text-token="mono-sm">v6.0</span>
+          </div>
+        </div>
+
+        <nav aria-label="Main navigation" class="flex flex-col gap-gutter-xs">
+          <a href="../dashboard/Dashboard.html" title="Dashboard" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">dashboard</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="../routing/Routing.html" aria-current="page" title="Routing" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full bg-primary-container/20 text-on-surface border border-primary/35 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md text-primary shrink-0" aria-hidden="true">alt_route</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Routing</span>
+          </a>
+          <a href="../settings/Settings.html" title="Settings" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">tune</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Settings</span>
+          </a>
+          <a href="../logs/Logs.html" title="Logs" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">terminal</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Logs</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="m-gutter-sm p-gutter-sm rounded bg-surface-container/65 backdrop-blur-sm border border-on-surface/10 flex items-center gap-gutter-md whitespace-nowrap">
+        <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Live connection" class="inline-block w-2.5 h-2.5 ml-1.5 shrink-0 rounded-full bg-tertiary"></span>
+        <div class="min-w-0 flex-1 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change">
+          <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Netherlands-2</div>
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-mono-sm text-tertiary" data-design-text-token="mono-sm">Protected</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">VLESS</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Cockpit -->
+    <main class="flex-1 min-w-0 flex flex-col">
+      <!-- Compact Top Status Strip -->
+      <header class="px-gutter-xl py-gutter-md bg-surface/75 backdrop-blur-md border-b border-on-surface/10 flex items-center justify-between gap-gutter-lg">
+        <div class="flex items-center gap-gutter-md min-w-0">
+          <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Routing</h1>
+          <span class="h-5 w-px bg-outline-variant" aria-hidden="true"></span>
+          <div class="flex items-center gap-gutter-sm">
+            <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-0.5 rounded-sm bg-tertiary-container/20 text-tertiary border border-tertiary/40 font-mono">
+              <span class="w-2 h-2 rounded-full bg-tertiary"></span>
+              <span class="font-mono text-mono-sm" data-design-text-token="mono-sm">Protected</span>
+            </span>
+            <span class="font-mono text-mono-md text-on-surface tabular-nums" data-design-text-token="mono-md">Netherlands-2 · 97 ms</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="inline-flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-full bg-surface-container/75 backdrop-blur-sm border border-on-surface/15 cursor-pointer hover:border-primary/60 transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">shield</span>
+            <span id="tun-label" class="font-mono text-mono-md text-primary" data-design-text-token="mono-md">TUN ON</span>
+            <button id="tun-toggle-btn" type="button" role="switch" aria-checked="true" aria-label="Toggle TUN mode" class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary-container transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <span id="tun-toggle-thumb" class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary-container transition-transform duration-state-change"></span>
+            </button>
+          </label>
+        </div>
+      </header>
+
+      <!-- 2-Column Routing & Split Tunneling Cockpit -->
+      <div class="flex-1 grid grid-cols-12 gap-gutter-md p-gutter-lg items-stretch">
+
+        <!-- LEFT COLUMN: Routing Mode, TUN, DNS, Kill Switch -->
+        <div class="col-span-6 flex flex-col gap-gutter-md">
+
+          <!-- Routing Mode -->
+          <section aria-label="Routing mode" class="bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Routing mode</h2>
+            <div class="bg-surface-dim/55 border border-on-surface/10 rounded overflow-hidden divide-y divide-on-surface/10">
+              <button type="button" data-route-mode="global" aria-pressed="true" class="route-mode-opt w-full text-left px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md bg-primary-container/20 transition-colors duration-state-change cursor-pointer">
+                <div class="flex items-center gap-gutter-md">
+                  <span class="material-symbols-outlined text-headline-md text-primary" aria-hidden="true">public</span>
+                  <div>
+                    <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Global</div>
+                    <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Almost everything goes through the proxy</div>
+                  </div>
+                </div>
+                <span class="route-radio w-4 h-4 rounded-full border-2 border-primary flex items-center justify-center">
+                  <span class="w-2 h-2 rounded-full bg-primary"></span>
+                </span>
+              </button>
+
+              <button type="button" data-route-mode="rules" aria-pressed="false" class="route-mode-opt w-full text-left px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md hover:bg-surface-container/60 transition-colors duration-state-change cursor-pointer">
+                <div class="flex items-center gap-gutter-md">
+                  <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">account_tree</span>
+                  <div>
+                    <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Rules</div>
+                    <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Bypass LAN/private, route the rest by rule</div>
+                  </div>
+                </div>
+                <span class="route-radio w-4 h-4 rounded-full border border-outline flex items-center justify-center"></span>
+              </button>
+            </div>
+          </section>
+
+          <!-- TUN & Interface MTU -->
+          <section aria-label="TUN configuration" class="bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">TUN</h2>
+            <div class="bg-surface-dim/55 border border-on-surface/10 rounded divide-y divide-on-surface/10">
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div class="flex items-center gap-gutter-md">
+                  <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">shield</span>
+                  <div>
+                    <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Enable TUN</div>
+                    <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Capture device traffic (needs elevation on connect)</div>
+                  </div>
+                </div>
+                <button id="routing-tun-switch" type="button" role="switch" aria-checked="true" aria-label="Enable TUN" class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary-container transition-colors duration-state-change cursor-pointer">
+                  <span id="routing-tun-thumb" class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary-container transition-transform duration-state-change"></span>
+                </button>
+              </div>
+
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div class="flex items-center gap-gutter-md">
+                  <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">straighten</span>
+                  <div>
+                    <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Interface MTU</div>
+                    <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Lower it if large packets misbehave</div>
+                  </div>
+                </div>
+                <input id="mtu-input" type="number" value="9000" min="1280" max="9000" step="100" aria-label="Interface MTU" class="w-24 px-gutter-md py-1.5 rounded-sm bg-surface-container border border-on-surface/15 text-right font-mono text-mono-md text-on-surface tabular-nums focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary">
+              </div>
+            </div>
+          </section>
+
+          <!-- DNS & Kill Switch -->
+          <section aria-label="DNS and Kill Switch" class="bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <div class="flex flex-col gap-gutter-sm">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">DNS</h2>
+              <div class="bg-surface-dim/55 border border-on-surface/10 rounded overflow-hidden divide-y divide-on-surface/10">
+                <button type="button" data-dns-mode="proxy" aria-pressed="true" class="dns-mode-opt w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md bg-primary-container/20 transition-colors duration-state-change cursor-pointer">
+                  <div class="flex items-center gap-gutter-md">
+                    <span class="material-symbols-outlined text-headline-md text-primary" aria-hidden="true">dns</span>
+                    <div>
+                      <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Proxy-aware</div>
+                      <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">DNS through the proxy (anti-leak)</div>
+                    </div>
+                  </div>
+                  <span class="dns-radio w-4 h-4 rounded-full border-2 border-primary flex items-center justify-center">
+                    <span class="w-2 h-2 rounded-full bg-primary"></span>
+                  </span>
+                </button>
+                <button type="button" data-dns-mode="system" aria-pressed="false" class="dns-mode-opt w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md hover:bg-surface-container/60 transition-colors duration-state-change cursor-pointer">
+                  <div class="flex items-center gap-gutter-md">
+                    <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">laptop_mac</span>
+                    <div>
+                      <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">System</div>
+                      <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Leave the OS resolver alone</div>
+                    </div>
+                  </div>
+                  <span class="dns-radio w-4 h-4 rounded-full border border-outline flex items-center justify-center"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-gutter-sm">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Kill switch</h2>
+              <div class="bg-surface-dim/55 border border-on-surface/10 rounded px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div class="flex items-center gap-gutter-md">
+                  <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">block</span>
+                  <div>
+                    <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Kill switch</div>
+                    <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Block non-tunnel egress (nftables, needs elevation)</div>
+                  </div>
+                </div>
+                <button id="killswitch-btn" type="button" role="switch" aria-checked="false" aria-label="Toggle kill switch" class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-surface-container-highest transition-colors duration-state-change cursor-pointer">
+                  <span id="killswitch-thumb" class="inline-block h-3.5 w-3.5 translate-x-0.5 rounded-full bg-on-surface-variant transition-transform duration-state-change"></span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- RIGHT COLUMN: Split Tunneling & Running Apps -->
+        <section aria-label="Split tunneling" class="col-span-6 bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Split tunneling</h2>
+            <span class="font-mono text-mono-sm text-primary px-gutter-sm py-0.5 rounded-sm bg-primary-container/20 border border-primary/35" data-design-text-token="mono-sm">Per-app rules</span>
+          </div>
+
+          <!-- Split Tunneling Mode Selector -->
+          <div class="bg-surface-dim/55 border border-on-surface/10 rounded overflow-hidden divide-y divide-on-surface/10">
+            <button type="button" data-split-mode="off" aria-pressed="false" class="split-mode-opt w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md hover:bg-surface-container/60 transition-colors duration-state-change cursor-pointer">
+              <div class="flex items-center gap-gutter-md">
+                <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">link_off</span>
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Off</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Everything follows the routing mode</div>
+                </div>
+              </div>
+              <span class="split-radio w-4 h-4 rounded-full border border-outline flex items-center justify-center"></span>
+            </button>
+
+            <button type="button" data-split-mode="bypass" aria-pressed="true" class="split-mode-opt w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md bg-primary-container/20 transition-colors duration-state-change cursor-pointer">
+              <div class="flex items-center gap-gutter-md">
+                <span class="material-symbols-outlined text-headline-md text-primary" aria-hidden="true">call_split</span>
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Bypass VPN for these apps</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Listed apps connect directly, rest uses the VPN</div>
+                </div>
+              </div>
+              <span class="split-radio w-4 h-4 rounded-full border-2 border-primary flex items-center justify-center">
+                <span class="w-2 h-2 rounded-full bg-primary"></span>
+              </span>
+            </button>
+
+            <button type="button" data-split-mode="only" aria-pressed="false" class="split-mode-opt w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md hover:bg-surface-container/60 transition-colors duration-state-change cursor-pointer">
+              <div class="flex items-center gap-gutter-md">
+                <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">filter_alt</span>
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Only these apps use VPN</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Listed apps use the VPN, rest connects directly</div>
+                </div>
+              </div>
+              <span class="split-radio w-4 h-4 rounded-full border border-outline flex items-center justify-center"></span>
+            </button>
+          </div>
+
+          <!-- Add App + Filter Apps -->
+          <div class="flex items-center gap-gutter-sm">
+            <input id="add-app-input" type="text" placeholder="Add app by exe name (e.g. firefox)" aria-label="Add app by executable name" class="flex-1 px-gutter-md py-1.5 rounded-sm bg-surface-dim/75 border border-on-surface/10 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary">
+            <button id="add-app-btn" type="button" class="px-gutter-lg py-1.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-lg hover:bg-primary/90 hover:text-on-primary active:scale-[0.97] transition-all duration-state-change cursor-pointer">
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Add</span>
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div class="relative flex-1">
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+              <input id="filter-apps-input" type="search" placeholder="Filter apps..." aria-label="Filter running apps" class="w-full pl-9 pr-gutter-md py-1.5 rounded-sm bg-surface-dim/75 border border-on-surface/10 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary">
+            </div>
+            <button id="refresh-apps-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-surface-container-high/85 border border-on-surface/15 text-primary hover:border-primary active:scale-[0.97] transition-all duration-state-change cursor-pointer">
+              <span id="refresh-apps-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">refresh</span>
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">Refresh</span>
+            </button>
+          </div>
+
+          <!-- Running Apps Checklist -->
+          <div id="apps-list" class="app-scroll flex-1 max-h-72 overflow-y-auto bg-surface-dim/50 border border-on-surface/10 shadow-[inset_0_4px_14px_rgba(0,0,0,0.45)] rounded p-gutter-sm flex flex-col gap-gutter-xs">
+            <label class="app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer" data-app="chromium-browser">
+              <input type="checkbox" checked class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">chromium-browser</div>
+                <div class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Running ×13 · chromium-browser</div>
+              </div>
+            </label>
+            <label class="app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer" data-app="firefox-bin">
+              <input type="checkbox" class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">firefox-bin</div>
+                <div class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Running ×13 · firefox-bin</div>
+              </div>
+            </label>
+            <label class="app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer" data-app="ai.opencode">
+              <input type="checkbox" class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">ai.opencode</div>
+                <div class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Running ×8 · ai.opencode</div>
+              </div>
+            </label>
+            <label class="app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer" data-app="bwrap">
+              <input type="checkbox" class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">bwrap</div>
+                <div class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Running ×7 · bwrap</div>
+              </div>
+            </label>
+            <label class="app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer" data-app="cohesion">
+              <input type="checkbox" class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">cohesion</div>
+                <div class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Running ×7 · cohesion</div>
+              </div>
+            </label>
+            <label class="app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer" data-app="gdbus">
+              <input type="checkbox" class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">gdbus</div>
+                <div class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Running ×7 · gdbus</div>
+              </div>
+            </label>
+            <label class="app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer" data-app="bash">
+              <input type="checkbox" class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">bash</div>
+                <div class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Running ×6 · bash</div>
+              </div>
+            </label>
+          </div>
+
+          <div class="flex items-center gap-gutter-xs text-on-surface-variant">
+            <span class="material-symbols-outlined text-body-md" aria-hidden="true">info</span>
+            <p class="font-body text-body-sm" data-design-text-token="body-sm">Routing, TUN, kill-switch and split-tunnel changes apply on the next connect. Per-app rules need TUN enabled.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      function bindRadioGroup(selector, radioClass) {
+        const items = document.querySelectorAll(selector);
+        items.forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            items.forEach(function (other) {
+              const active = other === btn;
+              other.setAttribute('aria-pressed', String(active));
+              other.classList.toggle('bg-primary-container/20', active);
+              const icon = other.querySelector('.material-symbols-outlined');
+              if (icon) {
+                icon.classList.toggle('text-primary', active);
+                icon.classList.toggle('text-on-surface-variant', !active);
+              }
+              const dotWrap = other.querySelector('.' + radioClass);
+              if (dotWrap) {
+                dotWrap.className = radioClass + (active
+                  ? ' w-4 h-4 rounded-full border-2 border-primary flex items-center justify-center'
+                  : ' w-4 h-4 rounded-full border border-outline flex items-center justify-center');
+                dotWrap.innerHTML = active ? '<span class="w-2 h-2 rounded-full bg-primary"></span>' : '';
+              }
+            });
+          });
+        });
+      }
+      bindRadioGroup('.route-mode-opt', 'route-radio');
+      bindRadioGroup('.dns-mode-opt', 'dns-radio');
+      bindRadioGroup('.split-mode-opt', 'split-radio');
+
+      function bindSwitch(btnId, thumbId, onChange) {
+        const btn = document.getElementById(btnId);
+        const thumb = document.getElementById(thumbId);
+        if (!btn || !thumb) return;
+        btn.addEventListener('click', function () {
+          const next = btn.getAttribute('aria-checked') !== 'true';
+          btn.setAttribute('aria-checked', String(next));
+          btn.classList.toggle('bg-primary-container', next);
+          btn.classList.toggle('bg-surface-container-highest', !next);
+          thumb.classList.toggle('translate-x-4', next);
+          thumb.classList.toggle('bg-on-primary-container', next);
+          thumb.classList.toggle('translate-x-0.5', !next);
+          thumb.classList.toggle('bg-on-surface-variant', !next);
+          if (onChange) onChange(next);
+        });
+      }
+
+      const tunLabel = document.getElementById('tun-label');
+      bindSwitch('tun-toggle-btn', 'tun-toggle-thumb', function (on) {
+        if (tunLabel) {
+          tunLabel.textContent = on ? 'TUN ON' : 'TUN OFF';
+          tunLabel.classList.toggle('text-primary', on);
+          tunLabel.classList.toggle('text-on-surface-variant', !on);
+        }
+      });
+      bindSwitch('routing-tun-switch', 'routing-tun-thumb');
+      bindSwitch('killswitch-btn', 'killswitch-thumb');
+
+      const addInput = document.getElementById('add-app-input');
+      const addBtn = document.getElementById('add-app-btn');
+      const appsList = document.getElementById('apps-list');
+      const filterInput = document.getElementById('filter-apps-input');
+
+      if (addBtn && addInput && appsList) {
+        addBtn.addEventListener('click', function () {
+          const val = addInput.value.trim();
+          if (!val) return;
+          const row = document.createElement('label');
+          row.className = 'app-row flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded hover:bg-surface-container/70 cursor-pointer';
+          row.setAttribute('data-app', val.toLowerCase());
+          row.innerHTML = '<input type="checkbox" checked class="w-4 h-4 rounded-xs bg-surface-container border-outline text-primary-container focus:ring-primary" />' +
+            '<div class="min-w-0 flex-1"><div class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md"></div>' +
+            '<div class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">Custom rule · ' + val + '</div></div>';
+          row.querySelector('.font-mono.text-mono-md').textContent = val;
+          appsList.insertBefore(row, appsList.firstChild);
+          addInput.value = '';
+        });
+      }
+
+      if (filterInput && appsList) {
+        filterInput.addEventListener('input', function () {
+          const q = filterInput.value.trim().toLowerCase();
+          appsList.querySelectorAll('.app-row').forEach(function (row) {
+            row.style.display = (!q || row.getAttribute('data-app').includes(q)) ? '' : 'none';
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

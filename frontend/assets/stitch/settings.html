@@ -1,0 +1,385 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connective — Settings</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#93C5FD',
+        'on-primary': '#0B2545',
+        'primary-container': '#2563EB',
+        'on-primary-container': '#EFF6FF',
+        'secondary': '#7DD3FC',
+        'on-secondary': '#082F49',
+        'secondary-container': '#0284C7',
+        'on-secondary-container': '#131415',
+        'tertiary': '#34D399',
+        'on-tertiary': '#022C22',
+        'tertiary-container': '#059669',
+        'on-tertiary-container': '#1B1C1C',
+        'error': '#FCA5A5',
+        'on-error': '#450A0A',
+        'error-container': '#991B1B',
+        'on-error-container': '#FEF2F2',
+        'background': '#0F0F12',
+        'on-background': '#F4F4F5',
+        'surface': '#151619',
+        'surface-dim': '#0F0F12',
+        'surface-bright': '#34363D',
+        'surface-container-lowest': '#0F0F12',
+        'surface-container-low': '#1B1C20',
+        'surface-container': '#23252A',
+        'surface-container-high': '#2C2E34',
+        'surface-container-highest': '#363840',
+        'on-surface': '#F4F4F5',
+        'surface-variant': '#2C2E34',
+        'on-surface-variant': '#A1A1AA',
+        'outline': '#71717A',
+        'outline-variant': '#2E3037',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#1E293B',
+        'inverse-primary': '#1D4ED8',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Space Grotesk"', 'sans-serif'],
+        'headline': ['"Space Grotesk"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'tab-slide': '200ms',
+        'pulse-ring': '2400ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'tab-slide': '0ms',
+        'pulse-ring': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'tab-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+        'pulse-ring': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-[1024px] flex bg-background bg-[radial-gradient(ellipse_at_top_left,_rgba(37,99,235,0.08),_transparent_55%),radial-gradient(ellipse_at_bottom_right,_rgba(52,211,153,0.05),_transparent_55%)]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Collapsible Left Navigation Rail -->
+    <aside id="left-sidebar" class="group/sidebar w-16 hover:w-56 shrink-0 min-h-[1024px] bg-surface-dim/85 backdrop-blur-md border-r border-on-surface/10 flex flex-col justify-between overflow-hidden transition-[width] duration-tab-slide ease-tab-slide z-30" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="p-gutter-md flex flex-col gap-gutter-xl">
+        <div class="flex items-center gap-gutter-md px-gutter-xs">
+          <div class="w-9 h-9 shrink-0 rounded-full bg-primary-container/20 border border-primary/40 flex items-center justify-center text-primary">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">all_inclusive</span>
+          </div>
+          <div class="flex items-center justify-between flex-1 min-w-0 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change whitespace-nowrap">
+            <span class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Connective</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-on-surface/10" data-design-text-token="mono-sm">v6.0</span>
+          </div>
+        </div>
+
+        <nav aria-label="Main navigation" class="flex flex-col gap-gutter-xs">
+          <a href="../dashboard/Dashboard.html" title="Dashboard" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">dashboard</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="../routing/Routing.html" title="Routing" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">alt_route</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Routing</span>
+          </a>
+          <a href="../settings/Settings.html" aria-current="page" title="Settings" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full bg-primary-container/20 text-on-surface border border-primary/35 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md text-primary shrink-0" aria-hidden="true">tune</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Settings</span>
+          </a>
+          <a href="../logs/Logs.html" title="Logs" class="flex items-center gap-gutter-md px-gutter-sm py-gutter-sm rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">terminal</span>
+            <span class="font-label text-label-lg opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change" data-design-text-token="label-lg">Logs</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="m-gutter-sm p-gutter-sm rounded bg-surface-container/65 backdrop-blur-sm border border-on-surface/10 flex items-center gap-gutter-md whitespace-nowrap">
+        <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Live connection" class="inline-block w-2.5 h-2.5 ml-1.5 shrink-0 rounded-full bg-tertiary"></span>
+        <div class="min-w-0 flex-1 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-state-change">
+          <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Netherlands-2</div>
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-mono-sm text-tertiary" data-design-text-token="mono-sm">Protected</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">VLESS</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Cockpit -->
+    <main class="flex-1 min-w-0 flex flex-col">
+      <!-- Compact Top Status Strip -->
+      <header class="px-gutter-xl py-gutter-md bg-surface/75 backdrop-blur-md border-b border-on-surface/10 flex items-center justify-between gap-gutter-lg">
+        <div class="flex items-center gap-gutter-md min-w-0">
+          <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Settings</h1>
+          <span class="h-5 w-px bg-outline-variant" aria-hidden="true"></span>
+          <div class="flex items-center gap-gutter-sm">
+            <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-0.5 rounded-sm bg-tertiary-container/20 text-tertiary border border-tertiary/40 font-mono">
+              <span class="w-2 h-2 rounded-full bg-tertiary"></span>
+              <span class="font-mono text-mono-sm" data-design-text-token="mono-sm">Protected</span>
+            </span>
+            <span class="font-mono text-mono-md text-on-surface tabular-nums" data-design-text-token="mono-md">Netherlands-2 · 97 ms</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="inline-flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-full bg-surface-container/75 backdrop-blur-sm border border-on-surface/15 cursor-pointer hover:border-primary/60 transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">shield</span>
+            <span id="tun-label" class="font-mono text-mono-md text-primary" data-design-text-token="mono-md">TUN ON</span>
+            <button id="tun-toggle-btn" type="button" role="switch" aria-checked="true" aria-label="Toggle TUN mode" class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary-container transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <span id="tun-toggle-thumb" class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary-container transition-transform duration-state-change"></span>
+            </button>
+          </label>
+        </div>
+      </header>
+
+      <!-- 2-Column Settings Cockpit -->
+      <div class="flex-1 grid grid-cols-12 gap-gutter-md p-gutter-lg items-stretch">
+
+        <!-- LEFT COLUMN: General & Startup + Proxy Core & Ports -->
+        <div class="col-span-6 flex flex-col gap-gutter-md">
+          <section aria-label="General and startup" class="bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">General &amp; Startup</h2>
+            <div class="bg-surface-dim/55 border border-on-surface/10 rounded divide-y divide-on-surface/10">
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Launch on system startup</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Start Connective automatically when you sign in</div>
+                </div>
+                <button type="button" role="switch" aria-checked="true" class="setting-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary-container transition-colors duration-state-change cursor-pointer">
+                  <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary-container transition-transform duration-state-change"></span>
+                </button>
+              </div>
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Auto-connect on launch</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Reconnect to the last active node (Netherlands-2)</div>
+                </div>
+                <button type="button" role="switch" aria-checked="true" class="setting-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary-container transition-colors duration-state-change cursor-pointer">
+                  <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary-container transition-transform duration-state-change"></span>
+                </button>
+              </div>
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Minimize to system tray</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Keep tunnel active in background when window closes</div>
+                </div>
+                <button type="button" role="switch" aria-checked="false" class="setting-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-surface-container-highest transition-colors duration-state-change cursor-pointer">
+                  <span class="inline-block h-3.5 w-3.5 translate-x-0.5 rounded-full bg-on-surface-variant transition-transform duration-state-change"></span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section aria-label="Proxy core and ports" class="bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between gap-gutter-md">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Proxy Core &amp; Ports</h2>
+              <span class="font-mono text-mono-sm text-tertiary px-gutter-sm py-0.5 rounded-sm bg-tertiary-container/20 border border-tertiary/30" data-design-text-token="mono-sm">sing-box 1.11</span>
+            </div>
+            <div class="bg-surface-dim/55 border border-on-surface/10 rounded divide-y divide-on-surface/10">
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Mixed SOCKS5 / HTTP port</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Local inbound port for system proxy &amp; CLI tools</div>
+                </div>
+                <input type="number" value="10808" min="1024" max="65535" aria-label="Mixed proxy port" class="w-24 px-gutter-md py-1.5 rounded-sm bg-surface-container border border-on-surface/15 text-right font-mono text-mono-md text-on-surface tabular-nums focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary">
+              </div>
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Allow LAN connections</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Bind local inbound to 0.0.0.0 for devices on Wi-Fi</div>
+                </div>
+                <button type="button" role="switch" aria-checked="false" class="setting-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-surface-container-highest transition-colors duration-state-change cursor-pointer">
+                  <span class="inline-block h-3.5 w-3.5 translate-x-0.5 rounded-full bg-on-surface-variant transition-transform duration-state-change"></span>
+                </button>
+              </div>
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Latency test URL</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Endpoint used when pinging 47 nodes</div>
+                </div>
+                <span class="font-mono text-mono-sm text-on-surface-variant px-gutter-sm py-1 rounded-sm bg-surface-container border border-on-surface/10" data-design-text-token="mono-sm">cp.cloudflare.com/generate_204</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- RIGHT COLUMN: Subscriptions & Updates + Danger Zone -->
+        <div class="col-span-6 flex flex-col justify-between gap-gutter-md">
+          <section aria-label="Subscriptions and updates" class="bg-surface-container-low/65 backdrop-blur-xl border border-on-surface/10 border-t-on-surface/20 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Subscriptions &amp; Updates</h2>
+            <div class="bg-surface-dim/55 border border-on-surface/10 rounded divide-y divide-on-surface/10">
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Active profile</div>
+                  <div class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">شلنگگ · 18 servers · Expires Jan 9, 2027</div>
+                </div>
+                <button type="button" class="px-gutter-md py-1.5 rounded-full bg-surface-container-high border border-on-surface/15 text-on-surface hover:border-primary/60 font-label text-label-sm transition-colors duration-state-change cursor-pointer">
+                  <span data-design-text-token="label-sm">Export Config</span>
+                </button>
+              </div>
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Auto-sync subscription</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Refresh server list and quota every 24 hours</div>
+                </div>
+                <button type="button" role="switch" aria-checked="true" class="setting-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary-container transition-colors duration-state-change cursor-pointer">
+                  <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary-container transition-transform duration-state-change"></span>
+                </button>
+              </div>
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Check for app updates</div>
+                  <div class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">Connective Desktop v6.0.4 (latest)</div>
+                </div>
+                <button id="check-update-btn" type="button" class="px-gutter-md py-1.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm hover:bg-primary/90 hover:text-on-primary active:scale-[0.97] transition-all duration-state-change cursor-pointer">
+                  <span id="check-update-label" data-design-text-token="label-sm">Check Now</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Maintenance & Danger Zone isolated at bottom -->
+          <section aria-label="Maintenance and reset" class="bg-surface-container-low/65 backdrop-blur-xl border border-error/25 border-t-error/35 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.06)] rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <h2 class="font-headline text-headline-md text-error" data-design-text-token="headline-md">Maintenance</h2>
+            <div class="bg-surface-dim/55 border border-on-surface/10 rounded divide-y divide-on-surface/10">
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Flush DNS cache</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Clear local resolver entries without dropping tunnel</div>
+                </div>
+                <button type="button" class="px-gutter-md py-1.5 rounded-full bg-surface-container-high border border-on-surface/15 text-on-surface hover:border-primary/60 font-label text-label-sm transition-colors duration-state-change cursor-pointer">
+                  <span data-design-text-token="label-sm">Flush DNS</span>
+                </button>
+              </div>
+              <div class="px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Reset all settings</div>
+                  <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Restore default ports, routing, and dashboard layout</div>
+                </div>
+                <button type="button" class="px-gutter-md py-1.5 rounded-full bg-error-container/80 border border-error/45 text-on-error-container hover:bg-error-container font-label text-label-sm transition-colors duration-state-change cursor-pointer">
+                  <span data-design-text-token="label-sm">Reset Defaults</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      document.querySelectorAll('.setting-switch').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const next = btn.getAttribute('aria-checked') !== 'true';
+          btn.setAttribute('aria-checked', String(next));
+          btn.classList.toggle('bg-primary-container', next);
+          btn.classList.toggle('bg-surface-container-highest', !next);
+          const thumb = btn.firstElementChild;
+          if (thumb) {
+            thumb.classList.toggle('translate-x-4', next);
+            thumb.classList.toggle('bg-on-primary-container', next);
+            thumb.classList.toggle('translate-x-0.5', !next);
+            thumb.classList.toggle('bg-on-surface-variant', !next);
+          }
+        });
+      });
+
+      const tunBtn = document.getElementById('tun-toggle-btn');
+      const tunThumb = document.getElementById('tun-toggle-thumb');
+      const tunLabel = document.getElementById('tun-label');
+      if (tunBtn && tunThumb && tunLabel) {
+        tunBtn.addEventListener('click', function () {
+          const next = tunBtn.getAttribute('aria-checked') !== 'true';
+          tunBtn.setAttribute('aria-checked', String(next));
+          tunBtn.classList.toggle('bg-primary-container', next);
+          tunBtn.classList.toggle('bg-surface-container-highest', !next);
+          tunThumb.classList.toggle('translate-x-4', next);
+          tunThumb.classList.toggle('bg-on-primary-container', next);
+          tunThumb.classList.toggle('translate-x-0.5', !next);
+          tunThumb.classList.toggle('bg-on-surface-variant', !next);
+          tunLabel.textContent = next ? 'TUN ON' : 'TUN OFF';
+          tunLabel.classList.toggle('text-primary', next);
+          tunLabel.classList.toggle('text-on-surface-variant', !next);
+        });
+      }
+
+      const updBtn = document.getElementById('check-update-btn');
+      const updLbl = document.getElementById('check-update-label');
+      if (updBtn && updLbl) {
+        updBtn.addEventListener('click', function () {
+          updLbl.textContent = 'Checking...';
+          setTimeout(function () {
+            updLbl.textContent = 'Up to date';
+            setTimeout(function () { updLbl.textContent = 'Check Now'; }, 1200);
+          }, 600);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
