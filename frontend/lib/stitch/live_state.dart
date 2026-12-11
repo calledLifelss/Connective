@@ -1,0 +1,567 @@
+import 'package:flutter/material.dart';
+
+import '../components/server_dialogs.dart';
+import '../components/update_banner.dart';
+import '../components/subscription_card.dart';
+import '../components/update_dialog.dart';
+import '../models/connection_state.dart';
+import '../models/server.dart';
+import '../models/settings.dart';
+import '../models/subscription.dart';
+import '../models/update.dart';
+import '../state/app_store.dart';
+import '../utils/country.dart';
+import '../widgets/common.dart';
+import 'state.dart';
+
+/// Live [ConnectiveState]: proxies the real [AppStore] so the generated
+/// Stitch pages render daemon truth (connection state, servers, traffic,
+/// subscriptions, settings, logs) with zero visual changes, and routes
+/// every control through the store's existing operations. Created by the
+/// lib/pages wrappers (one per page) and by the desktop shell.
+class StitchLiveState extends ConnectiveState {
+  final AppStore store;
+  bool _disposed = false;
+
+  // Traffic history for the chart (newest last). Samples append on
+  // store stats ticks (deduped by durationMs), capped like the old
+  // dashboard's rolling window.
+  final List<double> _downHist = [];
+  final List<double> _upHist = [];
+  final List<int> _histDurationsMs = [];
+  int _lastDurationMs = -1;
+
+  StitchLiveState(this.store) {
+    store.addListener(_onStoreChanged);
+    onToggleConnection = store.toggleConnection;
+    onServerConnect = (id) => store.connectToServer(id);
+    onToggleFavorite = (id) => store.toggleFavorite(id);
+    onPingAll = () => store.testServers();
+    onSyncSubscription = () => store.updateSubscriptions(_liveSub()?.id);
+    onAutoModeChanged = (auto) {
+      if (auto) {
+        store.selectServer('auto');
+      } else {
+        final t = store.connectTarget;
+        if (t != null) store.selectServer(t.id);
+      }
+    };
+    onAddSubscription = (ctx) => showSubscriptionDialog(ctx, store, null);
+    onSubscriptionMenu = _subscriptionMenu;
+    onServerMenu = _serverMenu;
+    onRoutingModeChanged =
+        (m) => store.updateSettings(store.settings.copyWith(routingMode: m));
+    onDnsModeChanged = (m) => store.updateSettings(store.settings
+        .copyWith(dnsMode: m == 'system' ? 'system' : 'proxy-aware'));
+    onSplitModeChanged = (m) => store.setSplitMode(m);
+    onTunChanged =
+        (v) => store.updateSettings(store.settings.copyWith(tunEnabled: v));
+    onKillSwitchChanged =
+        (v) => store.updateSettings(store.settings.copyWith(killSwitch: v));
+    onMtuChanged = (v) {
+      if (v >= AppSettings.mtuMin && v <= AppSettings.mtuMax) {
+        store.updateSettings(store.settings.copyWith(mtu: v));
+      }
+    };
+    onAppToggled = (id, sel) => store.setSplitAppSelected(id, sel);
+    onAddApp = (id) => store.addSplitApp(id);
+    onRefreshApps = () => store.refreshRunningApps();
+    onRefreshLogs = () => store.refreshLogs();
+    onClearLogs = () => store.clearLogs();
+    onAutoConnectChanged =
+        (v) => store.updateSettings(store.settings.copyWith(autoConnect: v));
+    onMixedPortChanged = (v) {
+      if (v > 0 && v <= 65535) {
+        store.updateSettings(store.settings.copyWith(mixedPort: v));
+      }
+    };
+    onCheckForUpdates = (ctx) {
+      if (store.updateAvailable) {
+        showUpdateDialog(ctx, store);
+      } else {
+        store.checkForUpdates();
+      }
+    };
+    onExportConfig = _exportConfig;
+    onResetDefaults = _resetDefaults;
+    onUpdateChannelChanged = (ch) =>
+        store.updateSettings(store.settings.copyWith(updateChannel: ch));
+    onUpdateAutoCheckChanged = (v) =>
+        store.updateSettings(store.settings.copyWith(updateAutoCheck: v));
+    onDismissError = store.dismissError;
+    onReconnect = () => store.reconnect();
+    onReconnectToApply = () => store.reconnectToApply();
+    updateBannerBuilder = () => UpdateBanner(store: store);
+  }
+
+  void _onStoreChanged() {
+    if (_disposed) return;
+    final st = store.stats;
+    final connected = ConnectionStates.isConnected(store.connectionState);
+    if (!connected || st.durationMs == 0) {
+      if (_downHist.isNotEmpty) {
+        _downHist.clear();
+        _upHist.clear();
+        _histDurationsMs.clear();
+        _lastDurationMs = -1;
+      }
+    } else if (st.durationMs != _lastDurationMs) {
+      _lastDurationMs = st.durationMs;
+      _downHist.add(st.downRate.toDouble());
+      _upHist.add(st.upRate.toDouble());
+      _histDurationsMs.add(st.durationMs);
+      while (_downHist.length > 90) {
+        _downHist.removeAt(0);
+        _upHist.removeAt(0);
+        _histDurationsMs.removeAt(0);
+      }
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    store.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  static String _clock(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
+
+  /// Display name for stitch rows: bundled-flag prefix stripped (the
+  /// row draws FlagView), ⭐/♾️ VS16 stripped so Windows shaping keeps
+  /// the glyph (mirrors ServerNameText's renderString rule).
+  static String rowName(Server s) => stripLeadingFlag(s.displayName)
+      .replaceAll('⭐️', '⭐')
+      .replaceAll('♾️', '♾');
+
+  static String flagOf(Server s) =>
+      countryCodeOf(country: s.country, displayName: s.displayName) ?? '';
+
+  Subscription? _liveSub() {
+    for (final s in store.subscriptions) {
+      if (s.enabled) return s;
+    }
+    return store.subscriptions.isEmpty ? null : store.subscriptions.first;
+  }
+
+  Server? _headlineServer() =>
+      store.activeServer ??
+      store.selectedServer ??
+      (store.servers.where((s) => !s.isInfoEntry).firstOrNull);
+
+  // --- connection getters (proxy the store) ---
+
+  @override
+  bool get isLive => true;
+
+  @override
+  bool get isConnected => ConnectionStates.isConnected(store.connectionState);
+
+  @override
+  bool get toggling => ConnectionStates.isBusy(store.connectionState);
+
+  @override
+  RobotMode get robotMode {
+    if (ConnectionStates.isBusy(store.connectionState)) {
+      return RobotMode.connecting;
+    }
+    return isConnected ? RobotMode.connected : RobotMode.disconnected;
+  }
+
+  @override
+  bool get tunOn => store.settings.tunEnabled;
+
+  @override
+  String get activeNode {
+    final s = _headlineServer();
+    return s == null ? 'No server' : rowName(s);
+  }
+
+  @override
+  String get activeMs {
+    final label = store.headerLatency;
+    if (label.isNotEmpty) return label;
+    final s = _headlineServer();
+    return s?.latencyLabel ?? 'n/a';
+  }
+
+  @override
+  String get activeFlag {
+    final s = _headlineServer();
+    return s == null ? '' : flagOf(s);
+  }
+
+  @override
+  String get activeProtocolLine {
+    final s = _headlineServer();
+    return s?.compactInfo ?? '—';
+  }
+
+  @override
+  String get latencyBreakdownText {
+    final s = _headlineServer();
+    if (s == null) return '—';
+    return '${rowName(s)} · ${s.health} · ${s.latencyLabel}';
+  }
+
+  // --- servers / subscription / logs / apps ---
+
+  @override
+  List<StitchServerRow>? get liveServers => [
+        for (final s in store.servers.where((s) => !s.isInfoEntry))
+          StitchServerRow(
+            id: s.id,
+            name: rowName(s),
+            ms: s.latencyMs,
+            flag: flagOf(s),
+            offline: s.health == 'unhealthy',
+            fav: s.favorite,
+            protocolLine: s.compactInfo,
+          ),
+      ];
+
+  @override
+  StitchSubInfo? get liveSubscription {
+    final sub = _liveSub();
+    if (sub == null) return null;
+    final t = sub.traffic;
+    final detailParts = <String>[
+      '${sub.serverCount} servers',
+      if (t.expiryLong().isNotEmpty) t.expiryLong(),
+    ];
+    return StitchSubInfo(
+      name: sub.name,
+      detail: detailParts.join(' · '),
+      usedText: t.hasLimit || sub.traffic.usedBytes > 0
+          ? t.usageShort()
+          : 'No usage data',
+      percentText: t.hasLimit ? '${(t.usedFraction * 100).round()}%' : '—',
+      fraction: t.usedFraction,
+      badgeLetter:
+          sub.name.isEmpty ? 'C' : String.fromCharCode(sub.name.runes.first),
+    );
+  }
+
+  @override
+  List<StitchLogRow>? get liveLogs => [
+        for (final e in store.logs.reversed)
+          StitchLogRow(_clock(e.at), e.levelName, e.message),
+      ];
+
+  @override
+  List<StitchAppRow>? get liveApps => [
+        for (final r in store.splitAppRows())
+          StitchAppRow(
+            id: r.id,
+            name: r.name,
+            subtitle: r.running
+                ? 'Running ×${r.count} · ${r.id}'
+                : 'Configured · ${r.id}',
+            checked: r.selected,
+          ),
+      ];
+
+  // --- mode/settings getters ---
+
+  @override
+  bool? get liveAutoMode => store.autoMode;
+
+  @override
+  String? get liveRoutingMode => store.settings.routingMode;
+
+  @override
+  String? get liveDnsMode =>
+      store.settings.dnsMode == 'system' ? 'system' : 'proxy';
+
+  @override
+  String? get liveSplitMode => store.settings.splitMode;
+
+  @override
+  bool? get liveTun => store.settings.tunEnabled;
+
+  @override
+  bool? get liveKillSwitch => store.settings.killSwitch;
+
+  @override
+  int? get liveMtu => store.settings.mtu;
+
+  @override
+  int? get liveMixedPort => store.settings.mixedPort;
+
+  @override
+  bool? get liveAutoConnect => store.settings.autoConnect;
+
+  @override
+  String? get liveTestUrlText => store.settings.connectionTestUrl
+      .replaceFirst('http://', '')
+      .replaceFirst('https://', '');
+
+  @override
+  String? get errorText => store.lastError;
+
+  @override
+  bool get busyDisconnecting =>
+      store.connectionState == ConnectionStates.disconnecting;
+
+  @override
+  bool get backendAlive => store.backendAlive;
+
+  @override
+  bool get routingPendingReconnect => store.routingPendingReconnect;
+
+  @override
+  String get foreignTunText => store.foreignTun.join(', ');
+
+  // --- traffic ---
+
+  static String _rate(int bps) {
+    if (bps <= 0) return '0.0 KB/s';
+    if (bps < 1024) return '$bps B/s';
+    if (bps < 1024 * 1024) return '${(bps / 1024).toStringAsFixed(1)} KB/s';
+    return '${(bps / 1048576).toStringAsFixed(1)} MB/s';
+  }
+
+  static String _total(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1048576) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1073741824) return '${(bytes / 1048576).toStringAsFixed(2)} MB';
+    return '${(bytes / 1073741824).toStringAsFixed(2)} GB';
+  }
+
+  static String _uptime(int ms) {
+    if (ms <= 0) return '0m 00s';
+    final s = ms ~/ 1000;
+    final h = s ~/ 3600, m = (s % 3600) ~/ 60, sec = s % 60;
+    if (h > 0) return '${h}h ${m.toString().padLeft(2, '0')}m';
+    return '${m}m ${sec.toString().padLeft(2, '0')}s';
+  }
+
+  @override
+  String get statDownText =>
+      isConnected ? _rate(store.stats.downRate) : '0.0 KB/s';
+
+  @override
+  String get statUpText => isConnected ? _rate(store.stats.upRate) : '0.0 KB/s';
+
+  @override
+  String get sessionText => _total(store.stats.upTotal + store.stats.downTotal);
+
+  @override
+  String get uptimeText => _uptime(store.stats.durationMs);
+
+  @override
+  List<double> get chartUpValues => List.unmodifiable(_upHist);
+
+  @override
+  List<double> get chartDownValues => List.unmodifiable(_downHist);
+
+  @override
+  List<String> get chartTimeLabels {
+    if (_histDurationsMs.isEmpty) return const [];
+    // Session-relative clock (base 13:19:44 + sample offset): stable
+    // across runs/machines, unlike wall-clock sample times.
+    final base = _histDurationsMs.first;
+    final idx = <int>[
+      0,
+      _histDurationsMs.length ~/ 3,
+      (2 * _histDurationsMs.length) ~/ 3,
+      _histDurationsMs.length - 1,
+    ];
+    return [
+      for (final i in idx)
+        _clock(DateTime(2026, 1, 1, 13, 19, 44).add(Duration(
+            milliseconds:
+                _histDurationsMs[i.clamp(0, _histDurationsMs.length - 1)] -
+                    base))),
+    ];
+  }
+
+  double get _chartMaxBps {
+    var m = 0.0;
+    for (final v in _downHist) {
+      if (v > m) m = v;
+    }
+    for (final v in _upHist) {
+      if (v > m) m = v;
+    }
+    final cur = store.stats.downRate > store.stats.upRate
+        ? store.stats.downRate.toDouble()
+        : store.stats.upRate.toDouble();
+    return m > cur ? m : cur;
+  }
+
+  @override
+  String get chartAxisTopText => _rate(_chartMaxBps.round());
+
+  @override
+  String get chartAxisMidText => _rate((_chartMaxBps / 2).round());
+
+  @override
+  bool get testingServers => store.testingServers.isNotEmpty;
+
+  @override
+  bool get syncingSubscription => store.updatingSubs.isNotEmpty;
+
+  // --- updates ---
+
+  @override
+  String get updateSubtitle {
+    if (store.updateAvailable && store.updateInfo != null) {
+      return 'Connective Desktop v${store.updateInfo!.version} available';
+    }
+    final cur = store.updateCurrent.isEmpty ? '—' : store.updateCurrent;
+    return 'Connective Desktop v$cur (latest)';
+  }
+
+  @override
+  String get updateButtonLabel {
+    final state = store.updateState;
+    if (store.updateBusy) return UpdateStates.label(state);
+    if (state == UpdateStates.available) return 'Update available';
+    if (state == UpdateStates.updated) return 'Updated';
+    if (state == UpdateStates.noUpdate) return 'Up to date';
+    if (state == UpdateStates.failed ||
+        state == UpdateStates.rolledBack ||
+        state == UpdateStates.cancelled) {
+      return 'Retry';
+    }
+    return 'Check Now';
+  }
+
+  @override
+  bool get updateBusy => store.updateBusy;
+
+  @override
+  bool get updateAvailable => store.updateAvailable;
+
+  @override
+  String? get updateCurrentVersion =>
+      store.updateCurrent.isEmpty ? null : store.updateCurrent;
+
+  @override
+  String? get updateChannel => store.settings.updateChannel;
+
+  @override
+  bool? get updateAutoCheck => store.settings.updateAutoCheck;
+
+  // --- context menus / dialogs ---
+
+  Future<void> _serverMenu(
+      BuildContext ctx, Offset position, String serverId) async {
+    Server? server;
+    for (final s in store.servers) {
+      if (s.id == serverId) server = s;
+    }
+    if (server == null || !ctx.mounted) return;
+    final v = server;
+    final choice = await showMenu<String>(
+      context: ctx,
+      position: RelativeRect.fromRect(
+          Rect.fromLTWH(position.dx, position.dy, 0, 0), Rect.zero),
+      items: const [
+        PopupMenuItem(value: 'edit', child: Text('Edit server')),
+        PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
+        PopupMenuItem(value: 'copy', child: Text('Copy share link')),
+        PopupMenuItem(value: 'delete', child: Text('Delete server')),
+      ],
+    );
+    if (choice == null || !ctx.mounted) return;
+    switch (choice) {
+      case 'edit':
+        await showServerEditor(ctx, store, v);
+      case 'duplicate':
+        await store.duplicateServer(v.id);
+      case 'copy':
+        final link = await store.exportServer(v.id);
+        if (link != null && ctx.mounted) {
+          await copyText(ctx, 'Share link', link);
+        }
+      case 'delete':
+        final ok = await showConnectiveDialog<bool>(
+              context: ctx,
+              builder: (c) => AlertDialog(
+                title: const Text('Delete server?'),
+                content: Text('"${rowName(v)}" will be removed.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: const Text('Cancel')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('Delete')),
+                ],
+              ),
+            ) ??
+            false;
+        if (ok) await store.removeServer(v.id);
+    }
+  }
+
+  Future<void> _subscriptionMenu(BuildContext ctx, Offset position) async {
+    final sub = _liveSub();
+    final choice = await showMenu<String>(
+      context: ctx,
+      position: RelativeRect.fromRect(
+          Rect.fromLTWH(position.dx, position.dy, 0, 0), Rect.zero),
+      items: [
+        const PopupMenuItem(value: 'add-server', child: Text('Add server')),
+        const PopupMenuItem(value: 'import', child: Text('Import server link')),
+        if (sub != null) ...[
+          const PopupMenuItem(value: 'test', child: Text('Test all servers')),
+          const PopupMenuItem(value: 'edit', child: Text('Edit subscription')),
+          const PopupMenuItem(
+              value: 'delete', child: Text('Delete subscription')),
+        ],
+      ],
+    );
+    if (choice == null || !ctx.mounted) return;
+    switch (choice) {
+      case 'add-server':
+        await showServerEditor(ctx, store, null);
+      case 'import':
+        await showImportDialog(ctx, store);
+      case 'test':
+      case 'edit':
+      case 'delete':
+        if (sub != null) await subscriptionMenu(ctx, store, sub, choice);
+    }
+  }
+
+  Future<void> _exportConfig(BuildContext ctx) async {
+    final id = store.selectedServerIdOrActive;
+    if (id.isEmpty) {
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+            const SnackBar(content: Text('No server selected to export')));
+      }
+      return;
+    }
+    final link = await store.exportServer(id);
+    if (link != null && ctx.mounted) {
+      await copyText(ctx, 'Share link', link);
+    }
+  }
+
+  Future<void> _resetDefaults(BuildContext ctx) async {
+    final ok = await showConnectiveDialog<bool>(
+          context: ctx,
+          builder: (c) => AlertDialog(
+            title: const Text('Reset all settings?'),
+            content: const Text(
+                'Ports, routing, TUN and update settings return to defaults. Servers and subscriptions are kept.'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(c, false),
+                  child: const Text('Cancel')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(c, true),
+                  child: const Text('Reset defaults')),
+            ],
+          ),
+        ) ??
+        false;
+    if (ok) await store.updateSettings(const AppSettings());
+  }
+}

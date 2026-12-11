@@ -24,10 +24,7 @@ func appNames() []string {
 // activated (guards against truncated/corrupt assemblies bricking the
 // next start; content was hash-verified at download).
 func requiredTreeFiles() []string {
-	if isWindows() {
-		return []string{"connective.exe", "connectived.exe", "connective-helper.exe", "connective-updater.exe", "sing-box.exe", "wintun.dll"}
-	}
-	return []string{"connective", "connectived", "connective-helper", "connective-updater", "sing-box"}
+	return update.RequiredTreeFiles()
 }
 
 func runApply(fs *flag.FlagSet, args []string) error {

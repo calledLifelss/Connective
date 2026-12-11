@@ -1,5 +1,5 @@
 Name:           connective
-Version:        6.0.2
+Version:        6.0.3
 Release:        1%{?dist}
 Summary:        Modern desktop VPN client (Flutter + Go + sing-box)
 License:        Apache-2.0 AND GPL-3.0-only

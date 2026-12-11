@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'models/connection_state.dart';
@@ -12,9 +14,11 @@ import 'pages/android_home_page.dart';
 import 'pages/android_servers_page.dart';
 import 'pages/android_settings_page.dart';
 import 'pages/dashboard_page.dart';
-import 'pages/logs_page.dart';
+import 'pages/logs_page.dart' as legacy_logs;
 import 'pages/routing_page.dart';
 import 'pages/settings_page.dart';
+import 'stitch/live_state.dart';
+import 'stitch/pages/logs_page.dart' as stitch_logs;
 import 'services/android_bridge.dart';
 import 'services/backend_launcher.dart';
 import 'services/debug_log_store.dart';
@@ -104,7 +108,10 @@ Future<void> _initDesktop(AppStore store) async {
   try {
     await windowManager.ensureInitialized();
     await windowManager.setTitle('Connective');
-    await windowManager.setMinimumSize(const Size(900, 620));
+    // The Stitch cockpit is a wide desktop layout (bento grid +
+    // fixed dial): 900px wide overflowed its rows. 1180 keeps every
+    // panel's designed proportions intact.
+    await windowManager.setMinimumSize(const Size(1180, 720));
     // Own the close gesture so closing the window (X button, Alt+F4 or
     // the taskbar entry's Close) runs the real shutdown path instead of
     // destroying the window and orphaning the daemon.
@@ -140,9 +147,17 @@ class ConnectiveApp extends StatefulWidget {
   State<ConnectiveApp> createState() => _ConnectiveAppState();
 }
 
-class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
+class _ConnectiveAppState extends State<ConnectiveApp>
+    with WindowListener, TrayListener {
   int _index = 0;
   bool _authDialogOpen = false;
+
+  /// One live adapter shared by all four Stitch pages (each page's own
+  /// sidebar/header reads it; navigation switches the mounted page).
+  late final StitchLiveState _stitchState = StitchLiveState(widget.store);
+
+  bool _trayActive = false;
+  String _trayMenuState = '';
 
   /// True once the single quit routine started. Every close gesture (X,
   /// Alt+F4, Ctrl+Q, SIGTERM/INT/HUP) funnels into [_quit], which runs
@@ -172,6 +187,14 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
     }
     widget.store.addListener(_onStoreChanged);
     windowManager.addListener(this);
+    // Shell-owned preferences surfaced through the live adapter:
+    // launch-on-login lives in the store/notifier, minimize-to-tray
+    // is a window behavior persisted locally.
+    _stitchState.onTrayModeChanged = _setTrayMode;
+    _stitchState.onLaunchOnLoginChanged =
+        (v) => widget.store.setLaunchOnLogin(v);
+    unawaited(_loadTrayPref());
+    unawaited(widget.store.refreshLoginState());
     // A logout, `kill` or session teardown must take the tunnel down
     // with the UI, not leave connectived orphaned.
     //
@@ -205,6 +228,11 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
     widget.store.quitApp = null;
     widget.store.removeListener(_onStoreChanged);
     windowManager.removeListener(this);
+    if (_trayActive) {
+      trayManager.removeListener(this);
+      unawaited(_destroyTray());
+    }
+    _stitchState.dispose();
     // NOTE: the store is injected (owned by main/test), never disposed here.
     super.dispose();
   }
@@ -216,6 +244,11 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
   String _lastTheme = '';
 
   void _onStoreChanged() {
+    _stitchState.launchOnLoginState = widget.store.launchOnLogin;
+    if (_trayActive && _trayMenuState != widget.store.connectionState) {
+      _trayMenuState = widget.store.connectionState;
+      unawaited(_refreshTrayMenu());
+    }
     final theme = widget.store.settings.theme;
     if (theme != _lastTheme) {
       _lastTheme = theme;
@@ -312,10 +345,107 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
 
   @override
   void onWindowClose() async {
-    // Closing the window (X, Alt+F4 or the taskbar entry's Close) quits
-    // the app fully: the tunnel and daemon go down with it. Minimize
-    // stays an ordinary minimize — there is no tray or hidden mode.
+    // Minimize-to-tray (Settings): closing hides to the tray and the
+    // tunnel/app process stay alive in the background. Otherwise
+    // closing (X, Alt+F4, taskbar Close) quits fully: tunnel and
+    // daemon go down with it.
+    if (_stitchState.trayMode == true) {
+      await _hideToTray();
+      return;
+    }
     await _quit();
+  }
+
+  @override
+  void onWindowMinimize() async {
+    if (_stitchState.trayMode == true) {
+      await _hideToTray();
+    }
+  }
+
+  // --- tray (optional, Settings → Minimize to system tray) ---
+
+  Future<void> _loadTrayPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getBool('minimizeToTray') ?? false;
+      _stitchState.trayMode = v;
+      if (v) await _initTray();
+    } catch (_) {
+      // Headless/test: tray is optional desktop integration.
+    }
+  }
+
+  Future<void> _setTrayMode(bool v) async {
+    _stitchState.trayMode = v;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('minimizeToTray', v);
+    } catch (_) {}
+    if (v) {
+      await _initTray();
+    } else {
+      await _destroyTray();
+    }
+    _stitchState.poke();
+  }
+
+  Future<void> _initTray() async {
+    if (_trayActive) return;
+    try {
+      await trayManager.setIcon('assets/tray.ico');
+      await trayManager.setToolTip('Connective');
+      trayManager.addListener(this);
+      _trayActive = true;
+      _trayMenuState = widget.store.connectionState;
+      await _refreshTrayMenu();
+    } catch (_) {
+      _trayActive = false;
+    }
+  }
+
+  Future<void> _destroyTray() async {
+    if (!_trayActive) return;
+    _trayActive = false;
+    try {
+      trayManager.removeListener(this);
+      await trayManager.destroy();
+    } catch (_) {}
+  }
+
+  Future<void> _refreshTrayMenu() async {
+    if (!_trayActive) return;
+    final connected =
+        ConnectionStates.isConnected(widget.store.connectionState);
+    try {
+      await trayManager.setContextMenu(Menu(items: [
+        MenuItem(label: 'Open Connective', onClick: (_) => _showWindow()),
+        MenuItem(
+            label: connected ? 'Disconnect' : 'Connect',
+            onClick: (_) => widget.store.toggleConnection()),
+        MenuItem.separator(),
+        MenuItem(label: 'Quit', onClick: (_) => _quit()),
+      ]));
+    } catch (_) {}
+  }
+
+  Future<void> _hideToTray() async {
+    try {
+      await windowManager.hide();
+    } catch (_) {}
+  }
+
+  void _showWindow() {
+    unawaited(windowManager.show());
+    unawaited(windowManager.focus());
+  }
+
+  @override
+  void onTrayIconMouseDown() => _showWindow();
+
+  @override
+  void onTrayIconRightMouseDown() {
+    unawaited(trayManager.popUpContextMenu());
   }
 
   /// Maps the persisted `settings.theme` string to a [ThemeMode]. The
@@ -341,11 +471,22 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
     // rebuilds only for navigation, theme, and closing state (theme
     // changes arrive via _onStoreChanged -> setState).
     {
+      void selectPage(int i) {
+        setState(() => _index = i);
+        // Pages stay mounted once visited (scroll/focus survive), so
+        // LogsPage.initState won't re-fire on revisit — pull fresh
+        // logs on every entry.
+        if (i == 3) widget.store.refreshLogs();
+      }
+
       final pages = [
-        DashboardPage(store: widget.store),
-        RoutingPage(store: widget.store),
-        SettingsPage(store: widget.store),
-        LogsPage(store: widget.store),
+        DashboardPage(
+            store: widget.store, state: _stitchState, onNavigate: selectPage),
+        RoutingPage(
+            store: widget.store, state: _stitchState, onNavigate: selectPage),
+        SettingsPage(
+            store: widget.store, state: _stitchState, onNavigate: selectPage),
+        stitch_logs.LogsPage(state: _stitchState, onNavigate: selectPage),
       ];
       return MaterialApp(
         navigatorKey: _navigatorKey,
@@ -366,24 +507,10 @@ class _ConnectiveAppState extends State<ConnectiveApp> with WindowListener {
             child: Stack(
               children: [
                 Scaffold(
-                  body: Row(
-                    children: [
-                      _Sidebar(
-                        store: widget.store,
-                        index: _index,
-                        onSelect: (i) {
-                          setState(() => _index = i);
-                          // Pages stay mounted once visited (scroll/focus
-                          // survive), so LogsPage.initState won't re-fire
-                          // on revisit — pull fresh logs on every entry.
-                          if (i == 3) widget.store.refreshLogs();
-                        },
-                      ),
-                      Expanded(
-                        child: _ScreenSwitcher(index: _index, pages: pages),
-                      ),
-                    ],
-                  ),
+                  // The Stitch pages carry their own collapsible rail
+                  // (ConnectivePageShell), so the shell only switches
+                  // pages; each page's onNavigate drives selectPage.
+                  body: _ScreenSwitcher(index: _index, pages: pages),
                 ),
                 if (_closing) const _ClosingOverlay(),
               ],
@@ -694,414 +821,6 @@ class _AuthDialogState extends State<_AuthDialog> {
 
 /// Flat, compact left navigation: a brand block, four 36px rows and a
 /// pinned session status. No gradients, glows or section labels.
-class _Sidebar extends StatelessWidget {
-  final AppStore store;
-  final int index;
-  final ValueChanged<int> onSelect;
-
-  const _Sidebar(
-      {required this.store, required this.index, required this.onSelect});
-
-  static const _labels = [
-    'Dashboard',
-    'Routing',
-    'Settings',
-    'Logs',
-  ];
-
-  static const _icons = [
-    Icons.grid_view_outlined,
-    Icons.route_outlined,
-    Icons.tune_outlined,
-    Icons.terminal_outlined,
-  ];
-
-  static const _iconsActive = [
-    Icons.grid_view_rounded,
-    Icons.route_rounded,
-    Icons.tune_rounded,
-    Icons.terminal_rounded,
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    // The sidebar reads live store state (status pill, update dot), so
-    // it subscribes itself now that the app shell no longer rebuilds
-    // the whole tree on every store notification.
-    return ListenableBuilder(
-      listenable: store,
-      builder: (context, _) => _build(context),
-    );
-  }
-
-  Widget _build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    return Container(
-      width: ConnectiveTheme.sidebarWidth,
-      decoration: BoxDecoration(
-        color: t.sidebar,
-        border: Border(
-          right:
-              BorderSide(color: t.border, width: ConnectiveTheme.borderWidth),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              ConnectiveTheme.s16,
-              ConnectiveTheme.s16,
-              ConnectiveTheme.s16,
-              ConnectiveTheme.s12,
-            ),
-            child: Row(
-              children: [
-                const _BrandMark(),
-                const SizedBox(width: ConnectiveTheme.s12),
-                Expanded(
-                  child: Text(
-                    'Connective',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.body.copyWith(
-                      fontSize: ConnectiveTheme.fs15,
-                      fontWeight: FontWeight.w600,
-                      color: t.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: ConnectiveTheme.s8),
-            child: SizedBox(
-              height: _labels.length * _SidebarItem.pitch -
-                  (_SidebarItem.pitch - _SidebarItem.height),
-              child: Stack(
-                children: [
-                  AnimatedPositioned(
-                    duration: ConnectiveMotion.dur(
-                      context,
-                      ConnectiveMotion.sidebarPill,
-                    ),
-                    curve: ConnectiveMotion.standard,
-                    left: 0,
-                    right: 0,
-                    top: index * _SidebarItem.pitch,
-                    height: _SidebarItem.height,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        // Selected = filled accentTint pill (no outline;
-                        // the outline is reserved for keyboard focus).
-                        color: t.accentTint,
-                        borderRadius:
-                            BorderRadius.circular(ConnectiveTheme.rMd),
-                      ),
-                    ),
-                  ),
-                  Column(
-                    children: [
-                      for (var i = 0; i < _labels.length; i++)
-                        Padding(
-                          padding: EdgeInsets.only(
-                            bottom: i == _labels.length - 1
-                                ? 0
-                                : ConnectiveTheme.s2,
-                          ),
-                          child: _SidebarItem(
-                            label: _labels[i],
-                            icon: _icons[i],
-                            activeIcon: _iconsActive[i],
-                            selected: i == index,
-                            showUpdateDot: i == 2 && store.updateAvailable,
-                            onTap: () => onSelect(i),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const Spacer(),
-          _SidebarStatus(
-            store: store,
-            onTap: () => onSelect(0),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BrandMark extends StatelessWidget {
-  const _BrandMark();
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    return Container(
-      width: ConnectiveTheme.s28,
-      height: ConnectiveTheme.s28,
-      decoration: BoxDecoration(
-        color: t.textPrimary,
-        borderRadius: BorderRadius.circular(ConnectiveTheme.rSm),
-      ),
-      child: Icon(
-        Icons.all_inclusive,
-        size: ConnectiveTheme.s18,
-        color: t.surface,
-      ),
-    );
-  }
-}
-
-class _SidebarItem extends StatefulWidget {
-  static const double height = 36;
-  static const double pitch = 38;
-
-  final String label;
-  final IconData icon;
-  final IconData activeIcon;
-  final bool selected;
-  final bool showUpdateDot;
-  final VoidCallback onTap;
-
-  const _SidebarItem({
-    required this.label,
-    required this.icon,
-    required this.activeIcon,
-    required this.selected,
-    required this.showUpdateDot,
-    required this.onTap,
-  });
-
-  @override
-  State<_SidebarItem> createState() => _SidebarItemState();
-}
-
-class _SidebarItemState extends State<_SidebarItem> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    final selected = widget.selected;
-    // Selected: accent icon + primary text on the accentTint pill.
-    final foreground = selected ? t.textPrimary : t.textSecondary;
-    final iconForeground = selected ? t.accent : t.textSecondary;
-    final background =
-        !selected && _hover ? t.surfaceHover : ConnectiveTheme.transparent;
-
-    return CFocusRing(
-      radius: ConnectiveTheme.rMd,
-      onActivate: widget.onTap,
-      child: Semantics(
-        button: true,
-        selected: selected,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            child: AnimatedContainer(
-              duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
-              curve: ConnectiveMotion.standard,
-              height: _SidebarItem.height,
-              padding: const EdgeInsets.symmetric(
-                horizontal: ConnectiveTheme.s12,
-              ),
-              decoration: BoxDecoration(
-                color: background,
-                borderRadius: BorderRadius.circular(ConnectiveTheme.rMd),
-              ),
-              child: Row(
-                children: [
-                  TweenAnimationBuilder<Color?>(
-                    tween: ColorTween(end: iconForeground),
-                    duration:
-                        ConnectiveMotion.dur(context, ConnectiveMotion.fast),
-                    curve: ConnectiveMotion.standard,
-                    builder: (context, color, _) => Icon(
-                      selected ? widget.activeIcon : widget.icon,
-                      size: ConnectiveTheme.s18,
-                      color: color ?? iconForeground,
-                    ),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  Expanded(
-                    child: AnimatedDefaultTextStyle(
-                      duration:
-                          ConnectiveMotion.dur(context, ConnectiveMotion.fast),
-                      curve: ConnectiveMotion.standard,
-                      style: t.rowTitle.copyWith(
-                        fontSize: ConnectiveTheme.fs13_5,
-                        fontWeight:
-                            selected ? FontWeight.w600 : FontWeight.w500,
-                        color: foreground,
-                      ),
-                      child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  if (widget.showUpdateDot)
-                    Container(
-                      width: ConnectiveTheme.dotSize,
-                      height: ConnectiveTheme.dotSize,
-                      decoration: BoxDecoration(
-                        color: t.textSecondary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SidebarStatus extends StatefulWidget {
-  final AppStore store;
-  final VoidCallback onTap;
-
-  const _SidebarStatus({required this.store, required this.onTap});
-
-  @override
-  State<_SidebarStatus> createState() => _SidebarStatusState();
-}
-
-class _SidebarStatusState extends State<_SidebarStatus> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    final state = widget.store.connectionState;
-    final connected = ConnectionStates.isConnected(state);
-    final alive = widget.store.backendAlive;
-
-    final Color dot;
-    if (!alive) {
-      dot = t.danger;
-    } else if (connected) {
-      dot = state == ConnectionStates.degraded ? t.warning : t.success;
-    } else {
-      dot = t.textTertiary;
-    }
-
-    final server = widget.store.activeServer;
-    final title = connected
-        ? (server?.displayName ?? ConnectionStates.label(state))
-        : ConnectionStates.label(state);
-    final caption = !alive
-        ? 'daemon offline'
-        : connected
-            ? 'Protected'
-            : 'Not protected';
-    final captionColor = t.textSecondary;
-
-    return CFocusRing(
-      radius: ConnectiveTheme.rSm,
-      onActivate: widget.onTap,
-      child: Semantics(
-        button: true,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            child: AnimatedContainer(
-              duration: ConnectiveMotion.dur(context, ConnectiveMotion.hover),
-              curve: ConnectiveMotion.standard,
-              padding: const EdgeInsets.symmetric(
-                horizontal: ConnectiveTheme.s12,
-                vertical: ConnectiveTheme.s12,
-              ),
-              decoration: BoxDecoration(
-                color: _hover ? t.surfaceHover : ConnectiveTheme.transparent,
-                border: Border(
-                  top: BorderSide(
-                      color: t.divider, width: ConnectiveTheme.borderWidth),
-                ),
-              ),
-              child: Row(
-                children: [
-                  CStatusDot(
-                    color: dot,
-                    pulse: ConnectionStates.isBusy(state),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CStatusSwap(
-                          child: connected && server != null
-                              ? ServerNameText(
-                                  server.rawName,
-                                  key: ValueKey(
-                                      'sidebar-title-${server.rawName}'),
-                                  style: t.body.copyWith(
-                                    fontSize: ConnectiveTheme.fs12_5,
-                                    fontWeight: FontWeight.w500,
-                                    color: t.textPrimary,
-                                  ),
-                                )
-                              : Text(
-                                  title,
-                                  key: ValueKey('sidebar-title-$title'),
-                                  maxLines: 1,
-                                  style: t.body.copyWith(
-                                    fontSize: ConnectiveTheme.fs12_5,
-                                    fontWeight: FontWeight.w500,
-                                    color: t.textPrimary,
-                                  ),
-                                ),
-                        ),
-                        const SizedBox(height: ConnectiveTheme.s2),
-                        CStatusSwap(
-                          child: Text(
-                            caption,
-                            key: ValueKey('sidebar-caption-$caption'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.caption.copyWith(color: captionColor),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: ConnectiveTheme.s8),
-                  Text(
-                    'v6.0',
-                    style: t.caption.copyWith(
-                      fontSize: ConnectiveTheme.fs10,
-                      fontWeight: FontWeight.w500,
-                      color: t.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// Android shell: phone-first bottom navigation (no sidebar, no tray,
 /// no window controls). Backgrounding the activity or recreating it
@@ -1206,7 +925,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
       AndroidServersPage(store: widget.store),
       AndroidSubscriptionsPage(store: widget.store),
       AndroidSettingsPage(store: widget.store, bridge: widget.bridge),
-      LogsPage(store: widget.store, showTitle: false),
+      legacy_logs.LogsPage(store: widget.store, showTitle: false),
     ];
     const labels = [
       'Home',

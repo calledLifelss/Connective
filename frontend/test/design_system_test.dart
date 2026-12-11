@@ -5,23 +5,28 @@ import 'dart:io' show Platform;
 
 import 'package:connective/components/subscription_card.dart';
 import 'package:connective/pages/dashboard_page.dart';
-import 'package:connective/pages/logs_page.dart';
 import 'package:connective/pages/routing_page.dart';
 import 'package:connective/models/stats.dart';
 import 'package:connective/pages/settings_page.dart';
 import 'package:connective/state/app_store.dart';
+import 'package:connective/stitch/live_state.dart';
+import 'package:connective/stitch/pages/logs_page.dart' as stitch_logs;
 import 'package:connective/theme/connective_theme.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'lab.dart';
 
-/// Design-system regression coverage: every primary page is pumped at the
-/// narrowest and widest supported widths in both palettes, and the visual
+/// Design-system regression coverage for the Stitch desktop pages:
+/// every page is pumped overflow-free across the supported desktop
+/// widths (the app's minimum window is 1180x720) and the visual
 /// reference PNGs are produced from the same deterministic harness.
+/// Stitch pages are dark-only by design, so page goldens are dark;
+/// the shared dialogs (theme-aware components) keep light+dark.
 ///
-/// The backend is the real proxy-only lab from [Lab]; no network traffic
-/// leaves the machine and no system VPN state is touched.
+/// The backend is the real proxy-only lab from [Lab]; no network
+/// traffic leaves the machine and no system VPN state is touched.
 void main() {
   late Lab lab;
   late AppStore store;
@@ -63,16 +68,17 @@ void main() {
   }
 
   /// Routing's first frame asks the daemon for running apps; in FakeAsync
-  /// that request only settles through its 10s timeout. Unmount and let the
-  /// timeout fire so no timer outlives the test.
+  /// that request only settles through its 10s timeout. Unmount and let
+  /// the timeout fire so no timer outlives the test.
   Future<void> flushDaemonTimers(WidgetTester t) async {
     await t.pumpWidget(const SizedBox.shrink());
     await t.pump(const Duration(seconds: 11));
     await settle(t);
   }
 
-  ThemeData themeFor(bool dark) =>
-      dark ? ConnectiveTheme.buildDarkTheme() : ConnectiveTheme.buildLightTheme();
+  ThemeData themeFor(bool dark) => dark
+      ? ConnectiveTheme.buildDarkTheme()
+      : ConnectiveTheme.buildLightTheme();
 
   // Pixel references are Linux-rendered, matching the rest of the repo
   // (see test/golden_test.dart). Layout coverage still runs on every OS.
@@ -101,6 +107,9 @@ void main() {
     // chart history never leaks between goldens (charts otherwise depend on
     // how long the test file has been running).
     store.stats = const TrafficStats();
+    // Golden hygiene: setup-time failures (e.g. a slow lab latency
+    // test) must not paint the dashboard error notice into captures.
+    store.lastError = null;
     await t.pumpWidget(
       RepaintBoundary(
         key: const Key('design-root'),
@@ -128,19 +137,19 @@ void main() {
       case 'settings':
         return SettingsPage(store: store);
       case 'logs':
-        return LogsPage(store: store);
+        return stitch_logs.LogsPage(
+            state: StitchLiveState(store), onNavigate: (_) {});
       default:
         throw ArgumentError('unknown page $name');
     }
   }
 
   const pages = ['dashboard', 'routing', 'settings', 'logs'];
-  const widths = <double>[360, 600, 900, 1280, 1920];
-  const heights = <double>[600, 1080];
+  const widths = <double>[1180, 1440, 1920];
+  const heights = <double>[720, 1080];
 
   for (final page in pages) {
-    testWidgets('$page is overflow-free from narrow to wide',
-        (tester) async {
+    testWidgets('$page is overflow-free from narrow to wide', (tester) async {
       for (final w in widths) {
         for (final h in heights) {
           await pumpPage(tester, pageFor(page), width: w, height: h);
@@ -178,46 +187,43 @@ void main() {
     );
   }
 
-  for (final dark in [false, true]) {
-    final mode = dark ? 'dark' : 'light';
-    goldenTest('design goldens $mode', (tester) async {
-      await golden(tester, 'dashboard-$mode-900',
-          width: 900, height: 900, dark: dark);
-      await golden(tester, 'dashboard-$mode-1920',
-          width: 1920, height: 1080, dark: dark);
-      await golden(tester, 'routing-$mode-900',
-          width: 900, height: 900, dark: dark,
-          page: RoutingPage(store: store));
-      await golden(tester, 'settings-$mode-900',
-          width: 900, height: 900, dark: dark,
-          page: SettingsPage(store: store));
-      await golden(tester, 'logs-$mode-900',
-          width: 900, height: 900, dark: dark,
-          page: LogsPage(store: store));
-      await flushDaemonTimers(tester);
-    });
-  }
-
-  goldenTest('design goldens narrow dashboard light and dark',
-      (tester) async {
-    await golden(tester, 'dashboard-light-360',
-        width: 360, height: 800);
-    await golden(tester, 'dashboard-dark-360',
-        width: 360, height: 800, dark: true);
+  goldenTest('design goldens dark', (tester) async {
+    await golden(tester, 'dashboard-dark-1440',
+        width: 1440, height: 1024, dark: true);
+    await golden(tester, 'dashboard-dark-1920',
+        width: 1920, height: 1080, dark: true);
+    await golden(tester, 'routing-dark-1440',
+        width: 1440, height: 1024, dark: true, page: RoutingPage(store: store));
+    await golden(tester, 'settings-dark-1440',
+        width: 1440,
+        height: 1024,
+        dark: true,
+        page: SettingsPage(store: store));
+    await golden(tester, 'logs-dark-1440',
+        width: 1440, height: 1024, dark: true, page: pageFor('logs'));
+    await flushDaemonTimers(tester);
   });
 
+  /// Right-click (secondary tap) on the subscription card's + button:
+  /// opens the add-server / import / subscription menu.
+  Future<void> openPlusMenu(WidgetTester tester) async {
+    final center =
+        tester.getCenter(find.byKey(const Key('dash-add-subscription')));
+    await tester.tapAt(center, buttons: kSecondaryButton);
+    await settle(tester);
+  }
+
   for (final dark in [false, true]) {
     final mode = dark ? 'dark' : 'light';
-    goldenTest('design golden add-subscription dialog $mode',
-        (tester) async {
+    goldenTest('design golden add-subscription dialog $mode', (tester) async {
       await pumpPage(tester, DashboardPage(store: store),
-          width: 900, height: 900, dark: dark);
+          width: 1180, height: 800, dark: dark);
       await tester.tap(find.byKey(const Key('dash-add-subscription')));
       await settle(tester);
       expect(find.text('Add subscription'), findsWidgets);
       await expectLater(
         find.byKey(const Key('design-root')),
-        matchesGoldenFile('goldens/design/add-subscription-$mode-900.png'),
+        matchesGoldenFile('goldens/design/add-subscription-$mode-1180.png'),
       );
     });
   }
@@ -226,13 +232,14 @@ void main() {
     final mode = dark ? 'dark' : 'light';
     goldenTest('design golden import-server dialog $mode', (tester) async {
       await pumpPage(tester, DashboardPage(store: store),
-          width: 900, height: 900, dark: dark);
-      await tester.tap(find.byKey(const Key('dash-import-server')));
+          width: 1180, height: 800, dark: dark);
+      await openPlusMenu(tester);
+      await tester.tap(find.text('Import server link'));
       await settle(tester);
       expect(find.text('Import server'), findsWidgets);
       await expectLater(
         find.byKey(const Key('design-root')),
-        matchesGoldenFile('goldens/design/import-server-$mode-900.png'),
+        matchesGoldenFile('goldens/design/import-server-$mode-1180.png'),
       );
     });
   }
@@ -241,30 +248,30 @@ void main() {
     final mode = dark ? 'dark' : 'light';
     goldenTest('design golden add-server dialog $mode', (tester) async {
       await pumpPage(tester, DashboardPage(store: store),
-          width: 900, height: 900, dark: dark);
-      await tester.tap(find.byKey(const Key('dash-add-server')));
+          width: 1180, height: 800, dark: dark);
+      await openPlusMenu(tester);
+      await tester.tap(find.text('Add server'));
       await settle(tester);
       expect(find.text('Add server'), findsWidgets);
       await expectLater(
         find.byKey(const Key('design-root')),
-        matchesGoldenFile('goldens/design/add-server-$mode-900.png'),
+        matchesGoldenFile('goldens/design/add-server-$mode-1180.png'),
       );
     });
   }
 
   for (final dark in [false, true]) {
     final mode = dark ? 'dark' : 'light';
-    goldenTest('design golden edit-subscription dialog $mode',
-        (tester) async {
+    goldenTest('design golden edit-subscription dialog $mode', (tester) async {
       await pumpPage(tester, DashboardPage(store: store),
-          width: 900, height: 900, dark: dark);
+          width: 1180, height: 800, dark: dark);
       final ctx = tester.element(find.byType(DashboardPage));
       subscriptionMenu(ctx, store, store.subscriptions.first, 'edit');
       await settle(tester);
       expect(find.text('Edit subscription'), findsWidgets);
       await expectLater(
         find.byKey(const Key('design-root')),
-        matchesGoldenFile('goldens/design/edit-subscription-$mode-900.png'),
+        matchesGoldenFile('goldens/design/edit-subscription-$mode-1180.png'),
       );
     });
   }
@@ -274,14 +281,14 @@ void main() {
     goldenTest('design golden delete-subscription dialog $mode',
         (tester) async {
       await pumpPage(tester, DashboardPage(store: store),
-          width: 900, height: 900, dark: dark);
+          width: 1180, height: 800, dark: dark);
       final ctx = tester.element(find.byType(DashboardPage));
       subscriptionMenu(ctx, store, store.subscriptions.first, 'delete');
       await settle(tester);
       expect(find.text('Delete subscription?'), findsWidgets);
       await expectLater(
         find.byKey(const Key('design-root')),
-        matchesGoldenFile('goldens/design/delete-subscription-$mode-900.png'),
+        matchesGoldenFile('goldens/design/delete-subscription-$mode-1180.png'),
       );
     });
   }

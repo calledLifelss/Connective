@@ -1,0 +1,1064 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../state.dart';
+import '../theme.dart';
+
+/// Maps a Material Symbols ligature name (as used in the HTML) to its
+/// Flutter Material icon. The HTML loads the Material Symbols Outlined
+/// webfont; text like "dashboard" is the glyph name.
+IconData iconFor(String name) {
+  switch (name) {
+    case 'all_inclusive':
+      return Icons.all_inclusive;
+    case 'dashboard':
+      return Icons.dashboard;
+    case 'alt_route':
+      return Icons.alt_route;
+    case 'tune':
+      return Icons.tune;
+    case 'terminal':
+      return Icons.terminal;
+    case 'shield':
+      return Icons.shield_outlined;
+    case 'restart_alt':
+      return Icons.restart_alt;
+    case 'dashboard_customize':
+      return Icons.dashboard_customize_outlined;
+    case 'touch_app':
+      return Icons.touch_app_outlined;
+    case 'autorenew':
+      return Icons.autorenew;
+    case 'sync':
+      return Icons.sync;
+    case 'add':
+      return Icons.add;
+    case 'speed':
+      return Icons.speed_outlined;
+    case 'star':
+      return Icons.star;
+    case 'star_outline':
+      return Icons.star_outline;
+    case 'check':
+      return Icons.check;
+    case 'search':
+      return Icons.search;
+    case 'public':
+      return Icons.public;
+    case 'account_tree':
+      return Icons.account_tree_outlined;
+    case 'straighten':
+      return Icons.straighten;
+    case 'dns':
+      return Icons.dns_outlined;
+    case 'laptop_mac':
+      return Icons.laptop_mac;
+    case 'block':
+      return Icons.block;
+    case 'link_off':
+      return Icons.link_off;
+    case 'call_split':
+      return Icons.call_split;
+    case 'filter_alt':
+      return Icons.filter_alt_outlined;
+    case 'refresh':
+      return Icons.refresh;
+    case 'info':
+      return Icons.info_outline;
+    case 'content_copy':
+      return Icons.content_copy_outlined;
+    case 'delete':
+      return Icons.delete_outline;
+    case 'visibility':
+      return Icons.visibility_outlined;
+    case 'visibility_off':
+      return Icons.visibility_off_outlined;
+    case 'drag_indicator':
+      return Icons.drag_indicator;
+    case 'arrow_back':
+      return Icons.arrow_back;
+    case 'arrow_forward':
+      return Icons.arrow_forward;
+    case 'move_to_inbox':
+      return Icons.move_to_inbox_outlined;
+    default:
+      return Icons.circle_outlined;
+  }
+}
+
+class MIcon extends StatelessWidget {
+  final String name;
+  final double size;
+  final Color color;
+  const MIcon(this.name, {super.key, required this.size, required this.color});
+
+  @override
+  Widget build(BuildContext context) =>
+      Icon(iconFor(name), size: size, color: color);
+}
+
+/// MouseRegion hover state builder (hover: variants in Tailwind).
+class HoverBuilder extends StatefulWidget {
+  final Widget Function(BuildContext context, bool hovered) builder;
+  const HoverBuilder({super.key, required this.builder});
+
+  @override
+  State<HoverBuilder> createState() => _HoverBuilderState();
+}
+
+class _HoverBuilderState extends State<HoverBuilder> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: widget.builder(context, _hovered),
+    );
+  }
+}
+
+/// The switch used everywhere in the HTML:
+/// `h-5 w-9 rounded-full`, on = bg-primary-container, thumb
+/// `translate-x-4 bg-on-primary-container`, off = bg-surface-container-highest,
+/// thumb `translate-x-0.5 bg-on-surface-variant`, 14px thumb, 120ms.
+class ConnectiveSwitch extends StatelessWidget {
+  final bool value;
+  final VoidCallback? onChanged;
+  final String? semanticsLabel;
+  const ConnectiveSwitch(
+      {super.key, required this.value, this.onChanged, this.semanticsLabel});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: semanticsLabel,
+      toggled: value,
+      button: true,
+      child: GestureDetector(
+        onTap: onChanged,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: AnimatedContainer(
+            duration: C.stateChange,
+            curve: C.easeStateChange,
+            width: 36,
+            height: 20,
+            decoration: BoxDecoration(
+              color: value ? C.primaryContainer : C.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(9999),
+            ),
+            child: Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: C.stateChange,
+                  curve: C.easeStateChange,
+                  left: value ? 16 : 2,
+                  top: 3,
+                  width: 14,
+                  height: 14,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: value ? C.onPrimaryContainer : C.onSurfaceVariant,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Outer glass panel:
+/// bg-surface-container-low/65 border-on-surface/10 border-t-on-surface/20
+/// shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)]
+/// rounded-md p-gutter-lg
+class Panel extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final bool danger;
+  const Panel(
+      {super.key,
+      required this.child,
+      this.padding = const EdgeInsets.all(C.lg),
+      this.danger = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final borderColor =
+        danger ? C.error.withValues(alpha: 0.25) : C.onSurfaceA(0.10);
+    final topColor =
+        danger ? C.error.withValues(alpha: 0.35) : C.onSurfaceA(0.20);
+    // NOTE: Flutter forbids non-uniform border colours with a radius, so
+    // the lighter top border (border-t-*) is drawn as a 1px line below.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: C.surfaceContainerLow.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(C.rMd),
+        border: Border.all(color: borderColor),
+        boxShadow: C.panelShadow,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(C.rMd),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 0,
+              left: C.rMd,
+              right: C.rMd,
+              height: 1,
+              child: ColoredBox(color: topColor),
+            ),
+            Positioned(
+              top: 1,
+              left: 0,
+              right: 0,
+              height: 1,
+              child: ColoredBox(
+                  color: Colors.white.withValues(alpha: danger ? 0.06 : 0.08)),
+            ),
+            Padding(padding: padding, child: child),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Inner recessed group: bg-surface-dim/55 border-on-surface/10 rounded,
+/// rows divided by divide-on-surface/10.
+class InnerGroup extends StatelessWidget {
+  final List<Widget> children;
+  final double opacity;
+  const InnerGroup({super.key, required this.children, this.opacity = 0.55});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: C.surfaceDim.withValues(alpha: opacity),
+        borderRadius: BorderRadius.circular(C.rDefault),
+        border: Border.all(color: C.onSurfaceA(0.10)),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(C.rDefault),
+        child: Column(
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) Container(height: 1, color: C.onSurfaceA(0.10)),
+              children[i],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Title + subtitle pair used in every settings/routing row.
+class TitleSubtitle extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final bool monoSubtitle;
+  const TitleSubtitle(
+      {super.key,
+      required this.title,
+      required this.subtitle,
+      this.monoSubtitle = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(title, style: T.titleMd(color: C.onSurface)),
+        Text(subtitle,
+            style: monoSubtitle
+                ? T.monoSm(color: C.onSurfaceVariant)
+                : T.bodySm(color: C.onSurfaceVariant)),
+      ],
+    );
+  }
+}
+
+/// Row with title/subtitle on the left and a control on the right:
+/// px-gutter-md py-gutter-md flex items-center justify-between gap-gutter-md
+class SettingRow extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Widget trailing;
+  final bool monoSubtitle;
+  final IconData? icon;
+  const SettingRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    this.monoSubtitle = false,
+    this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(C.md),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 18, color: C.onSurfaceVariant),
+            const SizedBox(width: C.md),
+          ],
+          Expanded(
+              child: TitleSubtitle(
+                  title: title,
+                  subtitle: subtitle,
+                  monoSubtitle: monoSubtitle)),
+          const SizedBox(width: C.md),
+          trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// Radio option row (route/dns/split modes) with the exact JS toggle visuals.
+class RadioOption extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool active;
+  final VoidCallback onTap;
+  final double verticalPadding;
+  const RadioOption({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.active,
+    required this.onTap,
+    this.verticalPadding = C.md,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return HoverBuilder(
+      builder: (context, hovered) {
+        return GestureDetector(
+          onTap: onTap,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: AnimatedContainer(
+              duration: C.stateChange,
+              curve: C.easeStateChange,
+              width: double.infinity,
+              color: active
+                  ? C.primaryContainer.withValues(alpha: 0.20)
+                  : (hovered
+                      ? C.surfaceContainer.withValues(alpha: 0.60)
+                      : Colors.transparent),
+              padding: EdgeInsets.symmetric(
+                  horizontal: C.md, vertical: verticalPadding),
+              child: Row(
+                children: [
+                  Icon(icon,
+                      size: 18, color: active ? C.primary : C.onSurfaceVariant),
+                  const SizedBox(width: C.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(title, style: T.titleMd(color: C.onSurface)),
+                        Text(subtitle,
+                            style: T.bodySm(color: C.onSurfaceVariant)),
+                      ],
+                    ),
+                  ),
+                  // route-radio/dns-radio/split-radio: w-4 h-4 rounded-full
+                  Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: active ? C.primary : C.outline,
+                          width: active ? 2 : 1),
+                    ),
+                    alignment: Alignment.center,
+                    child: active
+                        ? Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                                color: C.primary, shape: BoxShape.circle))
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Dark text input matching the HTML inputs.
+class DarkTextField extends StatelessWidget {
+  final TextEditingController? controller;
+  final String? hint;
+  final bool search;
+  final TextInputType? keyboardType;
+  final ValueChanged<String>? onChanged;
+  final double opacity;
+  final bool number;
+  const DarkTextField({
+    super.key,
+    this.controller,
+    this.hint,
+    this.search = false,
+    this.keyboardType,
+    this.onChanged,
+    this.opacity = 0.75,
+    this.number = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      key: key,
+      controller: controller,
+      onChanged: onChanged,
+      keyboardType: keyboardType,
+      style:
+          number ? T.monoMd(color: C.onSurface) : T.bodyMd(color: C.onSurface),
+      textAlign: number ? TextAlign.right : TextAlign.start,
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: T.bodyMd(color: C.onSurfaceVariant),
+        filled: true,
+        fillColor: C.surfaceDim.withValues(alpha: opacity),
+        isDense: true,
+        contentPadding: EdgeInsets.only(
+            left: search ? 36 : C.md, right: C.md, top: 6, bottom: 6),
+        prefixIcon: search
+            ? const Padding(
+                padding: EdgeInsets.only(left: 10),
+                child: Icon(Icons.search, size: 15, color: C.onSurfaceVariant),
+              )
+            : null,
+        prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(C.rSm),
+          borderSide: BorderSide(color: C.onSurfaceA(0.10)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(C.rSm),
+          borderSide: const BorderSide(color: C.primary),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pill button variants from the HTML.
+enum PillKind { primary, secondary, danger }
+
+class PillButton extends StatefulWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final PillKind kind;
+  final IconData? icon;
+  final Color? iconColor;
+  final double? iconSize;
+  final String? semanticsLabel;
+  const PillButton({
+    super.key,
+    required this.label,
+    this.onPressed,
+    this.kind = PillKind.secondary,
+    this.icon,
+    this.iconColor,
+    this.iconSize,
+    this.semanticsLabel,
+  });
+
+  @override
+  State<PillButton> createState() => _PillButtonState();
+}
+
+class _PillButtonState extends State<PillButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    Color bg;
+    Color fg;
+    Color border;
+    switch (widget.kind) {
+      case PillKind.primary:
+        bg = _hovered ? C.primary.withValues(alpha: 0.9) : C.primaryContainer;
+        fg = _hovered ? C.onPrimary : C.onPrimaryContainer;
+        border = Colors.transparent;
+      case PillKind.danger:
+        bg = _hovered
+            ? C.errorContainer
+            : C.errorContainer.withValues(alpha: 0.8);
+        fg = C.onErrorContainer;
+        border = C.error.withValues(alpha: 0.45);
+      case PillKind.secondary:
+        bg = C.surfaceContainerHigh;
+        fg = C.onSurface;
+        border =
+            _hovered ? C.primary.withValues(alpha: 0.6) : C.onSurfaceA(0.15);
+    }
+    final labelStyle =
+        widget.kind == PillKind.secondary || widget.kind == PillKind.danger
+            ? T.labelSm(color: fg)
+            : T.labelLg(color: fg);
+    return Semantics(
+      label: widget.semanticsLabel ?? widget.label,
+      button: true,
+      enabled: widget.onPressed != null,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: widget.onPressed,
+          child: AnimatedScale(
+            scale: _pressed ? 0.97 : 1,
+            duration: C.stateChange,
+            curve: C.easeStateChange,
+            child: AnimatedContainer(
+              duration: C.stateChange,
+              curve: C.easeStateChange,
+              padding: EdgeInsets.symmetric(
+                  horizontal: widget.kind == PillKind.primary ? C.lg : C.md,
+                  vertical: 6),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(9999),
+                border: Border.all(color: border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(widget.icon,
+                        size: widget.iconSize ?? 15,
+                        color: widget.iconColor ?? fg),
+                    const SizedBox(width: C.xs),
+                  ],
+                  Text(widget.label, style: labelStyle),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// TUN pill in the header: shield + TUN ON/OFF + switch.
+class TunPill extends StatelessWidget {
+  final ConnectiveState state;
+  const TunPill({super.key, required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        final on = state.tunOn;
+        return HoverBuilder(
+          builder: (context, hovered) {
+            return Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: C.md, vertical: 6),
+              decoration: BoxDecoration(
+                color: C.surfaceContainer.withValues(alpha: 0.75),
+                borderRadius: BorderRadius.circular(9999),
+                border: Border.all(
+                    color: hovered
+                        ? C.primary.withValues(alpha: 0.6)
+                        : C.onSurfaceA(0.15)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.shield_outlined, size: 15, color: C.primary),
+                  const SizedBox(width: C.sm),
+                  Text(on ? 'TUN ON' : 'TUN OFF',
+                      style:
+                          T.monoMd(color: on ? C.primary : C.onSurfaceVariant)),
+                  const SizedBox(width: C.sm),
+                  ConnectiveSwitch(
+                      key: const Key('dash-tun-toggle'),
+                      value: on,
+                      semanticsLabel: 'Toggle TUN mode',
+                      onChanged: state.toggleTun),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class NavEntry {
+  final String label;
+  final IconData icon;
+  const NavEntry(this.label, this.icon);
+}
+
+const navEntries = <NavEntry>[
+  NavEntry('Dashboard', Icons.dashboard),
+  NavEntry('Routing', Icons.alt_route),
+  NavEntry('Settings', Icons.tune),
+  NavEntry('Logs', Icons.terminal),
+];
+
+/// Collapsible left rail: w-16, hover:w-56, 200ms width transition.
+class ConnectiveSidebar extends StatefulWidget {
+  final int currentIndex;
+  final ConnectiveState state;
+  final ValueChanged<int> onNavigate;
+  const ConnectiveSidebar(
+      {super.key,
+      required this.currentIndex,
+      required this.state,
+      required this.onNavigate});
+
+  @override
+  State<ConnectiveSidebar> createState() => _ConnectiveSidebarState();
+}
+
+class _ConnectiveSidebarState extends State<ConnectiveSidebar>
+    with SingleTickerProviderStateMixin {
+  // One controller drives width + label opacity together (200ms,
+  // ease-tab-slide), so they can never fight each other. Collapse is
+  // debounced 180ms: while the rail is still growing, a fast pointer
+  // can momentarily leave the animated bounds; without the debounce
+  // that caused expand/collapse flicker ("unstable" sidebar).
+  late final AnimationController _ctrl =
+      AnimationController(vsync: this, duration: C.tabSlide);
+  late final Animation<double> _curve =
+      CurvedAnimation(parent: _ctrl, curve: C.easeTabSlide);
+  Timer? _collapseTimer;
+
+  void _onEnter() {
+    _collapseTimer?.cancel();
+    if (_ctrl.status != AnimationStatus.forward &&
+        _ctrl.status != AnimationStatus.completed) {
+      _ctrl.forward();
+    }
+  }
+
+  void _onExit() {
+    _collapseTimer?.cancel();
+    _collapseTimer = Timer(const Duration(milliseconds: 180), () {
+      if (mounted) _ctrl.reverse();
+    });
+  }
+
+  @override
+  void dispose() {
+    _collapseTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => _onEnter(),
+      onExit: (_) => _onExit(),
+      child: AnimatedBuilder(
+        animation: _curve,
+        builder: (context, _) {
+          final t = _curve.value;
+          return SizedBox(
+            width: 64 + 160 * t,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: C.surfaceDim.withValues(alpha: 0.85),
+                border: Border(right: BorderSide(color: C.onSurfaceA(0.10))),
+              ),
+              child: ClipRect(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(C.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: C.primaryContainer
+                                      .withValues(alpha: 0.20),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                      color: C.primary.withValues(alpha: 0.40)),
+                                ),
+                                alignment: Alignment.center,
+                                child: const Icon(Icons.all_inclusive,
+                                    size: 18, color: C.primary),
+                              ),
+                              SizedBox(width: C.md * t),
+                              Expanded(
+                                child: Opacity(
+                                  opacity: t,
+                                  child: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text('Connective',
+                                            style: T.headlineMd(
+                                                color: C.onSurface),
+                                            softWrap: false,
+                                            overflow: TextOverflow.clip),
+                                      ),
+                                      const SizedBox(width: C.md),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: C.sm, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: C.surfaceContainer,
+                                          borderRadius:
+                                              BorderRadius.circular(C.rSm),
+                                          border: Border.all(
+                                              color: C.onSurfaceA(0.10)),
+                                        ),
+                                        child: Text('v6.0',
+                                            style: T.monoSm(
+                                                color: C.onSurfaceVariant)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: C.xl),
+                          for (var i = 0; i < navEntries.length; i++) ...[
+                            if (i > 0) const SizedBox(height: C.xs),
+                            _NavItem(
+                              entry: navEntries[i],
+                              active: i == widget.currentIndex,
+                              labelOpacity: t,
+                              onTap: () => widget.onNavigate(i),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    ListenableBuilder(
+                      listenable: widget.state,
+                      builder: (context, _) {
+                        final s = widget.state;
+                        return Container(
+                          margin: const EdgeInsets.all(C.sm),
+                          padding: const EdgeInsets.all(C.sm),
+                          decoration: BoxDecoration(
+                            color: C.surfaceContainer.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(C.rDefault),
+                            border: Border.all(color: C.onSurfaceA(0.10)),
+                          ),
+                          child: Row(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(left: 6),
+                                child: Container(
+                                  width: 10,
+                                  height: 10,
+                                  decoration: BoxDecoration(
+                                    color:
+                                        s.isConnected ? C.tertiary : C.outline,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: C.md),
+                              Expanded(
+                                child: Opacity(
+                                  opacity: t,
+                                  child: SizedBox(
+                                    width: 150,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(s.activeNode,
+                                            style:
+                                                T.titleMd(color: C.onSurface),
+                                            overflow: TextOverflow.ellipsis),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              s.isConnected
+                                                  ? 'Protected'
+                                                  : 'Disconnected',
+                                              style: T.monoSm(
+                                                  color: s.isConnected
+                                                      ? C.tertiary
+                                                      : C.onSurfaceVariant),
+                                            ),
+                                            Text('VLESS',
+                                                style: T.monoSm(
+                                                    color: C.onSurfaceVariant)),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  final NavEntry entry;
+  final bool active;
+  final double labelOpacity;
+  final VoidCallback onTap;
+  const _NavItem(
+      {required this.entry,
+      required this.active,
+      required this.labelOpacity,
+      required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return HoverBuilder(
+      builder: (context, hovered) {
+        return GestureDetector(
+          onTap: onTap,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: AnimatedContainer(
+              duration: C.stateChange,
+              curve: C.easeStateChange,
+              padding: const EdgeInsets.all(C.sm),
+              decoration: BoxDecoration(
+                color: active
+                    ? C.primaryContainer.withValues(alpha: 0.20)
+                    : (hovered
+                        ? C.surfaceContainer.withValues(alpha: 0.70)
+                        : Colors.transparent),
+                borderRadius: BorderRadius.circular(9999),
+                border: Border.all(
+                    color: active
+                        ? C.primary.withValues(alpha: 0.35)
+                        : Colors.transparent),
+              ),
+              child: Row(
+                children: [
+                  Icon(entry.icon,
+                      size: 18,
+                      color: active
+                          ? C.primary
+                          : (hovered ? C.onSurface : C.onSurfaceVariant)),
+                  SizedBox(width: C.md * labelOpacity),
+                  Flexible(
+                    child: Opacity(
+                      opacity: labelOpacity,
+                      child: Text(
+                        entry.label,
+                        style: T.labelLg(
+                            color: active
+                                ? C.onSurface
+                                : (hovered ? C.onSurface : C.onSurfaceVariant)),
+                        softWrap: false,
+                        overflow: TextOverflow.clip,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Full page chrome shared by all four HTML files:
+/// collapsible rail + top status strip + scrollable content area
+/// inside the min-h-[1024px] gradient shell.
+class ConnectivePageShell extends StatelessWidget {
+  final int currentIndex;
+  final String title;
+  final ConnectiveState state;
+  final ValueChanged<int> onNavigate;
+  final List<Widget> headerActions;
+  final Widget child;
+  const ConnectivePageShell({
+    super.key,
+    required this.currentIndex,
+    required this.title,
+    required this.state,
+    required this.onNavigate,
+    required this.child,
+    this.headerActions = const [],
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: ConnectiveBackground(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConnectiveSidebar(
+                currentIndex: currentIndex,
+                state: state,
+                onNavigate: onNavigate),
+            Expanded(
+              child: Column(
+                children: [
+                  ConnectiveHeader(
+                      title: title,
+                      state: state,
+                      leadingActions: headerActions),
+                  Expanded(child: child),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact top status strip shared by all four pages.
+class ConnectiveHeader extends StatelessWidget {
+  final String title;
+  final ConnectiveState state;
+  final List<Widget> leadingActions;
+  const ConnectiveHeader(
+      {super.key,
+      required this.title,
+      required this.state,
+      this.leadingActions = const []});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: C.xl, vertical: C.md),
+      decoration: BoxDecoration(
+        color: C.surface.withValues(alpha: 0.75),
+        border: Border(bottom: BorderSide(color: C.onSurfaceA(0.10))),
+      ),
+      child: Row(
+        children: [
+          Text(title, style: T.headlineLg(color: C.onSurface)),
+          const SizedBox(width: C.md),
+          Container(width: 1, height: 20, color: C.outlineVariant),
+          const SizedBox(width: C.md),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: state,
+              builder: (context, _) {
+                final s = state;
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: C.md, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: s.isConnected
+                            ? C.tertiaryContainer.withValues(alpha: 0.20)
+                            : C.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(C.rSm),
+                        border: Border.all(
+                          color: s.isConnected
+                              ? C.tertiary.withValues(alpha: 0.40)
+                              : C.outlineVariant,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: s.isConnected
+                                  ? C.tertiary
+                                  : Colors.transparent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: C.xs),
+                          Text(
+                            s.isConnected ? 'Protected' : 'Disconnected',
+                            style: T.monoSm(
+                                color: s.isConnected
+                                    ? C.tertiary
+                                    : C.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: C.sm),
+                    Flexible(
+                      child: Text(
+                        s.isConnected
+                            ? '${s.activeNode} · ${s.activeMs}'
+                            : '${s.activeNode} · Standby',
+                        style: T.monoMd(color: C.onSurface),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const Spacer(),
+          for (final w in leadingActions) ...[w, const SizedBox(width: C.sm)],
+          TunPill(state: state),
+        ],
+      ),
+    );
+  }
+}

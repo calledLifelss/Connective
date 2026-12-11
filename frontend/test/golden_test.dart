@@ -4,6 +4,7 @@ library;
 import 'dart:io' show Platform;
 
 import 'package:connective/main.dart';
+import 'package:connective/models/stats.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,14 +51,25 @@ void main() {
     }
   }
 
+  Future<void> pumpApp(WidgetTester t) async {
+    // Resize the real test surface: a SizedBox larger than the
+    // 800x600 default surface just gets clamped by the root RenderView.
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1440, 1024);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(ConnectiveApp(store: store));
+  }
+
   testWidgets('golden dashboard disconnected', (t) async {
     // Hermetic layout golden: the foreign-TUN banner reflects live host
     // state (another VPN up on the build machine must not change a
     // layout golden). Banner logic itself is covered by the dashboard
     // conditional + backend OtherTunInterfaces unit tests.
     store.foreignTun = [];
-    await t.pumpWidget(
-        SizedBox(width: 1280, height: 800, child: ConnectiveApp(store: store)));
+    store.lastError = null;
+    store.lastError = null;
+    store.stats = const TrafficStats();
+    await pumpApp(t);
     await settle(t);
     await expectLater(find.byType(ConnectiveApp),
         matchesGoldenFile('goldens/dashboard-disconnected.png'));
@@ -65,64 +77,42 @@ void main() {
       skip: Platform
           .isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
 
-  testWidgets('golden servers expanded', (t) async {
-    await t.pumpWidget(
-        SizedBox(width: 1280, height: 800, child: ConnectiveApp(store: store)));
+  testWidgets('golden servers panel', (t) async {
+    store.foreignTun = [];
+    store.lastError = null;
+    store.stats = const TrafficStats();
+    await pumpApp(t);
     await settle(t);
-    Future<void> scrollIntoView(Finder f) async {
-      final scrollable = find
-          .descendant(
-              of: find.byKey(const Key('dash-scroll')),
-              matching: find.byType(Scrollable))
-          .first;
-      await t.scrollUntilVisible(f, 300, scrollable: scrollable);
-      await settle(t);
-    }
-
-    await scrollIntoView(find.text('Germany Servers'));
-    final id = store.subscriptions.first.id;
-    if (!store.isExpandedSub(id)) {
-      await t.tap(find.text('Germany Servers'));
-      await settle(t);
-    }
+    // Scroll the first server row into the upper half for a stable
+    // capture (stitch rows don't expand; the panel is the subject).
     final srv = store.servers.first;
-    await scrollIntoView(find.text(srv.displayName));
-    if (!store.isExpandedServer(srv.id)) {
-      await t.tap(find.text(srv.displayName));
-      await settle(t);
-    }
-    // Frame the expanded row for a stable capture: center it in
-    // the upper half so the detail section is fully visible.
     final view = find.byKey(const Key('dash-scroll'));
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < 10; i++) {
       double y = 1000;
       try {
         y = t.getCenter(find.text(srv.displayName)).dy;
       } catch (_) {}
-      if (y > 180 && y < 320) break;
+      if (y > 180 && y < 420) break;
       await t.drag(view, Offset(0, y <= 180 ? 200 : -200));
       await settle(t);
     }
     await expectLater(find.byType(ConnectiveApp),
-        matchesGoldenFile('goldens/servers-expanded.png'));
+        matchesGoldenFile('goldens/servers-panel.png'));
   },
       skip: Platform
           .isWindows); // Linux-rendered pixel references; see docs/WINDOWS.md
 
   testWidgets('golden dashboard connected', (t) async {
-    if (skipIfHostTunPolluted(lab)) return;
-    // Hermetic like the disconnected golden: the foreign-TUN banner reflects
-    // live host state, so keep it empty for a deterministic capture.
+    // Visual-state golden only: seed the connected presentation
+    // directly (real connect/disconnect behavior is covered by
+    // dashboard_test/app_test). Zeroed stats keep the chart on its
+    // deterministic synthetic waveform.
     store.foreignTun = [];
-    await t.runAsync(() async {
-      await store.toggleConnection();
-      for (var i = 0; i < 45 && store.connectionState != 'connected'; i++) {
-        await Future.delayed(const Duration(seconds: 1));
-      }
-    });
-    expect(store.connectionState, 'connected');
-    await t.pumpWidget(
-        SizedBox(width: 1280, height: 800, child: ConnectiveApp(store: store)));
+    store.lastError = null;
+    store.connectionState = 'connected';
+    store.activeServerId = store.servers.first.id;
+    store.stats = const TrafficStats(connected: true);
+    await pumpApp(t);
     await settle(t);
     await expectLater(find.byType(ConnectiveApp),
         matchesGoldenFile('goldens/dashboard-connected.png'));

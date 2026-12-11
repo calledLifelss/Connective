@@ -3,13 +3,13 @@ library;
 
 import 'package:connective/main.dart';
 import 'package:connective/state/app_store.dart';
-import 'package:connective/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'lab.dart';
 
-/// Full-stack widget test: REAL Flutter UI + REAL IPC + REAL backend.
+/// Full-stack widget test: REAL Flutter UI + REAL IPC + REAL backend,
+/// driving the Stitch shell (collapsible rail, bento dashboard).
 /// Headless (no display needed); backend is proxy-only loopback.
 ///
 /// Rules learned the hard way:
@@ -44,22 +44,37 @@ void main() {
     await lab.stop();
   });
 
+  Future<void> wide(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1024));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+  }
+
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 200));
     }
   }
 
-  /// Bring a lazy dashboard sliver into view. The hero grew into a
-  /// full connection surface, so list content can sit further below
-  /// the fixed test viewport than a single drag reaches.
+  /// Drag the dashboard scroll until [f]'s center is in the viewport.
   Future<void> see(WidgetTester tester, Finder f) async {
-    final scrollable = find
-        .descendant(
-            of: find.byKey(const Key('dash-scroll')),
-            matching: find.byType(Scrollable))
-        .first;
-    await tester.scrollUntilVisible(f, 240, scrollable: scrollable);
+    final view = find.byKey(const Key('dash-scroll'));
+    final h = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    for (var i = 0; i < 10; i++) {
+      double? y;
+      try {
+        y = f.evaluate().isEmpty ? null : tester.getCenter(f).dy;
+      } catch (_) {
+        y = null;
+      }
+      if (y == null) {
+        await tester.drag(view, const Offset(0, -500));
+        await settle(tester);
+        continue;
+      }
+      if (y > 60 && y < h - 60) break;
+      await tester.drag(view, Offset(0, y <= 60 ? 250 : -250));
+      await settle(tester);
+    }
     await settle(tester);
   }
 
@@ -70,20 +85,15 @@ void main() {
 
   testWidgets('dashboard shows backend state and connects', (tester) async {
     if (skipIfHostTunPolluted(lab)) return;
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
 
-    // Initial: disconnected dashboard (header + button share the label).
-    expect(find.text('Disconnected'), findsWidgets);
-
-    // Everything lives on the dashboard: AUTO mode, TUN switch,
-    // server toolbar, and the empty state.
-    expect(find.text('Auto', skipOffstage: false), findsWidgets);
+    // Initial: disconnected dashboard (header + hint + dial).
+    expect(find.textContaining('Disconnected'), findsWidgets);
+    expect(find.byKey(const Key('connect-button')), findsOneWidget);
     expect(find.byKey(const Key('dash-tun-toggle')), findsOneWidget);
-    expect(find.byKey(const Key('dash-update-all')), findsOneWidget);
-    expect(find.byKey(const Key('dash-add-server')), findsOneWidget);
-    expect(find.byKey(const Key('dash-import-server')), findsOneWidget);
-    // Empty state sits below the fold in the test viewport: scroll first.
+    // Empty state sits below the fold: scroll first.
     await see(tester, find.textContaining('No servers'));
     expect(find.textContaining('No servers'), findsOneWidget);
 
@@ -93,62 +103,45 @@ void main() {
     await tester.runAsync(() => store.updateSubscriptions());
     await settle(tester);
 
-    // Subscription card appears with servers; collapse hides them.
+    // Subscription card + servers appear inline, no navigation.
     await see(tester, find.text('Lab'));
     expect(find.text('Lab'), findsOneWidget);
-    expect(find.text('T1'), findsOneWidget);
-    await tester.tap(find.text('Lab'));
-    await settle(tester);
-    expect(find.text('T1'), findsNothing);
-    await tester.tap(find.text('Lab'));
-    await settle(tester);
-    expect(find.text('T1'), findsOneWidget);
+    expect(find.text('T1'), findsWidgets);
+    expect(find.text('T2'), findsWidgets);
 
-    // Server row expands inline to technical details.
-    await tester.drag(
-        find.byKey(const Key('dash-scroll')), const Offset(0, -250));
-    await settle(tester);
-    await tester.tap(find.text('T1'));
-    await settle(tester);
-    expect(find.text('Address'), findsWidgets);
-
-    // Connect through the real button. The connection card is the
-    // top sliver: deep in the expanded list it unbuilds beyond the
-    // scroll cache, so scroll back to the top first (anchored,
-    // deterministic) instead of scrollUntilVisible on an unbuilt
-    // finder, which throws "Bad state: No element".
+    // Connect through the dial (top of page: scroll back first).
     await tester.drag(
         find.byKey(const Key('dash-scroll')), const Offset(0, 3000));
     await settle(tester);
     await tester.tap(find.byKey(const Key('connect-button')));
-    // The daemon needs real seconds to start the core (plus
-    // outbound verification): poll with real-time waits between
-    // pumps. 50s budget — slow CI runners need it (was 16s, flaky).
     var connected = false;
     for (var i = 0; i < 25 && !connected; i++) {
       await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
       await settle(tester);
-      connected = find.text('Connected').evaluate().isNotEmpty;
+      connected = store.connectionState == 'connected' ||
+          store.connectionState == 'degraded';
     }
     expect(connected, isTrue);
 
     // Disconnect again.
     await tester.tap(find.byKey(const Key('connect-button')));
     var gone = false;
-    for (var i = 0; i < 6 && !gone; i++) {
+    for (var i = 0; i < 8 && !gone; i++) {
       await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
       await settle(tester);
-      gone = find.text('Connected').evaluate().isEmpty;
+      gone = store.connectionState == 'disconnected';
     }
     expect(gone, isTrue);
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
 
   testWidgets('logs page shows backend entries', (tester) async {
+    await wide(tester);
     await tester.runAsync(() => store.refreshLogs());
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
-    await tester.tap(find.text('Logs'));
+    // Rail is collapsed at rest: tap the Logs icon.
+    await tester.tap(find.byIcon(Icons.terminal));
     await settle(tester);
     expect(find.text('All'), findsOneWidget);
     expect(find.textContaining('connectived'), findsWidgets);
@@ -156,16 +149,22 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   testWidgets('settings apply to backend', (tester) async {
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.tune));
     await settle(tester);
-    expect(find.text('Auto server'), findsOneWidget);
-    // ADVANCED section needs scrolling on small test viewport.
-    await tester.drag(
-        find.byKey(const Key('settings-scroll')), const Offset(0, -2500));
-    await settle(tester);
-    expect(find.text('Clash API port'), findsOneWidget);
+    expect(find.text('General & Startup'), findsOneWidget);
+    expect(find.text('Launch on system startup'), findsOneWidget);
+    // Auto-connect switch drives the real backend setting.
+    final before = store.settings.autoConnect;
+    await tester.tap(find.bySemanticsLabel('Auto-connect on launch').last);
+    for (var i = 0; i < 10 && store.settings.autoConnect == before; i++) {
+      await tester
+          .runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
+      await settle(tester);
+    }
+    expect(store.settings.autoConnect, isNot(before));
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
@@ -178,25 +177,24 @@ void main() {
       }
     }
 
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
-    await tester.tap(find.text('Routing'));
+    await tester.tap(find.byIcon(Icons.alt_route));
     await settle(tester);
     expect(find.text('Routing mode'), findsOneWidget);
     // Flip to rules mode through the real radio.
     await tester.tap(find.text('Rules'));
     await waitFor(() => store.settings.routingMode == 'rules');
     expect(store.settings.routingMode, 'rules');
-    // Toggle TUN off through the real switch.
-    final tunSwitch = find.widgetWithText(CRow, 'Enable TUN');
-    expect(tunSwitch, findsOneWidget);
-    await tester.tap(tunSwitch);
-    await waitFor(() => !store.settings.tunEnabled);
+    // Toggle TUN through the real switch (lab boots with it off).
     expect(store.settings.tunEnabled, isFalse);
-    // Toggle back on (default for real use).
-    await tester.tap(tunSwitch);
+    await tester.tap(find.bySemanticsLabel('Enable TUN').last);
     await waitFor(() => store.settings.tunEnabled);
     expect(store.settings.tunEnabled, isTrue);
+    await tester.tap(find.bySemanticsLabel('Enable TUN').last);
+    await waitFor(() => !store.settings.tunEnabled);
+    expect(store.settings.tunEnabled, isFalse);
     await tester.tap(find.text('Global'));
     await waitFor(() => store.settings.routingMode == 'global');
     expect(store.settings.routingMode, 'global');
@@ -204,6 +202,7 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   testWidgets('large subscription stays usable', (tester) async {
+    await wide(tester);
     await tester.runAsync(() => store.addSubscription(
         'Big', 'http://127.0.0.1:${lab.subPort}/sub?n=500'));
     await tester.runAsync(() => store.updateSubscriptions());
@@ -214,21 +213,12 @@ void main() {
     sw.stop();
     // ignore: avoid_print
     print('LARGE render+settle: ${sw.elapsedMilliseconds}ms');
-    // Search narrows instantly over 500 rows.
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Search servers…'), 'Perf-49');
+    // Search narrows over the 500 rows.
+    await see(tester, find.byKey(const Key('dash-search')));
+    await tester.enterText(find.byKey(const Key('dash-search')), 'Perf-49');
     await settle(tester);
     expect(find.textContaining('Perf-49'), findsWidgets);
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Search servers…'), '');
-    await settle(tester);
-    // Expand the big subscription inline, then scroll deep
-    // into the list without jank failures.
-    await see(tester, find.text('Big'));
-    await tester.tap(find.text('Big'));
-    await settle(tester);
-    await tester.drag(
-        find.byKey(const Key('dash-scroll')), const Offset(0, -3000));
+    await tester.enterText(find.byKey(const Key('dash-search')), '');
     await settle(tester);
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));

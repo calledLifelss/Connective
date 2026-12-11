@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:connective/main.dart';
 import 'package:connective/services/backend_client.dart';
 import 'package:connective/state/app_store.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Bug 4 regression test: when a connect attempt hits the daemon's
@@ -26,8 +27,7 @@ class _FakeClient extends BackendClient {
   Future<void> dispose() async => _events.close();
 
   @override
-  Future<dynamic> call(String method,
-      [Map<String, dynamic>? payload]) async {
+  Future<dynamic> call(String method, [Map<String, dynamic>? payload]) async {
     if (method == 'connection.connect' && errorFor != null) {
       throw errorFor!;
     }
@@ -57,6 +57,8 @@ void main() {
 
   testWidgets('Bug 4: auth dialog appears on elevation demand, no crash',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1024));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(ConnectiveApp(store: store));
     await pumpFrames(tester);
 
@@ -72,6 +74,8 @@ void main() {
 
   testWidgets('Bug 4: cancelling the auth dialog ends the prompt visibly',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1024));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(ConnectiveApp(store: store));
     await pumpFrames(tester);
 

@@ -274,6 +274,52 @@ func TestFullTopFolderDirEntryStripped(t *testing.T) {
 	}
 }
 
+// An existing-but-incomplete versions/<ver> dir (e.g. promoted before
+// the updater-binary packaging fix, so connective-updater.exe is
+// missing) must NOT short-circuit Assemble forever: presence alone is
+// not completeness. Assemble discards it and rebuilds from the
+// artifact. A complete existing tree still short-circuits.
+func TestAssembleRebuildsIncompleteTree(t *testing.T) {
+	root := t.TempDir()
+	in := &Installer{Root: root}
+	ctx := context.Background()
+
+	// Poisoned leftover: some executables present, required ones missing.
+	dir, err := in.VersionDir("0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, dir, map[string]string{"connective": "stale", "data/x": "1"})
+
+	stage := t.TempDir()
+	full := map[string]string{"data/x": "2"}
+	for _, name := range RequiredTreeFiles() {
+		full[name] = "fresh-" + name
+	}
+	fullZip, _ := writeZip(t, stage, full)
+
+	got, err := in.Assemble(ctx, "0.2.1", fullZip, ArtifactFull, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range RequiredTreeFiles() {
+		b, err := os.ReadFile(filepath.Join(got, name))
+		if err != nil || string(b) != "fresh-"+name {
+			t.Fatalf("rebuilt tree missing/stale %s (err=%v val=%q)", name, err, b)
+		}
+	}
+
+	// Complete tree now short-circuits: a bogus artifact path is never
+	// opened, and the tree returns untouched.
+	again, err := in.Assemble(ctx, "0.2.1", filepath.Join(stage, "nope.zip"), ArtifactFull, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != got {
+		t.Fatalf("complete-tree retry = %q, want %q", again, got)
+	}
+}
+
 func TestPromoteStaged(t *testing.T) {
 	stage := t.TempDir()
 	stagedVer := filepath.Join(stage, "versions", "0.9.9")

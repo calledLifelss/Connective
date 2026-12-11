@@ -4,7 +4,6 @@ library;
 import 'dart:io';
 
 import 'package:connective/main.dart';
-import 'package:connective/pages/settings_page.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +62,11 @@ void main() {
     await lab.stop();
   });
 
+  Future<void> wide(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1024));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+  }
+
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 200));
@@ -73,11 +77,10 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
   }
 
-  Future<void> waitState(
-      WidgetTester tester, bool Function() cond) async {
+  Future<void> waitState(WidgetTester tester, bool Function() cond) async {
     for (var i = 0; i < 20 && !cond(); i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 500)));
+      await tester
+          .runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
       await settle(tester);
     }
     if (!cond()) {
@@ -90,8 +93,8 @@ void main() {
   testWidgets('no update: dashboard stays quiet', (tester) async {
     await tester.runAsync(() => boot('no-update'));
     await tester.runAsync(() => store.checkForUpdates());
-    await waitState(
-        tester, () => store.updateState == 'no-update');
+    await waitState(tester, () => store.updateState == 'no-update');
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
     expect(store.updateState, 'no-update');
@@ -101,6 +104,7 @@ void main() {
 
   testWidgets('banner, dialog, download, install flow', (tester) async {
     await tester.runAsync(() => boot('has-update'));
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
 
@@ -126,29 +130,20 @@ void main() {
     // widget FakeAsync does not deliver socket events during pumps,
     // so poll the real status in the real zone after each window.
     await tester.tap(find.byKey(const Key('update-dialog-download')));
-    for (var i = 0;
-        i < 10 && !store.updateStaged;
-        i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(seconds: 1)));
-      await tester
-          .runAsync(() => store.refreshUpdateStatus());
+    for (var i = 0; i < 10 && !store.updateStaged; i++) {
+      await tester.runAsync(() => Future.delayed(const Duration(seconds: 1)));
+      await tester.runAsync(() => store.refreshUpdateStatus());
       await settle(tester);
     }
     expect(store.updateStaged, isTrue);
     await settle(tester);
-    expect(find.byKey(const Key('update-dialog-install')),
-        findsOneWidget);
+    expect(find.byKey(const Key('update-dialog-install')), findsOneWidget);
 
     // Install (test-applied into a temp root) → updated.
     await tester.tap(find.byKey(const Key('update-dialog-install')));
-    for (var i = 0;
-        i < 15 && store.updateState != 'updated';
-        i++) {
-      await tester.runAsync(
-          () => Future.delayed(const Duration(seconds: 1)));
-      await tester
-          .runAsync(() => store.refreshUpdateStatus());
+    for (var i = 0; i < 15 && store.updateState != 'updated'; i++) {
+      await tester.runAsync(() => Future.delayed(const Duration(seconds: 1)));
+      await tester.runAsync(() => store.refreshUpdateStatus());
       await settle(tester);
     }
     expect(store.updateState, 'updated');
@@ -161,6 +156,7 @@ void main() {
 
   testWidgets('bad signature fails closed', (tester) async {
     await tester.runAsync(() => boot('bad-sig'));
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
     await tester.runAsync(() => store.checkForUpdates());
@@ -173,6 +169,7 @@ void main() {
 
   testWidgets('hash mismatch fails the download', (tester) async {
     await tester.runAsync(() => boot('hash-mismatch'));
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
     await tester.runAsync(() => store.checkForUpdates());
@@ -184,9 +181,9 @@ void main() {
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  testWidgets('dismiss hides banner, settings exposes updates',
-      (tester) async {
+  testWidgets('dismiss hides banner, settings exposes updates', (tester) async {
     await tester.runAsync(() => boot('has-update'));
+    await wide(tester);
     await tester.pumpWidget(ConnectiveApp(store: store));
     await settle(tester);
     await tester.runAsync(() => store.checkForUpdates());
@@ -196,30 +193,21 @@ void main() {
 
     // Later dismisses until a newer version appears.
     await tester.tap(find.text('Later'));
-    await waitState(
-        tester, () => store.updateState == 'idle');
+    await waitState(tester, () => store.updateState == 'idle');
     await settle(tester);
     expect(find.byKey(const Key('update-banner')), findsNothing);
 
-    // Settings UPDATES section reflects backend state.
-    await tester.tap(find.text('Settings'));
+    // Settings updates row reflects backend state (stitch layout:
+    // rail icon tap, 'Check for app updates' row + channel row).
+    await tester.tap(find.byIcon(Icons.tune));
     await settle(tester);
-    final list = find.descendant(
-      of: find.byType(SettingsPage),
-      matching: find.byType(ListView),
-    );
-    for (var i = 0;
-        i < 6 && find.text('Updates').evaluate().isEmpty;
-        i++) {
-      await tester.drag(list, const Offset(0, -500));
-      await settle(tester);
-    }
-    expect(find.text('Updates'), findsOneWidget);
-    expect(find.text('Current version'), findsOneWidget);
+    expect(find.text('Check for app updates'), findsOneWidget);
+    // Post-dismiss the row settles back to the installed version.
+    expect(find.textContaining('(latest)'), findsWidgets);
+    expect(find.text('Check Now'), findsOneWidget);
     expect(find.text('Update channel'), findsOneWidget);
-    expect(find.text('Check automatically'), findsOneWidget);
-    expect(find.byKey(const Key('settings-check-updates')),
-        findsOneWidget);
+    expect(find.textContaining('Current version'), findsWidgets);
+    expect(find.byKey(const Key('settings-check-updates')), findsOneWidget);
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
 }

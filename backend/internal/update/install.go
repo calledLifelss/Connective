@@ -72,6 +72,30 @@ func (in *Installer) VersionDir(v string) (string, error) {
 	return filepath.Join(in.versionsDir(), v), nil
 }
 
+// RequiredTreeFiles lists the executables every assembled version
+// tree must contain before it may be activated. Shared with the
+// updater binary's own post-assembly check (cmd/connective-updater).
+func RequiredTreeFiles() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"connective.exe", "connectived.exe", "connective-helper.exe", "connective-updater.exe", "sing-box.exe", "wintun.dll"}
+	}
+	return []string{"connective", "connectived", "connective-helper", "connective-updater", "sing-box"}
+}
+
+// treeComplete reports whether dir holds every required executable.
+func treeComplete(dir string) bool {
+	for _, name := range RequiredTreeFiles() {
+		st, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || st.IsDir() {
+			return false
+		}
+		if runtime.GOOS != "windows" && st.Mode().Perm()&0o111 == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // Assemble builds versions/<target> in staging then renames it into
 // place: full artifacts are verified zips unpacked whole; deltas are
 // applied over a copy of the current tree via applier. The live `current`
@@ -82,10 +106,18 @@ func (in *Installer) Assemble(ctx context.Context, target string, stagedArtifact
 		return "", err
 	}
 	if _, err := os.Lstat(dir); err == nil {
-		// Idempotent retry: the tree is renamed into place only
-		// after a complete unzip, so an existing dir is a finished
-		// assembly (e.g. app restarted between stage and close).
-		return dir, nil
+		if treeComplete(dir) {
+			// Idempotent retry: a complete tree is a finished
+			// assembly (e.g. app restarted between stage and close).
+			return dir, nil
+		}
+		// Incomplete leftover from a failed apply (e.g. promoted
+		// before the updater-binary packaging fix): presence alone
+		// must not short-circuit assembly forever. Discard and
+		// rebuild from the artifact.
+		if err := os.RemoveAll(dir); err != nil {
+			return "", fmt.Errorf("update: discard incomplete tree: %w", err)
+		}
 	}
 	staging, err := os.MkdirTemp(in.stagingDir(), "assemble-*")
 	if err != nil {
