@@ -1,16 +1,16 @@
 name: android-prototype
 
-# Static/prototype checks for the Android target. No device, no Play,
-# no release: the APK itself is built locally (see
-# docs/ANDROID_PROTOTYPE.md) because it needs the SDK + NDK + the two
-# AARs from scripts/build-android-libs.sh.
-#
-# What runs here:
-# - Go: full desktop suite (must stay green) + GOOS=android compile of
-#   every Android-reused package (a successful cross-compile is
-#   necessary but NOT sufficient — see the doc's device smoke list).
-# - Flutter: analyze + unit/widget tests (incl. the Android channel
-#   transport test with mocked channels).
+# Android-specific checks that ci.yml cannot express: GOOS=android
+# cross-compile of every Android-reused package + vet. The desktop
+# Go suite and the full Flutter analyze/test suite (including the
+# Android channel tests) run in ci.yml on the same triggers — this
+# workflow used to duplicate both wholesale (triple maintenance,
+# drifted pins); what remains here is only what is android-only.
+# No device, no Play, no release: the APK itself is built locally
+# (see docs/ANDROID_PROTOTYPE.md) because it needs the SDK + NDK +
+# the two AARs from scripts/build-android-libs.sh. A successful
+# cross-compile is necessary but NOT sufficient — see the doc's
+# device smoke list.
 
 on:
   push:
@@ -21,23 +21,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-prototype-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   backend-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: load pinned versions
+        run: cat .github/versions.env >> "$GITHUB_ENV"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: '1.26'
-      - name: gofmt check
-        run: |
-          out=$(gofmt -l backend/)
-          test -z "$out" || { echo "unformatted: $out"; exit 1; }
-      - name: desktop suite still green
-        working-directory: backend
-        run: go test ./...
+          go-version: ${{ env.GO_VERSION }}
       - name: GOOS=android compile (reused packages)
         working-directory: backend
         run: |
@@ -52,33 +52,3 @@ jobs:
       - name: vet android-touched packages
         working-directory: backend
         run: go vet ./mobile/... ./internal/configgen/... ./internal/apps/... ./internal/platform/...
-
-  frontend-android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          channel: stable
-          flutter-version: '3.47.5'
-      - name: analyze
-        working-directory: frontend
-        run: |
-          flutter pub get
-          flutter analyze --no-fatal-infos
-      - name: lab binaries (harness needs a real backend + core)
-        env:
-          SINGBOX_VERSION: 1.14.1
-        run: |
-          mkdir -p ~/.local/share/connective/lab-bin
-          (cd backend && go build -o ~/.local/share/connective/lab-bin/connectived ./cmd/connectived)
-          curl -sL -o /tmp/sb.tar.gz \
-            "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-linux-amd64.tar.gz"
-          mkdir -p ~/.local/share/connective/lab-bin/sing-box-${SINGBOX_VERSION}-linux-amd64
-          tar -xzf /tmp/sb.tar.gz -C ~/.local/share/connective/lab-bin/sing-box-${SINGBOX_VERSION}-linux-amd64 \
-            --strip-components=1
-      - name: test
-        working-directory: frontend
-        run: flutter test
