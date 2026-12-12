@@ -54,10 +54,22 @@ func TunExists(name string) (bool, error) {
 		present, enabled := InterfacePresentEnabled(out, name)
 		return present && enabled, nil
 	}
-	if _, err := os.Stat("/sys/class/net/" + name); err == nil {
-		return true, nil
+	// Unix: existence alone is not a working tunnel (a leftover
+	// device, or a same-named physical interface, would verify).
+	// Require the sysfs entry, TUN-device flags, and an operstate
+	// that is up/unknown (a TUN has no carrier, so "unknown" is its
+	// healthy state; "down" is a dead leftover). The daemon's
+	// data-plane probe remains the proof traffic flows.
+	base := sysClassNetDir + "/" + name
+	if _, err := os.Stat(base + "/tun_flags"); err != nil {
+		return false, nil
 	}
-	return false, nil
+	state, err := os.ReadFile(base + "/operstate")
+	if err != nil {
+		return false, nil
+	}
+	s := strings.TrimSpace(string(state))
+	return s == "up" || s == "unknown", nil
 }
 
 // RequireWintun fails fast with an actionable error when the Windows

@@ -93,3 +93,46 @@ func TestOtherTunInterfacesFakeSysfs(t *testing.T) {
 		t.Fatalf("OtherTunInterfaces() = %v, want %v", got, want)
 	}
 }
+
+func TestTunExistsUnixRequiresTunFlagsAndOperstate(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("sysfs layout is Linux-specific")
+	}
+	base := t.TempDir()
+	mk := func(name string, tunFlags bool, operstate string) {
+		t.Helper()
+		dir := filepath.Join(base, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if tunFlags {
+			if err := os.WriteFile(filepath.Join(dir, "tun_flags"), []byte("0x1001\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if operstate != "" {
+			if err := os.WriteFile(filepath.Join(dir, "operstate"), []byte(operstate+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mk("upTun", true, "up")
+	mk("unknownTun", true, "unknown") // healthy TUN: no carrier
+	mk("downTun", true, "down")       // dead leftover must not verify
+	mk("plainIface", false, "up")     // same-named physical iface must not verify
+	mk("noStateTun", true, "")
+
+	old := sysClassNetDir
+	sysClassNetDir = base
+	defer func() { sysClassNetDir = old }()
+
+	for name, want := range map[string]bool{
+		"upTun": true, "unknownTun": true, "downTun": false,
+		"plainIface": false, "noStateTun": false, "absentTun": false,
+	} {
+		got, err := TunExists(name)
+		if err != nil || got != want {
+			t.Fatalf("TunExists(%q) = %v, %v; want %v", name, got, err, want)
+		}
+	}
+}

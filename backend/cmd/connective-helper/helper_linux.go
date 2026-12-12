@@ -17,6 +17,25 @@ import (
 // runCore replaces the helper with the core binary (exact argv, no shell),
 // so signals and exit codes propagate and no extra process lingers.
 func runCore(args []string) error {
+	// --pidfile <path> (before "--") receives this process's PID. The
+	// daemon's tracked child is the sudo wrapper, not the core: sudo
+	// forks instead of exec'ing on most builds, so signalling the
+	// tracked PID (or asking the helper to stop-core it — its cmdline
+	// is `sudo ...`, which the PID-reuse guard rightly refuses) could
+	// leave the real, root-owned core orphaned holding the TUN.
+	// Exec preserves the PID, so writing it here names the core for
+	// the daemon's whole session. Mode 0644: the daemon (unprivileged
+	// user) must read a root-written file; it carries only a PID.
+	var pidfile string
+	rest := args
+	for i := 0; i+1 < len(rest); i++ {
+		if rest[i] == "--pidfile" {
+			pidfile = rest[i+1]
+			rest = append(append([]string{}, rest[:i]...), rest[i+2:]...)
+			break
+		}
+	}
+	args = rest
 	dash := -1
 	for i, a := range args {
 		if a == "--" {
@@ -42,7 +61,21 @@ func runCore(args []string) error {
 	if err != nil {
 		return fmt.Errorf("run-core: %w", err)
 	}
+	if pidfile != "" {
+		if err := os.WriteFile(pidfile, []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+			// Non-fatal to the session, but the daemon then cannot
+			// stop-core precisely; say so loudly.
+			fmt.Fprintf(os.Stderr, "run-core: write pidfile %s: %v\n", pidfile, err)
+		}
+	}
 	armDeathSig()
+	// Close the PR_SET_PDEATHSIG race: if the parent (sudo/daemon)
+	// already died between fork and the prctl, the death signal
+	// will never fire and the core would orphan. A reparent to init
+	// (PID 1) at this instant means exactly that — refuse to exec.
+	if os.Getppid() == 1 {
+		return fmt.Errorf("run-core: parent died during startup, refusing to orphan the core")
+	}
 	return syscall.Exec(bin, argv, os.Environ())
 }
 

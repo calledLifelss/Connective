@@ -977,10 +977,17 @@ func (d *Daemon) stopCore() {
 	if corePid > 0 {
 		d.lastCorePid = corePid
 	}
-	d.ensureCoreGone(pid)
+	// The tracked pid may be only the sudo/PowerShell wrapper (Linux
+	// sudo forks; the helper execs afterwards): the pidfile PID is
+	// the real core. End the REAL core first — its death makes the
+	// wrapper exit on its own. Asking the helper to stop-core the
+	// wrapper PID is refused by its cmdline guard (argv0 is sudo),
+	// and if the wrapper already died that check mistook "wrapper
+	// gone" for "core gone", orphaning a live root core on the TUN.
 	if corePid > 0 && corePid != pid {
 		d.ensureCoreGone(corePid)
 	}
+	d.ensureCoreGone(pid)
 }
 
 // coreStillAlive reports whether the last stopped core survived every
@@ -1002,8 +1009,9 @@ func (d *Daemon) removeCoreConfig() {
 }
 
 // corePidPath is where the elevated helper reports the real core PID
-// (Windows run-core --pidfile). Absent on Linux (Exec keeps PID
-// identity) and in proxy-only mode (no helper involved).
+// (run-core --pidfile, both platforms: on Linux the helper writes its
+// own PID pre-exec, which Exec preserves). Absent in proxy-only mode
+// (no helper involved, the tracked PID is the core itself).
 func (d *Daemon) corePidPath() string {
 	return filepath.Join(d.dataDir, "core.pid")
 }
@@ -1258,6 +1266,15 @@ func (d *Daemon) cleanupApplied() {
 // offer identical guarantees. The caller must hold connMu with the
 // machine in connecting state.
 func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPath, clashSecret string, st settings.Settings) error {
+	// Resolve kill-switch endpoint allows BEFORE the core/TUN starts:
+	// resolving after TUN-up sends the lookups through the very
+	// tunnel (and hijacked DNS) being built, where they can stall,
+	// return tunnel-side answers, or silently yield an empty allow
+	// list that blocks the tunnel's own endpoints.
+	var ksAllows []string
+	if st.KillSwitch {
+		ksAllows = d.resolveKillAllows(targets)
+	}
 	_ = d.machine.Transition(connection.StStartingCore, pick.DisplayName())
 	mgr, clashPort, err := d.startCore(cfgPath, clashSecret)
 	if err != nil {
@@ -1298,7 +1315,7 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 		// Mark before applying so a partial apply (helper fails
 		// mid-way) is still cleaned up by the StError disconnect path.
 		d.setApplied(true, false)
-		if err := d.applyKillSwitch(targets); err != nil {
+		if err := d.applyKillSwitch(ksAllows); err != nil {
 			d.stopCore()
 			d.cleanupApplied()
 			_ = d.machine.Transition(connection.StError, err.Error())
@@ -1353,13 +1370,14 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 // check and the elevated launch.
 func (d *Daemon) elevatedCoreCommand(sb, cfgPath string) (bin string, args []string, stdin io.Reader, via string, err error) {
 	coreArgs := []string{"run-core"}
-	// Windows helper stays parent of the core (no Exec equivalent)
-	// and reports the real core PID here so stopCore can end it via
-	// the helper instead of orphaning it behind the wrapper PID.
-	// Linux helper Execs and needs no pidfile.
-	if platform.IsWindows() {
-		coreArgs = append(coreArgs, "--pidfile", d.corePidPath())
-	}
+	// Both helpers report the real core PID here so stopCore can end
+	// it via the helper instead of orphaning it behind the wrapper
+	// PID. Windows: the helper stays parent of the core (no Exec
+	// equivalent) and writes the child's PID. Linux: the helper
+	// Execs sing-box, so its own PID becomes the core's — written
+	// pre-exec — because the daemon's tracked child is the sudo
+	// wrapper (sudo forks), whose PID names no core at all.
+	coreArgs = append(coreArgs, "--pidfile", d.corePidPath())
 	coreArgs = append(coreArgs, "--", sb, "run", "-c", cfgPath)
 	bin, full, stdin, err := d.helperCommand(coreArgs)
 	if err != nil {
@@ -1368,10 +1386,37 @@ func (d *Daemon) elevatedCoreCommand(sb, cfgPath string) (bin string, args []str
 	return bin, full, stdin, fmt.Sprintf("elevated (%s)", bin), nil
 }
 
+// resolveKillAllows resolves every target's endpoint to ip:port allow
+// keys (both families: an IPv6-only endpoint would otherwise get no
+// allow rule and the kill switch would block the tunnel). Callers run
+// it BEFORE core start/TUN-up (see bringUp). Unresolvable names are
+// skipped with a warning: without an IP there is nothing to allowlist,
+// and failing closed (no rule) is safer than failing open; the TUN
+// egress allow still carries the connection itself.
+func (d *Daemon) resolveKillAllows(targets []*servers.Server) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range targets {
+		ips, err := net.LookupIP(s.Address)
+		if err != nil || len(ips) == 0 {
+			d.log.Warn("killswitch: cannot resolve %q, no allow rule", s.Address)
+			continue
+		}
+		for _, ip := range ips {
+			key := ip.String() + ":" + fmt.Sprint(s.Port)
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, key)
+			}
+		}
+	}
+	return out
+}
+
 // applyKillSwitch enforces egress lockdown: only the tunnel device,
 // loopback/LAN/established flows and the VPN server endpoints may pass.
-func (d *Daemon) applyKillSwitch(targets []*servers.Server) error {
-	seen := map[string]bool{}
+// allows are pre-resolved by resolveKillAllows before TUN-up.
+func (d *Daemon) applyKillSwitch(allows []string) error {
 	// --state snapshots/restores the previous firewall policy. The
 	// Linux helper accepts and ignores it (nft needs no snapshot);
 	// Windows requires it.
@@ -1379,25 +1424,8 @@ func (d *Daemon) applyKillSwitch(targets []*servers.Server) error {
 		"--tun", "connective0",
 		"--state", filepath.Join(d.dataDir, "killswitch.state"),
 	}
-	for _, s := range targets {
-		ips, err := net.LookupIP(s.Address)
-		if err != nil || len(ips) == 0 {
-			// Unresolvable names are skipped: without an IP there is
-			// nothing to allowlist, and failing closed (no rule) is
-			// safer than failing open. The connection itself still
-			// works because established + TUN traffic is allowed.
-			d.log.Warn("killswitch: cannot resolve %q, no allow rule", s.Address)
-			continue
-		}
-		for _, ip := range ips {
-			// Both families: an IPv6-only endpoint would otherwise get
-			// no allow rule and the kill switch would block the tunnel.
-			key := ip.String() + ":" + fmt.Sprint(s.Port)
-			if !seen[key] {
-				seen[key] = true
-				args = append(args, "--allow", key)
-			}
-		}
+	for _, a := range allows {
+		args = append(args, "--allow", a)
 	}
 	return d.runHelper(append([]string{"killswitch-on"}, args...)...)
 }
