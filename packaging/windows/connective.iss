@@ -94,6 +94,33 @@ Type: files; Name: "{app}\previous.txt"
 const
   DataDirName = 'Connective';
 
+{ Numeric segment Idx (1-based) of a dotted version core; 0 when
+  the version has fewer segments. Top-level helper (no nested
+  routines — Pascal Script support for them is not guaranteed). }
+function VersionSegment(S: String; Idx: Integer): Integer;
+var
+  I, Count, StartPos: Integer;
+  Seg: String;
+begin
+  Result := 0;
+  Count := 1;
+  StartPos := 1;
+  Seg := '';
+  for I := 1 to Length(S) do
+  begin
+    if S[I] = '.' then
+    begin
+      if Count = Idx then
+        Seg := Copy(S, StartPos, I - StartPos);
+      Count := Count + 1;
+      StartPos := I + 1;
+    end;
+  end;
+  if (Seg = '') and (Count = Idx) then
+    Seg := Copy(S, StartPos, Length(S) - StartPos + 1);
+  Result := StrToIntDef(Trim(Seg), 0);
+end;
+
 { Compare dotted versions with an optional -suffix, segment-wise
   on the numeric core; a bare release outranks its suffixed builds
   (6.0.4 > 6.0.4-beta.1, and a suffixed core-equal never beats a
@@ -102,37 +129,6 @@ function CompareVersions(A, B: String): Integer;
 var
   AI, BI, N, I, AV, BV: Integer;
   ACore, BCore, ASuf, BSuf: String;
-  function CorePart(S: String; Idx: Integer): Integer;
-  var
-    P: Integer;
-  begin
-    Result := 0;
-    while Idx > 0 do
-    begin
-      P := Pos('.', S);
-      if P = 0 then
-      begin
-        Result := StrToIntDef(S, 0);
-        S := '';
-        Idx := 0;
-      end
-      else
-      begin
-        if Idx = 1 then
-        begin
-          Result := StrToIntDef(Copy(S, 1, P - 1), 0);
-          S := '';
-          Idx := 0;
-        end
-        else
-        begin
-          S := Copy(S, P + 1, Length(S));
-          Idx := Idx - 1;
-          if S = '' then Idx := 0;
-        end;
-      end;
-    end;
-  end;
 begin
   A := Trim(A); B := Trim(B);
   if (Length(A) > 0) and (A[1] = 'v') then A := Copy(A, 2, Length(A));
@@ -147,8 +143,8 @@ begin
   I := 1;
   while I <= N do
   begin
-    AV := CorePart(ACore, I);
-    BV := CorePart(BCore, I);
+    AV := VersionSegment(ACore, I);
+    BV := VersionSegment(BCore, I);
     if AV <> BV then
     begin
       if AV > BV then Result := 1 else Result := -1;
