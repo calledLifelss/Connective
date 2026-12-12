@@ -129,6 +129,10 @@ type Daemon struct {
 	// atomic single-instance guard (the pidfile+dial probe remains
 	// as the fallback for daemons started before locking existed).
 	instanceLock *os.File
+
+	// settingsWriteMu serializes settings read-modify-write cycles
+	// (see hUpdateSettings).
+	settingsWriteMu sync.Mutex
 }
 
 func main() {
@@ -2295,6 +2299,12 @@ func (d *Daemon) hGetSettings(p json.RawMessage) (any, error) {
 }
 
 func (d *Daemon) hUpdateSettings(p json.RawMessage) (any, error) {
+	// Serialize the whole read-modify-write-save cycle: concurrent
+	// partial updates built on the same base used to lose writes
+	// (second overwrote first), and a save failure left the new
+	// values applied in memory despite the caller seeing an error.
+	d.settingsWriteMu.Lock()
+	defer d.settingsWriteMu.Unlock()
 	// Partial update: start from the current settings so fields absent
 	// from the request keep their existing values.
 	d.mu.Lock()
@@ -2319,13 +2329,15 @@ func (d *Daemon) hUpdateSettings(p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	s.Validate()
+	// Persist BEFORE applying: a failed save must leave the live
+	// settings untouched (callers see the error and retry).
+	if err := d.store.Save(persistence.DocSettings, &s); err != nil {
+		return nil, err
+	}
 	d.mu.Lock()
 	oldCore, oldHelper := d.settings.CorePath, d.settings.HelperPath
 	d.settings = s
 	d.mu.Unlock()
-	if err := d.store.Save(persistence.DocSettings, &s); err != nil {
-		return nil, err
-	}
 	// The cached session password is a deputy for whatever binary the
 	// settings name: changing corePath/helperPath (from any IPC client)
 	// must drop it, forcing a fresh user unlock before any elevated
@@ -2727,25 +2739,30 @@ func (d *Daemon) hEditSubscription(p json.RawMessage) (any, error) {
 	d.mu.Lock()
 	for _, s := range d.subs {
 		if s.ID == req.ID {
+			// Validate a candidate copy BEFORE mutating the live
+			// record: the old order wrote s.URL first, so a
+			// rejected edit still replaced the stored URL.
+			cand := *s
 			if req.Name != "" {
-				s.Name = req.Name
+				cand.Name = req.Name
 			}
 			if req.URL != "" {
-				s.URL = req.URL
-				if err := subscriptions.Validate(s); err != nil {
-					d.mu.Unlock()
-					return nil, err
-				}
+				cand.URL = req.URL
 			}
 			if req.Enabled != nil {
-				s.Enabled = *req.Enabled
+				cand.Enabled = *req.Enabled
 			}
 			if req.UpdateInterval >= 0 {
-				s.UpdateInterval = time.Duration(req.UpdateInterval) * time.Minute
+				cand.UpdateInterval = time.Duration(req.UpdateInterval) * time.Minute
 			}
 			if req.UserAgent != "" {
-				s.UserAgent = req.UserAgent
+				cand.UserAgent = req.UserAgent
 			}
+			if err := subscriptions.Validate(&cand); err != nil {
+				d.mu.Unlock()
+				return nil, err
+			}
+			*s = cand
 			d.persistServers()
 			d.mu.Unlock()
 			d.broadcastSubs()
@@ -2789,6 +2806,18 @@ func (d *Daemon) hRemoveSubscription(p json.RawMessage) (any, error) {
 		d.mu.Unlock()
 		return nil, fmt.Errorf("subscription %q not found", req.ID)
 	}
+	// Never delete the server the live tunnel is using (the tunnel
+	// would keep running on a vanished record), and never leave
+	// the manual selection pointing at a deleted server.
+	activeID := d.machine.ServerID()
+	if d.machine.Connected() {
+		for _, s := range d.serverList {
+			if s.SubscriptionID == req.ID && s.ID == activeID {
+				d.mu.Unlock()
+				return nil, fmt.Errorf("subscription contains the connected server; disconnect first")
+			}
+		}
+	}
 	var subs []*subscriptions.Subscription
 	for _, s := range d.subs {
 		if s.ID != req.ID {
@@ -2802,6 +2831,19 @@ func (d *Daemon) hRemoveSubscription(p json.RawMessage) (any, error) {
 		}
 	}
 	d.subs, d.serverList = subs, list
+	if d.sel.ServerID != "" {
+		kept := false
+		for _, s := range list {
+			if s.ID == d.sel.ServerID {
+				kept = true
+				break
+			}
+		}
+		if !kept {
+			d.sel = selection{Auto: true}
+			d.settings.AutoMode = true
+		}
+	}
 	d.persistServers()
 	d.mu.Unlock()
 	d.broadcastServers()

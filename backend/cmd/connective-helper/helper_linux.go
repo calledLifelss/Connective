@@ -155,22 +155,29 @@ func killswitch(on bool, args []string) error {
 		"add rule inet connective output udp dport 546 accept", // DHCPv6 client
 		"add rule inet connective output reject",
 	)
+	// Forwarded traffic (containers/VMs NATed through this host)
+	// traverses the forward hook, NOT output — an output-only
+	// lockdown let it egress directly on the physical interface.
+	// Reject forward traffic that touches neither side of the TUN;
+	// tun↔bridge flows (into the tunnel and container replies)
+	// pass. The table is rebuilt (delete+create) inside the same
+	// single nft transaction, so the previous lockdown stays in
+	// force until the new one commits — no fail-open window.
+	rules = append(rules,
+		fmt.Sprintf("add rule inet connective forward iifname != \"%s\" oifname != \"%s\" reject", tun, tun),
+	)
 	// Atomic apply: one `nft -f` file is one transaction. On re-apply
-	// (table+chain exist) flush and rebuild the rules in that single
-	// transaction — the previous ruleset stays in force until the new
-	// one commits, so there is no fail-open window and a failed apply
-	// leaves the old lockdown intact. First apply creates table+chain
-	// in its own single transaction.
+	// (table exists) delete+recreate inside that single transaction.
 	tableExists := exec.Command(nft, "list", "table", "inet", "connective").Run() == nil
 	var script []string
 	if tableExists {
-		script = append(script, "flush table inet connective")
-	} else {
-		script = append(script,
-			"add table inet connective",
-			"add chain inet connective output { type filter hook output priority 0; policy accept; }",
-		)
+		script = append(script, "delete table inet connective")
 	}
+	script = append(script,
+		"add table inet connective",
+		"add chain inet connective output { type filter hook output priority 0; policy accept; }",
+		"add chain inet connective forward { type filter hook forward priority 0; policy accept; }",
+	)
 	script = append(script, rules...)
 	cmd := exec.Command(nft, "-f", "-")
 	cmd.Stdin = strings.NewReader(strings.Join(script, "\n") + "\n")

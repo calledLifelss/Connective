@@ -211,7 +211,19 @@ func (s *Server) Close() error {
 		c.net.Close()
 	}
 	s.mu.Unlock()
-	s.wg.Wait()
+	// Bounded wait: a handler goroutine stuck in a long operation
+	// (connect/refresh ignoring teardown) must not hang Close —
+	// and with it daemon shutdown — forever. Process exit reaps
+	// any stragglers.
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
 	return err
 }
 
@@ -243,11 +255,33 @@ type conn struct {
 	// only after the last response was queued (never send-on-closed).
 	done chan struct{}
 	wg   sync.WaitGroup
+	// sem bounds concurrently running handlers on this connection
+	// (a flooding client previously spawned unbounded goroutines).
+	sem chan struct{}
+}
+
+// maxHandlersPerConn bounds in-flight handler goroutines per client.
+const maxHandlersPerConn = 64
+
+// enqueue queues m for the writer without ever stalling the read
+// loop indefinitely: direct sends used to block the loop (and
+// thus all later requests on the connection) behind a full buffer
+// and a slow/dead writer. On timeout the connection is dropped.
+func (c *conn) enqueue(m Message) bool {
+	select {
+	case c.send <- m:
+		return true
+	case <-c.done:
+		return false
+	case <-time.After(5 * time.Second):
+		c.net.Close()
+		return false
+	}
 }
 
 func (s *Server) serveConn(nc net.Conn) {
 	defer s.wg.Done()
-	c := &conn{net: nc, send: make(chan Message, 256), done: make(chan struct{})}
+	c := &conn{net: nc, send: make(chan Message, 256), done: make(chan struct{}), sem: make(chan struct{}, maxHandlersPerConn)}
 	s.mu.Lock()
 	// Multiple clients may be attached at once (the UI plus a short-lived
 	// probe/driver). Superseding the existing client here was load-bearing
@@ -293,19 +327,33 @@ func (s *Server) serveConn(nc net.Conn) {
 	for sc.Scan() {
 		var req Message
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
-			c.send <- Message{V: Version, ID: req.ID, Error: "bad frame"}
+			if !c.enqueue(Message{V: Version, ID: req.ID, Error: "bad frame"}) {
+				return
+			}
 			continue
 		}
 		if req.V != Version {
-			c.send <- Message{V: Version, ID: req.ID, Error: fmt.Sprintf("ipc version mismatch: got %q want %q", req.V, Version)}
+			if !c.enqueue(Message{V: Version, ID: req.ID, Error: fmt.Sprintf("ipc version mismatch: got %q want %q", req.V, Version)}) {
+				return
+			}
 			continue
 		}
 		s.mu.Lock()
 		h := s.handlers[req.Type]
 		s.mu.Unlock()
 		if h == nil {
-			c.send <- Message{V: Version, ID: req.ID, Type: req.Type, Error: "unknown method " + req.Type}
+			if !c.enqueue(Message{V: Version, ID: req.ID, Type: req.Type, Error: "unknown method " + req.Type}) {
+				return
+			}
 			continue
+		}
+		// Bound concurrent handlers per connection (sem acquire
+		// blocks the read loop only under saturation — intended
+		// backpressure, and the writer keeps draining meanwhile).
+		select {
+		case c.sem <- struct{}{}:
+		case <-c.done:
+			return
 		}
 		// Slow handlers must not stall the read loop: ping/state.get
 		// arriving during a connect or subscription refresh are
@@ -317,6 +365,7 @@ func (s *Server) serveConn(nc net.Conn) {
 		c.wg.Add(1)
 		go func(req Message, h Handler) {
 			defer c.wg.Done()
+			defer func() { <-c.sem }()
 			out, err := h(req.Payload)
 			resp := Message{V: Version, ID: req.ID, Type: req.Type}
 			if err != nil {

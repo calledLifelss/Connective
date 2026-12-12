@@ -54,4 +54,24 @@ func TestWindowsProxyApplyRestore(t *testing.T) {
 	if !strings.Contains(seen, "ProxyEnable") || !strings.Contains(seen, "/d 127.0.0.1:10808") {
 		t.Fatalf("proxy not programmed:\n%s", seen)
 	}
+	// A second Restore must be a no-op: the stale snapshot is gone,
+	// so it can never overwrite proxy changes made after our restore.
+	callsBefore := len(fake.Calls)
+	if err := mgr.Restore(); err != nil {
+		t.Fatalf("second restore: %v", err)
+	}
+	if len(fake.Calls) != callsBefore {
+		t.Fatalf("second restore touched the registry: %v", fake.Calls[callsBefore:])
+	}
+}
+
+func TestWindowsProxyRestoreWithoutApplyIsNoOp(t *testing.T) {
+	fake := &platform.FakeRunner{}
+	mgr := &WindowsManager{runner: fake}
+	if err := mgr.Restore(); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if len(fake.Calls) != 0 {
+		t.Fatalf("restore-without-apply must not touch the registry (user values deleted otherwise): %v", fake.Calls)
+	}
 }

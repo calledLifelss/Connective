@@ -16,13 +16,20 @@ const DefaultOutbound = "blockinbound,allowoutbound"
 
 // LAN cidrs + loopback always allowed under lockdown (mirrors the
 // Linux nftables model: established, lo, LAN, DHCP, TUN, endpoints).
+// Keep this set in sync with helper_linux.go's output allows:
+// 169.254.0.0/16 (link-local), 100.64.0.0/10 (CGNAT/overlay),
+// 224.0.0.0/4 (multicast), fc00::/7 (ULA) and ff00::/8 (v6
+// multicast) were missing here and silently broke those flows
+// under the Windows kill switch while Linux allowed them.
 // No "::1" entry: netsh advfirewall rejects loopback remoteip in
 // every form (bare, /128, quoted, expanded — verified on Win10 VM),
 // while other IPv6 forms (fe80::/10, fd00::/8) are accepted. Windows
 // Firewall does not filter loopback traffic, so no rule is needed.
 var lanCIDRs = []string{
 	"127.0.0.0/8",
-	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10",
+	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+	"169.254.0.0/16", "100.64.0.0/10", "224.0.0.0/4",
+	"fe80::/10", "fc00::/7", "ff00::/8",
 }
 
 // AllowRule describes one owned allow rule (netsh argv form).
@@ -42,6 +49,8 @@ func BuildAllowRules(allows []string) ([]AllowRule, error) {
 		out = append(out, AllowRule{Name: "Allow " + cidr, Remote: cidr})
 	}
 	out = append(out, AllowRule{Name: "Allow DHCP", Remote: "255.255.255.255", Proto: "UDP", Port: "67"})
+	// DHCPv6 client (ff02::1 solicitation, UDP 546) — parity with Linux.
+	out = append(out, AllowRule{Name: "Allow DHCPv6", Remote: "ff02::1", Proto: "UDP", Port: "546"})
 	for _, a := range allows {
 		ip, port, ok := SplitIPPort(a)
 		if !ok {

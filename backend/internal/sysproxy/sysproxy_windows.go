@@ -96,6 +96,15 @@ func (m *WindowsManager) Apply(c Config) error {
 // Restore implements Manager: writes back the snapshot (deleting keys
 // we created when nothing was there before).
 func (m *WindowsManager) Restore() error {
+	// Never-applied (or already restored): touching the registry
+	// would DELETE the user's own proxy values (empty snapshot) or
+	// resurrect a stale snapshot over changes made after our
+	// restore. Both happened on disconnect-after-disconnect paths.
+	if !m.active && len(m.prev) == 0 {
+		return nil
+	}
+	m.active = false
+	defer func() { m.prev = map[string]string{} }()
 	for _, v := range []string{valEnable, valServer, valOverride} {
 		prev, had := m.prev[v]
 		typ := "REG_SZ"
