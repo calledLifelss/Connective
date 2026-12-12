@@ -172,6 +172,27 @@ class AndroidBridge extends BackendClient {
   /// exit — backgrounding or activity recreation never disconnects.
   Future<void> closeApp() => _methods.invokeMethod('app.close');
 
+  /// App-private files directory (absolute path) — where the update
+  /// downloader stages APKs under `updates/`.
+  Future<String> appFilesDir() async {
+    final out = await _methods.invokeMethod<String>('update.filesDir');
+    return out ?? '';
+  }
+
+  /// Open an https URL in the system browser (release page fallback
+  /// when a release carries no APK asset yet).
+  Future<void> openUrl(String url) =>
+      _methods.invokeMethod('system.openUrl', {'url': url});
+
+  /// Hand a downloaded APK to the system installer. Returns true when
+  /// the installer UI was launched; false when the user must first
+  /// grant "install unknown apps" (system settings opened instead).
+  Future<bool> installApk(String path) async {
+    final out =
+        await _methods.invokeMethod<bool>('update.installApk', {'path': path});
+    return out ?? false;
+  }
+
   // --- Debug-prototype helpers ---
 
   /// Build/runtime identification (engine meta + package + device).

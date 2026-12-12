@@ -9,17 +9,17 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'models/connection_state.dart';
+import 'android_new/screens/dashboard_screen.dart';
+import 'android_new/screens/settings_screen.dart';
+import 'android_new/screens/updates_screen.dart';
 import 'pages/android_debug_page.dart';
-import 'pages/android_home_page.dart';
-import 'pages/android_servers_page.dart';
-import 'pages/android_settings_page.dart';
 import 'pages/dashboard_page.dart';
-import 'pages/logs_page.dart' as legacy_logs;
 import 'pages/routing_page.dart';
 import 'pages/settings_page.dart';
 import 'stitch/live_state.dart';
 import 'stitch/pages/logs_page.dart' as stitch_logs;
 import 'services/android_bridge.dart';
+import 'services/android_update_service.dart';
 import 'services/backend_launcher.dart';
 import 'services/debug_log_store.dart';
 import 'services/notifier.dart';
@@ -840,11 +840,13 @@ class _AuthDialogState extends State<_AuthDialog> {
 /// Flat, compact left navigation: a brand block, four 36px rows and a
 /// pinned session status. No gradients, glows or section labels.
 
-/// Android shell: phone-first bottom navigation (no sidebar, no tray,
-/// no window controls). Backgrounding the activity or recreating it
-/// never disconnects the VPN — the VpnService owns the session. The
-/// overflow "Close app" action is the explicit full-close path: it
-/// disconnects the VPN, stops the service, and removes the task.
+/// Android shell: the new Stitch screens (Dashboard / Settings /
+/// Updates) under a route-based Navigator mirroring their HTML links —
+/// no bottom bar, each screen carries its own header. Backgrounding
+/// the activity or recreating it never disconnects the VPN — the
+/// VpnService owns the session. The explicit full-close path lives
+/// in Updates → Maintenance → Close app: it disconnects the VPN,
+/// stops the service, and removes the task.
 class ConnectiveAndroidApp extends StatefulWidget {
   final AppStore store;
   final AndroidBridge bridge;
@@ -862,7 +864,9 @@ class ConnectiveAndroidApp extends StatefulWidget {
 
 class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
     with WidgetsBindingObserver {
-  int _index = 0;
+  late final AndroidUpdateService _updates =
+      AndroidUpdateService(bridge: widget.bridge);
+  Timer? _hourlyUpdateTimer;
 
   // This State sits ABOVE the MaterialApp it builds, so
   // Navigator.of(context) finds no Navigator ancestor and the
@@ -874,10 +878,25 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_updates.loadPrefs());
+    unawaited(_maybeAutoSyncSubs());
+    // Hourly background update checks while the process lives (the
+    // service itself enforces the auto-check toggle + stale bound).
+    _hourlyUpdateTimer = Timer.periodic(const Duration(hours: 1), (_) {
+      if (_updates.autoCheck) _updates.check();
+    });
+  }
+
+  Future<void> _maybeAutoSyncSubs() async {
+    if (!await _updates.autoSyncDue()) return;
+    unawaited(widget.store.updateSubscriptions());
+    await _updates.stampAutoSync();
   }
 
   @override
   void dispose() {
+    _hourlyUpdateTimer?.cancel();
+    _updates.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -938,40 +957,6 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      AndroidHomePage(
-        store: widget.store,
-        bridge: widget.bridge,
-        debug: widget.debug,
-        onOpenServers: () => setState(() => _index = 1),
-        onOpenSubscriptions: () => setState(() => _index = 2),
-      ),
-      AndroidServersPage(store: widget.store),
-      AndroidSubscriptionsPage(store: widget.store),
-      AndroidSettingsPage(store: widget.store, bridge: widget.bridge),
-      legacy_logs.LogsPage(store: widget.store, showTitle: false),
-    ];
-    const labels = [
-      'Home',
-      'Servers',
-      'Subs',
-      'Settings',
-      'Logs',
-    ];
-    const icons = [
-      Icons.home_outlined,
-      Icons.dns_outlined,
-      Icons.subscriptions_outlined,
-      Icons.settings_outlined,
-      Icons.terminal_outlined,
-    ];
-    const activeIcons = [
-      Icons.home_rounded,
-      Icons.dns_rounded,
-      Icons.subscriptions_rounded,
-      Icons.settings_rounded,
-      Icons.terminal_rounded,
-    ];
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: 'Connective',
@@ -986,194 +971,41 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: Scaffold(
-        appBar: AppBar(
-          title: Text(labels[_index]),
-          actions: [
-            // No build-flavor chip here: the Session Logs screen
-            // header already shows version/flavor/commit. Keep the
-            // bar to the session-logs entry, status dot and overflow.
-            IconButton(
-              tooltip: 'Session logs',
-              icon: const Icon(Icons.receipt_long_outlined),
-              onPressed: _openSessionLogs,
-            ),
-            ListenableBuilder(
-              listenable: widget.store,
-              builder: (context, _) {
-                final t = ConnectiveTheme.of(context);
-                final s = widget.store.connectionState;
-                final connected = ConnectionStates.isConnected(s);
-                final busy = ConnectionStates.isBusy(s);
-                final dot = connected
-                    ? (s == ConnectionStates.degraded ? t.warning : t.success)
-                    : (s == ConnectionStates.error
-                        ? t.danger
-                        : (busy ? t.warning : t.textSecondary));
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: ConnectiveTheme.dotSize,
-                      height: ConnectiveTheme.dotSize,
-                      decoration:
-                          BoxDecoration(color: dot, shape: BoxShape.circle),
-                    ),
-                    const SizedBox(width: ConnectiveTheme.s4),
-                    PopupMenuButton<String>(
-                      tooltip: 'More',
-                      icon: const Icon(Icons.more_horiz),
-                      onSelected: (v) {
-                        if (v == 'close') _closeApp();
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem<String>(
-                          value: 'close',
-                          child: Text('Close app (disconnects VPN)'),
-                        ),
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(width: ConnectiveTheme.s4),
-          ],
-        ),
-        body: SafeArea(
-          top: false,
-          bottom: false,
-          child: IndexedStack(index: _index, children: pages),
-        ),
-        bottomNavigationBar: _AndroidBottomNav(
-          index: _index,
-          labels: labels,
-          icons: icons,
-          activeIcons: activeIcons,
-          onSelect: (i) {
-            setState(() => _index = i);
-            if (i == 4) widget.store.refreshLogs();
-          },
-        ),
-      ),
-    );
-  }
-}
-
-/// Phone bottom navigation: surface bar with a hairline top border, a
-/// surfaceMuted indicator pill for the active item, primary text for the
-/// active icon/label, secondary for the rest. Accent is deliberately absent.
-class _AndroidBottomNav extends StatelessWidget {
-  final int index;
-  final List<String> labels;
-  final List<IconData> icons;
-  final List<IconData> activeIcons;
-  final ValueChanged<int> onSelect;
-
-  const _AndroidBottomNav({
-    required this.index,
-    required this.labels,
-    required this.icons,
-    required this.activeIcons,
-    required this.onSelect,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: t.surface,
-        border: Border(
-          top: BorderSide(
-            color: t.hairline,
-            width: ConnectiveTheme.borderWidth,
-          ),
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: ConnectiveTheme.navBarHeight,
-          child: Row(
-            children: [
-              for (var i = 0; i < labels.length; i++)
-                Expanded(
-                  child: _AndroidNavItem(
-                    label: labels[i],
-                    icon: i == index ? activeIcons[i] : icons[i],
-                    selected: i == index,
-                    onTap: () => onSelect(i),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AndroidNavItem extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _AndroidNavItem({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ConnectiveTheme.of(context);
-    final foreground = selected ? t.textPrimary : t.textSecondary;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Center(
-          child: AnimatedContainer(
-            duration: ConnectiveMotion.dur(context, ConnectiveMotion.fast),
-            curve: ConnectiveMotion.standard,
-            margin: const EdgeInsets.symmetric(
-              horizontal: ConnectiveTheme.s8,
-              vertical: ConnectiveTheme.s4,
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: ConnectiveTheme.s12,
-              vertical: ConnectiveTheme.s4,
-            ),
-            decoration: BoxDecoration(
-              color: selected ? t.surfaceMuted : ConnectiveTheme.transparent,
-              borderRadius: BorderRadius.circular(ConnectiveTheme.radiusPill),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon,
-                    size: ConnectiveTheme.navIconSize, color: foreground),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.caption.copyWith(
-                    fontSize: ConnectiveTheme.navLabelSize,
-                    color: foreground,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      initialRoute: '/',
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case '/settings':
+            return MaterialPageRoute(
+              builder: (_) => SettingsScreen(
+                store: widget.store,
+                bridge: widget.bridge,
+                updateService: _updates,
+                onOpenSessionLogs: _openSessionLogs,
+              ),
+              settings: settings,
+            );
+          case '/updates':
+            return MaterialPageRoute(
+              builder: (_) => UpdatesScreen(
+                store: widget.store,
+                bridge: widget.bridge,
+                updateService: _updates,
+                onCloseApp: _closeApp,
+                openedFromSettings: settings.arguments == true,
+              ),
+              settings: settings,
+            );
+          case '/':
+          default:
+            return MaterialPageRoute(
+              builder: (_) => DashboardScreen(
+                store: widget.store,
+                bridge: widget.bridge,
+              ),
+              settings: settings,
+            );
+        }
+      },
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:connective/pages/logs_page.dart';
+import 'package:connective/android_new/screens/settings_screen.dart';
+import 'package:connective/services/android_bridge.dart';
 import 'package:connective/services/backend_client.dart';
 import 'package:connective/state/app_store.dart';
 import 'package:connective/theme/connective_theme.dart';
@@ -90,7 +91,7 @@ void main() {
     ]);
   });
 
-  testWidgets('Logs page refreshes on open and shows backend entries',
+  testWidgets('Settings logs refresh on open and show backend entries',
       (tester) async {
     final fake = _FakeLogClient()
       ..serverLogs = [_entry('backend-history-line', 1)];
@@ -98,19 +99,23 @@ void main() {
     store.client = fake;
     addTearDown(store.dispose);
 
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 2400);
+    addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(
       MaterialApp(
         theme: ConnectiveTheme.buildLightTheme(),
         darkTheme: ConnectiveTheme.buildDarkTheme(),
-        home: Scaffold(body: LogsPage(store: store)),
+        home: SettingsScreen(store: store, bridge: AndroidBridge()),
       ),
     );
     await tester.pump();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
 
     expect(fake.logsGetCalls, greaterThanOrEqualTo(1),
-        reason: 'opening Logs must re-pull instead of showing the '
-            'stale boot snapshot');
+        reason: 'opening Settings must re-pull logs instead of showing '
+            'the stale boot snapshot');
     expect(find.textContaining('backend-history-line'), findsOneWidget);
   });
 }

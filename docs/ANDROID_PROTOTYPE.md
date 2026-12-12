@@ -94,10 +94,22 @@ state machine in Kotlin/Dart), `tester` (TCP + bounded concurrency),
   (channels, consent, full-close). No boot receiver.
 - Flutter: `AndroidBridge` (channels, same budgets as socket IPC),
   `BackendClient` abstraction (`AppStore.client` is now the interface;
-  desktop still injects `DaemonClient`), platform-aware `main.dart`,
-  phone layout (bottom nav: Home/Servers/Subs/Settings/Logs reusing
-  shared components), Android-filtered settings page (no updater,
-  paths, autostart, mixed port, theme).
+  desktop still injects `DaemonClient`), platform-aware `main.dart`.
+  The phone UI is the Stitch port in `lib/android_new/` (Dashboard
+  with robot dial + merged subscription/server panel, Settings with
+  routing/DNS/kill-switch/split/MTU/logs, Updates) under a
+  route-based Navigator (`/` → `/settings` → `/updates`, no bottom
+  bar); every control is wired to `AppStore`/the bridge. Session
+  Logs (debug page) and the explicit Close-app path stay reachable
+  from Settings/Updates. The pre-port Android pages were removed.
+- Updates (Android): `AndroidUpdateService` checks GitHub Releases
+  anonymously (stable = latest, beta = newest incl. prereleases),
+  hourly in the background while the process lives plus on demand,
+  and installs a release's `.apk` asset via the system installer
+  (Kotlin `update.installApk` + FileProvider). Releases don't carry
+  an APK asset yet, so today the Update button opens the release
+  page instead — publishing a signed APK asset is the remaining
+  pipeline step (needs a release keystore decision).
 
 ## Honest limitations (prototype)
 
@@ -115,8 +127,10 @@ state machine in Kotlin/Dart), `tester` (TCP + bounded concurrency),
 - **Stats/health**: foreground UI polls `stats.get` (2 s, real clash
   deltas); background cadence is the engine health interval (default
   30 s, probe + failover). No 1 Hz background polling.
-- **No updater, no sysproxy, no tray, no desktop window/login
-  integration** — hidden, not stubbed. Unknown engine methods error.
+- **No sysproxy, no tray, no desktop window/login integration** —
+  hidden, not stubbed. Unknown engine methods error. (Updates are
+  the Dart-side GitHub check above, not the desktop signed-manifest
+  flow; there is no APK asset in releases yet.)
 
 ## Build
 

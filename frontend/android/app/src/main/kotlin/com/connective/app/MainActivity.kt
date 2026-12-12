@@ -2,6 +2,7 @@ package com.connective.app
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -183,6 +184,36 @@ class MainActivity : FlutterActivity() {
                         DebugLog.i("Kotlin", "app.close requested (explicit full close)")
                         closeApp()
                         result.success(true)
+                    }
+                    "update.filesDir" -> {
+                        result.success(filesDir.absolutePath)
+                    }
+                    "system.openUrl" -> {
+                        val url = call.argument<String>("url")
+                        try {
+                            if (url == null || !url.startsWith("https://")) {
+                                result.error("BAD_URL", "only https URLs are opened", null)
+                            } else {
+                                startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                                result.success(true)
+                            }
+                        } catch (e: Exception) {
+                            DebugLog.e("Kotlin", "system.openUrl FAILED err=${e.message}", e)
+                            result.error("OPEN_URL", e.message, null)
+                        }
+                    }
+                    "update.installApk" -> {
+                        val path = call.argument<String>("path")
+                        try {
+                            val opened = installApk(path)
+                            result.success(opened)
+                        } catch (e: Exception) {
+                            DebugLog.e("Kotlin", "update.installApk FAILED err=${e.message}", e)
+                            result.error("INSTALL_APK", e.message, null)
+                        }
                     }
                     "debug.info" -> {
                         result.success(debugInfo())
@@ -409,6 +440,38 @@ class MainActivity : FlutterActivity() {
             DebugLog.w("Kotlin", "icon encode FAILED err=${e.message}")
             null
         }
+    }
+
+    /** Hand a downloaded APK (staged under filesDir/updates/) to the
+     * system installer. Without the "install unknown apps" grant
+     * (API 26+) the settings screen is opened instead and false is
+     * returned so the UI can tell the user to allow it and retry. */
+    private fun installApk(path: String?): Boolean {
+        if (path.isNullOrEmpty()) return false
+        val file = java.io.File(path)
+        if (!file.exists()) return false
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            DebugLog.w("Kotlin", "update.installApk: install permission missing, opening settings")
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            return false
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            this,
+            "$packageName.fileprovider",
+            file,
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
+        DebugLog.i("Kotlin", "update.installApk: installer launched for ${file.name}")
+        return true
     }
 
     /** Explicit full-close path (the ONLY exit that tears down the

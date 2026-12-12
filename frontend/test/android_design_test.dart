@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:connective/models/server.dart';
 import 'package:connective/models/stats.dart';
-import 'package:connective/pages/android_home_page.dart';
-import 'package:connective/pages/android_servers_page.dart';
-import 'package:connective/pages/android_settings_page.dart';
+import 'package:connective/android_new/screens/dashboard_screen.dart';
+import 'package:connective/android_new/screens/settings_screen.dart';
+import 'package:connective/android_new/widgets/vpn_robot.dart';
 import 'package:connective/services/android_bridge.dart';
 import 'package:connective/services/backend_client.dart';
 import 'package:connective/services/debug_log_store.dart';
@@ -14,6 +14,8 @@ import 'package:connective/theme/connective_theme.dart';
 import 'package:connective/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Deterministic Android UI coverage. No daemon or network is needed: the
 /// store is seeded through its normal event pipeline and the transport is a
@@ -32,9 +34,12 @@ class _FakeClient extends BackendClient {
   @override
   Future<void> dispose() async => _events.close();
 
+  final methods = <String>[];
+
   @override
   Future<dynamic> call(String method,
       [Map<String, dynamic>? payload]) async {
+    methods.add(method);
     if (method == 'settings.update' && payload != null) return payload;
     return null;
   }
@@ -53,6 +58,17 @@ class _FakeBridge extends AndroidBridge {
   @override
   Future<void> openVpnSettings() async {}
 
+  @override
+  Future<Map<String, dynamic>> debugInfo() async => {
+        'versionName': '6.0.4',
+        'flavor': 'debug',
+        'gitCommit': 'test',
+        'androidApi': 34,
+        'abi': 'arm64-v8a',
+        'libboxVersion': '1.14.1',
+        'vpnPrepared': true,
+        'engine': {'goVersion': 'go1.26', 'singBox': '1.14.1'},
+      };
   @override
   Future<List<Map<String, dynamic>>> installedApps() async => [
         {'packageName': 'org.mozilla.firefox', 'label': 'Firefox'},
@@ -198,132 +214,118 @@ Widget _pageWrap(Widget child) => MaterialApp(
     );
 
 void main() {
-  testWidgets('Home resolves AUTO, empty, manual and connected headlines',
-      (tester) async {
+  setUpAll(() {
+    // Ported screens use google_fonts; tests must never fetch.
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
+
+  testWidgets('Dashboard headline, empty state and dial tap', (tester) async {
     final bridge = _FakeBridge();
     final store = _seededStore();
-    final debug = DebugLogStore(bridge: bridge, store: store);
+    final fake = store.client as _FakeClient;
 
-    Future<void> pumpHome() async {
-      await tester.pumpWidget(_pageWrap(AndroidHomePage(
-        store: store,
-        bridge: bridge,
-        debug: debug,
-        onOpenServers: () {},
-        onOpenSubscriptions: () {},
-      )));
+    Future<void> pumpDash() async {
+      await tester.pumpWidget(_pageWrap(
+        DashboardScreen(store: store, bridge: bridge),
+      ));
       await _settle(tester);
     }
 
-    // AUTO on with servers: never "No server selected".
+    // AUTO on, disconnected: status pill + headline + AUTO pill.
     store.autoMode = true;
     store.connectionState = 'disconnected';
-    await pumpHome();
-    expect(find.text('AUTO · best server'), findsWidgets);
-    expect(find.text('Picked at connect'), findsWidgets);
-    expect(find.text('No server selected'), findsNothing);
+    await pumpDash();
+    expect(find.text('Disconnected'), findsWidgets);
+    expect(find.text('AUTO'), findsOneWidget);
+    expect(find.textContaining('Netherlands-2'), findsWidgets);
+    expect(find.text('No server'), findsNothing);
 
-    // No servers: replace Connect with Add subscription.
+    // No servers: headline falls back, panel shows the empty guide.
     store.servers = const [];
-    await pumpHome();
-    expect(find.text('No servers'), findsWidgets);
-    expect(find.text('Add subscription'), findsOneWidget);
+    await pumpDash();
+    expect(find.text('No server'), findsWidgets);
+    expect(find.textContaining('No servers yet'), findsOneWidget);
 
-    // AUTO off, servers exist, nothing selected.
+    // Dial tap drives the real connect call through the fake client.
     store.servers = [_server('s1', 'Netherlands-2 ⭐')];
-    store.autoMode = false;
-    store.selectedServerId = '';
-    await pumpHome();
-    expect(find.text('No server selected'), findsWidgets);
-    expect(find.text('Choose a server'), findsWidgets);
-    final connect = tester.widget<FilledButton>(
-        find.byKey(const Key('android-connect-button')));
-    expect(connect.onPressed, isNull);
-
-    // Connected: show the subscription remark in full.
-    store.connectionState = 'connected';
-    store.activeServerId = 's1';
-    await pumpHome();
-    expect(find.text('Netherlands-2 ⭐'), findsWidgets);
-    expect(find.text('Disconnect'), findsOneWidget);
+    await pumpDash();
+    fake.methods.clear();
+    await tester.tap(find.byType(VpnRobot));
+    await _settle(tester);
+    expect(fake.methods, contains('connection.connect'));
 
     await _stopTimers(tester);
     store.dispose();
   });
 
-  testWidgets('Servers rows use the subscription remark', (tester) async {
+  testWidgets('Dashboard rows use the subscription remark', (tester) async {
     final store = _seededStore();
-    await tester.pumpWidget(_pageWrap(AndroidServersPage(store: store)));
+    await tester.pumpWidget(_pageWrap(
+      DashboardScreen(store: store, bridge: _FakeBridge()),
+    ));
     await _settle(tester);
 
-    expect(find.text('Netherlands-2 ⭐'), findsOneWidget);
+    expect(find.textContaining('Netherlands-2'), findsWidgets);
     expect(find.text('Germany-1 ♾'), findsOneWidget);
     expect(find.text('Japan-3'), findsOneWidget);
-    expect(find.text('nl2.amirz.org'), findsNothing);
 
+    await _stopTimers(tester);
     store.dispose();
   });
 
-  testWidgets('Subs empty state has no toolbar and one primary action',
+  testWidgets('Dashboard empty state guides to add a subscription',
       (tester) async {
     final store = AppStore();
     store.client = _FakeClient();
-    await tester.pumpWidget(_pageWrap(AndroidSubscriptionsPage(store: store)));
+    await tester.pumpWidget(_pageWrap(
+      DashboardScreen(store: store, bridge: _FakeBridge()),
+    ));
     await _settle(tester);
 
-    expect(find.text('No subscriptions yet'), findsOneWidget);
-    expect(find.text('Paste a subscription link to import its servers.'),
-        findsOneWidget);
-    expect(find.text('Add subscription'), findsOneWidget);
-    expect(find.text('Update all'), findsNothing);
-    expect(find.text('Add'), findsNothing);
+    expect(find.text('All servers'), findsOneWidget);
+    expect(
+      find.textContaining('No servers yet — add a subscription'),
+      findsOneWidget,
+    );
 
+    await _stopTimers(tester);
     store.dispose();
   });
 
-  testWidgets('MTU rejects invalid values, saves valid ones and resets',
+  testWidgets('MTU typing saves valid values only; presets save too',
       (tester) async {
     final store = AppStore();
     store.client = _FakeClient();
     final bridge = _FakeBridge();
     await tester.pumpWidget(_pageWrap(
-      AndroidSettingsPage(store: store, bridge: bridge),
+      SettingsScreen(store: store, bridge: bridge),
     ));
     await _settle(tester);
 
-    final field = find.byKey(const Key('android-mtu-field'));
     await tester.scrollUntilVisible(
-      field,
+      find.text('MTU'),
       300,
-      scrollable: find
-          .descendant(
-            of: find.byKey(const Key('android-settings-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
+      scrollable: find.byType(Scrollable).first,
     );
     await _settle(tester);
+    final field = find.byType(TextField).first;
+
+    // Out-of-range typing never reaches the store.
     await tester.enterText(field, '9001');
     await _settle(tester);
-    expect(find.text('Enter a value from 1280 to 9000'), findsOneWidget);
     expect(store.settings.mtu, 9000);
 
-    await tester.enterText(field, '1279');
+    // Valid typing saves (preset highlight does not move, by design).
+    await tester.enterText(field, '1420');
     await _settle(tester);
-    expect(find.text('Enter a value from 1280 to 9000'), findsOneWidget);
-    expect(store.settings.mtu, 9000);
+    expect(store.settings.mtu, 1420);
 
-    await tester.enterText(field, '1280');
+    // Preset tap saves + fills the field.
+    await tester.tap(find.text('1280'));
     await _settle(tester);
-    expect(find.text('Enter a value from 1280 to 9000'), findsNothing);
     expect(store.settings.mtu, 1280);
-    expect(find.text('Reset to default'), findsOneWidget);
 
-    await tester.enterText(field, '9000');
-    await _settle(tester);
-    expect(store.settings.mtu, 9000);
-    expect(find.text('Reset to default'), findsNothing);
-
+    await _stopTimers(tester);
     store.dispose();
   });
 
@@ -333,73 +335,48 @@ void main() {
     store.client = _FakeClient();
     final bridge = _FakeBridge();
     await tester.pumpWidget(_pageWrap(
-      AndroidSettingsPage(store: store, bridge: bridge),
+      SettingsScreen(store: store, bridge: bridge),
     ));
     await _settle(tester);
 
-    // Drag the settings list until the target sliver is built:
-    // scrollUntilVisible on an unbuilt lazy child throws
-    // "Bad state: No element" (the ListView key widget is not a
-    // Scrollable either, so scrollable finders are fragile here).
-    Future<bool> scrollTo(Finder f) async {
-      final list = find.byKey(const Key('android-settings-scroll'));
-      for (var i = 0; i < 30 && f.evaluate().isEmpty; i++) {
-        await tester.drag(list, const Offset(0, -600));
-        await _settle(tester);
-      }
-      return f.evaluate().isNotEmpty;
-    }
-
-    // The split-tunneling section lives in the WIP settings page;
-    // until it lands committed, this test skips instead of failing
-    // on a missing section.
-    if (!await scrollTo(find.text('Bypass VPN for these apps'))) {
-      markTestSkipped('split tunneling section not in committed page');
-      return;
-    }
+    // Selecting Bypass opens the installed-apps picker (bridge data).
+    await tester.scrollUntilVisible(
+      find.text('Bypass VPN for these apps'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    // scrollUntilVisible parks the row at the very top, under the
+    // sticky header; nudge the list back down so the tap lands.
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 160));
     await _settle(tester);
     await tester.tap(find.text('Bypass VPN for these apps'));
     await _settle(tester);
     expect(store.settings.splitMode, 'bypass');
-
-    // Installed-app row: tap toggles membership in splitApps.
-    await scrollTo(find.text('Firefox'));
-    // scrollTo only builds the row; it may still sit below the
-    // 800x600 viewport, so a tap then misses (Offset 400,688).
-    // Bring it into view before tapping.
-    await tester.ensureVisible(find.byKey(
-        const ValueKey('android-split-app-org.mozilla.firefox')));
-    await _settle(tester);
     expect(find.text('Firefox'), findsOneWidget);
-    await tester.tap(
-        find.byKey(const ValueKey('android-split-app-org.mozilla.firefox')));
+
+    // Tapping a row toggles membership in splitApps. `.last` targets
+    // the picker row (the summary bar behind the sheet lists the
+    // same name once selected).
+    await tester.tap(find.text('Firefox').last);
     await _settle(tester);
     expect(store.settings.splitApps, contains('org.mozilla.firefox'));
-
-    await tester.tap(
-        find.byKey(const ValueKey('android-split-app-org.mozilla.firefox')));
+    await tester.tap(find.text('Firefox').last);
     await _settle(tester);
     expect(store.settings.splitApps, isNot(contains('org.mozilla.firefox')));
 
-    // Add-by-package validates Android package names inline.
-    await scrollTo(find.byKey(const Key('android-split-add-field')));
-    await tester.ensureVisible(
-        find.byKey(const Key('android-split-add-field')));
+    // Manual add validates package names inline.
+    final addField = find.byKey(const Key('android-new-split-add-field'));
+    await tester.enterText(addField, 'not a package');
+    await tester.tap(find.text('Add'));
     await _settle(tester);
-    final field = find.descendant(
-      of: find.byKey(const Key('android-split-add-field')),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(field, 'not a package');
-    await tester.tap(find.byKey(const Key('android-split-add-button')));
-    await _settle(tester);
-    expect(
-        find.textContaining('Enter an Android package name'), findsOneWidget);
-    await tester.enterText(field, 'com.example.app');
-    await tester.tap(find.byKey(const Key('android-split-add-button')));
+    expect(find.textContaining('Enter an Android package name'),
+        findsOneWidget);
+    await tester.enterText(addField, 'com.example.app');
+    await tester.tap(find.text('Add'));
     await _settle(tester);
     expect(store.settings.splitApps, contains('com.example.app'));
 
+    await _stopTimers(tester);
     store.dispose();
   });
 
@@ -415,6 +392,11 @@ void main() {
         tester.view.resetDevicePixelRatio();
         tester.binding.platformDispatcher.clearPlatformBrightnessTestValue();
       });
+      // Updates auto-check must not hit the network in goldens: seed a
+      // fresh last-checked stamp so the screen opens quiet.
+      SharedPreferences.setMockInitialValues({
+        'android_update_lastcheck_ms': DateTime.now().millisecondsSinceEpoch,
+      });
 
       final bridge = _FakeBridge();
       final store = _seededStore();
@@ -429,18 +411,45 @@ void main() {
       ));
       await _settle(tester);
 
-      const tabs = <String>['home', 'servers', 'subs', 'settings', 'logs'];
-      for (var i = 0; i < tabs.length; i++) {
-        if (i > 0) {
-          await tester.tapAt(Offset(390 * (i + 0.5) / tabs.length, 844 - 28));
-          await _settle(tester);
-        }
-        await expectLater(
-          find.byKey(const Key('android-design-root')),
-          matchesGoldenFile(
-              'goldens/android/${tabs[i]}-${dark ? 'dark' : 'light'}.png'),
-        );
-      }
+      final suffix = dark ? 'dark' : 'light';
+      Future<void> shot(String name) => expectLater(
+            find.byKey(const Key('android-design-root')),
+            matchesGoldenFile('goldens/android/$name-$suffix.png'),
+          );
+
+      // Dashboard (route '/').
+      await shot('dashboard');
+
+      // Gear popover -> Routing & Settings (route '/settings').
+      await tester.tap(find.byIcon(Icons.settings).first);
+      await _settle(tester);
+      await tester.tap(find.text('Routing & Settings'));
+      await _settle(tester);
+      await shot('settings');
+
+      // Settings scrolled to Diagnostics & Logs (the logs surface).
+      // Scope the scrollable: the dashboard route underneath has one too.
+      await tester.scrollUntilVisible(
+        find.text('DIAGNOSTICS & LOGS'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await _settle(tester);
+      await shot('logs');
+
+      // Back to dashboard, gear popover -> Updates (route '/updates').
+      await tester.tap(find.bySemanticsLabel('Back to dashboard'));
+      await _settle(tester);
+      await tester.tap(find.byIcon(Icons.settings).first);
+      await _settle(tester);
+      await tester.tap(find.text('Updates'));
+      await _settle(tester);
+      await shot('updates');
 
       await _stopTimers(tester);
       store.dispose();

@@ -6,10 +6,10 @@ package com.connective.app
  * Mirrors the Go engine's DebugMeta (debug.info).
  */
 object DebugMeta {
-    const val APP_VERSION = "6.0.0"
+    const val APP_VERSION = "6.0.4"
     const val FLAVOR = "android"
-    const val GIT_COMMIT = "9b1e4c4301e8-dirty"
-    const val BUILD_TIME = "2026-12-09T20:49:39Z"
+    const val GIT_COMMIT = "247eb19afd3f-dirty"
+    const val BUILD_TIME = "2026-12-12T09:15:56Z"
     const val SINGBOX = "1.14.1"
     const val FLUTTER = "3.47.5"
     const val AGP = "8.11.1"
