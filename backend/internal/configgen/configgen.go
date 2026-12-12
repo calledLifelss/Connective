@@ -159,15 +159,30 @@ func GenerateGroup(list []*servers.Server, defaultTag string, opts Options) ([]b
 	var outbounds []any
 	var tags []string
 	tagOf := map[string]string{}
+	// Skip servers this core build cannot render (unsupported
+	// protocol/transport, invalid Reality/SS/VLESS combo) instead of
+	// failing the whole AUTO group on the first bad record — one
+	// corrupt subscription entry must not brick every connect.
+	// Tags stay positional (proxy-<list index>) so daemon clash
+	// tag mapping by candidate index remains truthful; a skipped
+	// index is simply absent from urltest/selector. Fails only when
+	// NOTHING rendered.
+	var firstErr error
 	for i, s := range list {
 		tag := fmt.Sprintf("proxy-%d", i)
 		ob, err := outboundFor(s, tag)
 		if err != nil {
-			return nil, fmt.Errorf("server %q: %w", s.DisplayName(), err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("server %q: %w", s.DisplayName(), err)
+			}
+			continue
 		}
 		outbounds = append(outbounds, ob)
 		tags = append(tags, tag)
 		tagOf[s.ID] = tag
+	}
+	if len(tags) == 0 {
+		return nil, fmt.Errorf("no usable servers for group config: %w", firstErr)
 	}
 	urltest := map[string]any{
 		"type":                        "urltest",
@@ -239,8 +254,62 @@ func baseConfig(opts Options) map[string]any {
 	return cfg
 }
 
+// ssMethods is the sing-box shadowsocks method allowlist: anything
+// else renders a config the core rejects at startup.
+var ssMethods = map[string]bool{
+	"none": true, "aes-128-gcm": true, "aes-192-gcm": true, "aes-256-gcm": true,
+	"aes-128-ctr": true, "aes-192-ctr": true, "aes-256-ctr": true,
+	"aes-128-cfb": true, "aes-192-cfb": true, "aes-256-cfb": true,
+	"chacha20-ietf-poly1305": true, "xchacha20-ietf-poly1305": true,
+	"2022-blake3-aes-128-gcm": true, "2022-blake3-aes-256-gcm": true,
+	"2022-blake3-chacha20-poly1305": true,
+}
+
+// vlessFlows is the sing-box VLESS flow allowlist ("" = no flow).
+var vlessFlows = map[string]bool{
+	"": true, "xtls-rprx-vision": true, "xtls-rprx-vision-udp443": true,
+}
+
+// validateOutboundCombo rejects protocol/security/transport
+// combinations that structural Validate accepts but sing-box would
+// reject (or silently mis-handle) at startup: Reality without a
+// public key (or with a malformed short ID), unknown SS methods,
+// unknown VLESS flows. Called by outboundFor — the single choke
+// point every rendered outbound passes through.
+func validateOutboundCombo(s *servers.Server) error {
+	if s.Security == servers.SecurityReality {
+		if s.PublicKey == "" {
+			return fmt.Errorf("reality security needs a public key (pbk)")
+		}
+		if s.ShortID != "" {
+			if len(s.ShortID) > 16 {
+				return fmt.Errorf("reality short_id %q too long (max 16 hex chars)", s.ShortID)
+			}
+			for _, r := range s.ShortID {
+				if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+					return fmt.Errorf("reality short_id %q is not hex", s.ShortID)
+				}
+			}
+		}
+	}
+	switch s.Protocol {
+	case servers.ProtocolShadowsocks:
+		if !ssMethods[s.Method] {
+			return fmt.Errorf("shadowsocks method %q not supported", s.Method)
+		}
+	case servers.ProtocolVLESS:
+		if !vlessFlows[s.Flow] {
+			return fmt.Errorf("vless flow %q not supported", s.Flow)
+		}
+	}
+	return nil
+}
+
 func outboundFor(s *servers.Server, tag string) (map[string]any, error) {
 	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	if err := validateOutboundCombo(s); err != nil {
 		return nil, err
 	}
 	base := map[string]any{

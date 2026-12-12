@@ -155,6 +155,51 @@ func TestInvalidServerRejected(t *testing.T) {
 	}
 }
 
+// One unrenderable server (unsupported protocol, bad Reality/SS/VLESS
+// combo) must not kill the whole AUTO group; the group fails only
+// when nothing rendered.
+func TestGroupSkipsBadServers(t *testing.T) {
+	good := mustParse(t, "vless://11111111-2222-4333-8444-555555555555@10.0.0.1:443?encryption=none#A")
+	good.ID = "good"
+	wg := &servers.Server{ID: "wg", Name: "w", Address: "h", Port: 51820, Protocol: servers.ProtocolWireGuard}
+	wg.Normalize()
+	realityNoKey := mustParse(t, "vless://11111111-2222-4333-8444-555555555555@10.0.0.3:443?encryption=none&security=reality&sni=x#R")
+	realityNoKey.ID = "reality"
+	badSS := &servers.Server{ID: "ss", Name: "ss", Address: "h", Port: 8388, Protocol: servers.ProtocolShadowsocks, Method: "bogus-method", Password: "pw"}
+	badSS.Normalize()
+
+	raw, err := GenerateGroup([]*servers.Server{wg, good, realityNoKey, badSS}, "good", DefaultOptions())
+	if err != nil {
+		t.Fatalf("group with one good server must render: %v", err)
+	}
+	if !strings.Contains(string(raw), `"proxy-1"`) {
+		t.Fatalf("good server keeps positional tag proxy-1:\n%s", raw)
+	}
+	if strings.Contains(string(raw), `"proxy-0"`) || strings.Contains(string(raw), `"proxy-2"`) || strings.Contains(string(raw), `"proxy-3"`) {
+		t.Fatalf("skipped servers must not appear in group:\n%s", raw)
+	}
+	// Default pointing at a skipped server falls back to proxy-auto.
+	raw2, err := GenerateGroup([]*servers.Server{wg, good}, "wg", DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw2), `"default": "proxy-auto"`) {
+		t.Fatalf("skipped default must fall back to proxy-auto:\n%s", raw2)
+	}
+	// All-bad group fails, naming the first failure.
+	if _, err := GenerateGroup([]*servers.Server{wg, realityNoKey}, "", DefaultOptions()); err == nil {
+		t.Fatal("all-bad group must fail")
+	}
+	// Single-server paths still reject combos loudly.
+	if _, err := Generate(realityNoKey, DefaultOptions()); err == nil {
+		t.Fatal("reality without pbk must be rejected")
+	}
+	badFlow := mustParse(t, "vless://11111111-2222-4333-8444-555555555555@10.0.0.4:443?encryption=none&flow=bogus-flow#F")
+	if _, err := Generate(badFlow, DefaultOptions()); err == nil {
+		t.Fatal("unknown vless flow must be rejected")
+	}
+}
+
 func groupServers(t *testing.T) []*servers.Server {
 	t.Helper()
 	return []*servers.Server{

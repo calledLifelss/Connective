@@ -147,16 +147,27 @@ func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts Android
 	var outbounds []any
 	var tags []string
 	tagOf := map[string]string{}
+	// Same skip-bad-server policy as desktop GenerateGroup: one
+	// unrenderable record (unsupported protocol/combo) must not kill
+	// the whole AUTO group; fail only when nothing rendered. Tags
+	// stay positional by list index.
+	var firstErr error
 	for i, s := range list {
 		tag := fmt.Sprintf("proxy-%d", i)
 		ob, err := outboundFor(s, tag)
 		if err != nil {
-			return nil, fmt.Errorf("server %q: %w", s.DisplayName(), err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("server %q: %w", s.DisplayName(), err)
+			}
+			continue
 		}
 		applyServerPin(ob, opts, s)
 		outbounds = append(outbounds, ob)
 		tags = append(tags, tag)
 		tagOf[s.ID] = tag
+	}
+	if len(tags) == 0 {
+		return nil, fmt.Errorf("no usable servers for group config: %w", firstErr)
 	}
 	urltest := map[string]any{
 		"type":                        "urltest",
