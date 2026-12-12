@@ -146,6 +146,7 @@ type Engine struct {
 	// the lifecycle so every failure line records where the session
 	// stood: TUN up? libbox alive? traffic ever verified?
 	logCursor       int
+	logCursorMu     sync.Mutex
 	prevState       atomic.Value // connection.State
 	tunEstablished  bool
 	libboxRunning   bool

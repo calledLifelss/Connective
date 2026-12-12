@@ -46,16 +46,122 @@ type Entry struct {
 }
 
 // sensitiveKeys are matched case-insensitively against message content for
-// best-effort redaction of accidentally included secrets.
-var sensitiveMarkers = []string{"uuid=", "password=", "passwd=", "token=", "pbk="}
+// best-effort redaction of accidentally included secrets. Mirrors the
+// Kotlin DebugLog set plus bearer/authorization forms: the daemon's
+// persisted log file is the long-lived copy, so it gets the full set.
+var sensitiveMarkers = []string{
+	"uuid=", "password=", "passwd=", "token=", "secret=", "pbk=",
+	"private_key=", "privatekey=", "psk=", "apikey=", "api_key=",
+	"bearer ", "authorization:",
+}
+
+// jsonSecretKeys are matched as `"key":` / `"key" :` in JSON-ish text.
+var jsonSecretKeys = []string{
+	`"uuid":`, `"password":`, `"passwd":`, `"token":`, `"secret":`,
+	`"private_key":`, `"privatekey":`, `"psk":`, `"access_token":`,
+	`"authorization":`,
+}
 
 // Redact replaces likely secret values in free text. It is a safety net,
 // not a substitute for never logging secrets in the first place.
 func Redact(msg string) string {
+	// Bearer first: "Authorization: Bearer <t>" must lose the token
+	// before the authorization: marker redacts up to the space.
+	msg = redactMarker(msg, "bearer ")
+	msg = redactUserinfo(msg)
+	msg = redactJSONSecrets(msg)
 	for _, marker := range sensitiveMarkers {
+		if marker == "bearer " {
+			continue
+		}
 		msg = redactMarker(msg, marker)
 	}
 	return msg
+}
+
+// redactUserinfo strips scheme://userinfo@ secrets (share links
+// vless://<uuid>@host, trojan://pw@host, URLs with credentials).
+func redactUserinfo(msg string) string {
+	var out strings.Builder
+	for {
+		i := strings.Index(msg, "://")
+		if i < 0 {
+			out.WriteString(msg)
+			break
+		}
+		rest := msg[i+3:]
+		at := strings.Index(rest, "@")
+		if at <= 0 {
+			out.WriteString(msg[:i+3])
+			msg = rest
+			continue
+		}
+		// '@' must precede any path/space/quote (else it's not userinfo).
+		if j := strings.IndexAny(rest, " \t\n\"'"); j >= 0 && j < at {
+			out.WriteString(msg[:i+3])
+			msg = rest
+			continue
+		}
+		if j := strings.Index(rest, "/"); j >= 0 && j < at {
+			out.WriteString(msg[:i+3])
+			msg = rest
+			continue
+		}
+		out.WriteString(msg[:i+3])
+		out.WriteString("***@")
+		msg = rest[at+1:]
+	}
+	return out.String()
+}
+
+// redactJSONSecrets masks `"key":"value"` secret pairs.
+func redactJSONSecrets(msg string) string {
+	for _, key := range jsonSecretKeys {
+		msg = redactJSONKey(msg, key)
+	}
+	return msg
+}
+
+func redactJSONKey(msg, key string) string {
+	lower := strings.ToLower(msg)
+	var out strings.Builder
+	for {
+		i := strings.Index(lower, key)
+		if i < 0 {
+			out.WriteString(msg)
+			break
+		}
+		end := i + len(key)
+		out.WriteString(msg[:end])
+		rest := msg[end:]
+		// Skip spaces and the opening quote, then consume to the
+		// closing quote (escape-aware enough for log text).
+		j := 0
+		for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t') {
+			j++
+		}
+		quoted := false
+		if j < len(rest) && rest[j] == '"' {
+			quoted = true
+			j++
+		}
+		start := j
+		for j < len(rest) {
+			if rest[j] == '"' && (j == start || rest[j-1] != '\\') {
+				break
+			}
+			j++
+		}
+		out.WriteString(rest[:start])
+		out.WriteString("***")
+		if quoted && j < len(rest) {
+			out.WriteString("\"")
+			j++
+		}
+		msg = rest[j:]
+		lower = strings.ToLower(msg)
+	}
+	return out.String()
 }
 
 func redactMarker(msg, marker string) string {

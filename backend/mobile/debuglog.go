@@ -85,6 +85,13 @@ type debugLogEntry struct {
 // event channel is live) and persists every line to the session file.
 // An empty array means nothing new — never an error.
 func (e *Engine) DrainLogs() string {
+	// Atomic read+advance: Kotlin used to drain from TWO threads
+	// (2s background + 500ms poll), and both could read the same
+	// cursor window before either advanced it — every line was
+	// persisted twice. The mutex makes each batch single-owner;
+	// Kotlin now also drains from one owner (bug30).
+	e.logCursorMu.Lock()
+	defer e.logCursorMu.Unlock()
 	entries, cursor := e.log.Since(e.logCursor)
 	e.logCursor = cursor
 	out := make([]debugLogEntry, 0, len(entries))

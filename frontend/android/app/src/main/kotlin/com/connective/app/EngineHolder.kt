@@ -145,14 +145,11 @@ object EngineHolder {
                         val s = sink ?: break
                         try { s.success(frame) } catch (_: Exception) { break }
                     }
-                    // Go engine diagnostics: drain fresh log lines into
-                    // the session file every tick. Failures here must
-                    // never break event delivery above.
-                    try {
-                        drainGoLogs(e)
-                    } catch (dex: Exception) {
-                        Log.w(TAG, "go-log drain: ${dex.message}")
-                    }
+                    // NOTE: no drainGoLogs here anymore — the 2s
+                    // background drain thread is the SINGLE drain
+                    // owner. Two competing drainers both read the
+                    // same cursor window and persisted every line
+                    // twice (bug30).
                 } catch (ex: Exception) {
                     DebugLog.w("Kotlin", "event poll failed err=${ex.message}")
                     Log.w(TAG, "poll: ${ex.message}")

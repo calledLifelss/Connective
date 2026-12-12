@@ -49,6 +49,7 @@ object DebugLog {
     private var writer: BufferedWriter? = null
     private var rollingWriter: BufferedWriter? = null
     private var lastFlushMs = 0L
+    private var rollingBytes = 0L
     private val closed = AtomicBoolean(false)
 
     data class Entry(
@@ -79,8 +80,10 @@ object DebugLog {
                 if (rollingFile!!.exists() && rollingFile!!.length() > MAX_ROLLING_BYTES) {
                     rollingFile!!.delete()
                 }
+                rollingBytes = if (rollingFile!!.exists()) rollingFile!!.length() else 0L
                 writer = BufferedWriter(FileWriter(sessionFile!!, true), 8192)
                 rollingWriter = BufferedWriter(FileWriter(rollingFile!!, true), 8192)
+                pruneSessionFiles(dir, keep = 5)
             } catch (e: Exception) {
                 Log.e(TAG, "debug file open failed: ${e.message}")
             }
@@ -124,6 +127,10 @@ object DebugLog {
                 writer?.newLine()
                 rollingWriter?.write(line)
                 rollingWriter?.newLine()
+                rollingBytes += line.length + 1
+                if (rollingBytes > MAX_ROLLING_BYTES) {
+                    rotateRollingLocked()
+                }
             } catch (ex: Exception) {
                 Log.e(TAG, "debug write failed: ${ex.message}")
             }
@@ -132,6 +139,41 @@ object DebugLog {
                 flushLocked()
                 lastFlushMs = now
             }
+        }
+    }
+
+    /** In-session rolling rotation: the ~5 MiB cap used to be
+     * checked only at init, so a long session appended past it
+     * forever. Keeps the previous file as .1 for post-mortem. */
+    private fun rotateRollingLocked() {
+        try {
+            rollingWriter?.close()
+            val f = rollingFile ?: return
+            val backup = File(f.parentFile, "connective-session.log.1")
+            if (backup.exists()) backup.delete()
+            if (f.exists()) f.renameTo(backup)
+            rollingWriter = BufferedWriter(FileWriter(f, true), 8192)
+            rollingBytes = 0L
+        } catch (ex: Exception) {
+            Log.e(TAG, "debug rolling rotate failed: ${ex.message}")
+        }
+    }
+
+    /** Delete old timestamped session files beyond the newest
+     * [keep] (the current session included). One file per process
+     * start accumulated forever before this. */
+    private fun pruneSessionFiles(dir: File, keep: Int) {
+        try {
+            val files = dir.listFiles { f ->
+                f.isFile && f.name.startsWith("connective-session-") &&
+                    f.name.endsWith(".log")
+            } ?: return
+            val sorted = files.sortedByDescending { it.lastModified() }
+            for (old in sorted.drop(keep)) {
+                old.delete()
+            }
+        } catch (ex: Exception) {
+            Log.e(TAG, "debug session prune failed: ${ex.message}")
         }
     }
 
