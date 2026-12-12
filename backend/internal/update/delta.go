@@ -221,6 +221,14 @@ func unzipOneBudgeted(f *zip.File, outDir string, budget *unzipBudget) error {
 	if err != nil {
 		return err
 	}
+	// OpenFile's perm is masked by the process umask (022 in CI hid
+	// this; a 077 service umask silently stripped exec bits and
+	// group-read from installed binaries): set the recorded mode
+	// explicitly after creation.
+	if err := out.Chmod(filePerm(f)); err != nil {
+		out.Close()
+		return err
+	}
 	// Bound the copy itself: headers can lie, so LimitReader+1 detects
 	// overflow even when UncompressedSize64 is spoofed.
 	n, err := io.Copy(out, io.LimitReader(rc, budget.remaining+1))
@@ -262,6 +270,13 @@ func CopyTree(src, dst string) error {
 		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode()&0o777)
 		if err != nil {
 			in.Close()
+			return err
+		}
+		// Explicit chmod: OpenFile perm is umask-masked (see
+		// unzipOneBudgeted) — CopyTree preserves tree modes exactly.
+		if err := out.Chmod(info.Mode() & 0o777); err != nil {
+			in.Close()
+			out.Close()
 			return err
 		}
 		// Explicit closes (no defer): one file is open per Walk

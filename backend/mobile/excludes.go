@@ -67,6 +67,14 @@ func tunExcludeAddrs(list []*servers.Server, log *logging.Logger) []string {
 	return out
 }
 
+// lookupIP is the injectable resolver seam: production uses the Go
+// default resolver; tests substitute a fake so exclusion/pin logic
+// is covered without real DNS (the old tests relied on a real
+// NXDOMAIN for nonexistent-host.invalid — network-dependent).
+var lookupIP = func(ctx context.Context, network, host string) ([]net.IP, error) {
+	return net.DefaultResolver.LookupIP(ctx, network, host)
+}
+
 // lookupServerIPs resolves one server address to IPs: literals pass
 // through as a single-element list, hostnames resolve with a bounded
 // timeout (pre-connect, via the Go resolver on the underlying
@@ -77,7 +85,7 @@ func lookupServerIPs(address string) ([]net.IP, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return net.DefaultResolver.LookupIP(ctx, "ip", address)
+	return lookupIP(ctx, "ip", address)
 }
 
 // serverIPPins maps each hostname server address to one resolved IP
