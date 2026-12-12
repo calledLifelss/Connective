@@ -493,6 +493,7 @@ func dnsConfigFor(routeMode Mode, dnsMode string) map[string]any {
 //     router IP here; the OS resolver already points at the router
 //     on a normal LAN, and a hardcoded 192.168.1.1 would be wrong on
 //     any other network.
+//
 // evaluatedPairRules renders one corroborated primary/backup DNS
 // failover (sing-box evaluate/respond, verified against 1.14.1):
 //
