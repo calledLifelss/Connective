@@ -89,6 +89,7 @@ class StitchLiveState extends ConnectiveState {
         (v) => store.updateSettings(store.settings.copyWith(killSwitch: v));
     onAllowLanChanged =
         (v) => store.updateSettings(store.settings.copyWith(allowLan: v));
+    onNotificationsChanged = (v) => store.setNotifications(v);
     onAutoSyncSubsChanged =
         (v) => store.updateSettings(store.settings.copyWith(autoSyncSubs: v));
     onMtuChanged = (v) {
@@ -372,6 +373,9 @@ class StitchLiveState extends ConnectiveState {
 
   @override
   bool? get liveAllowLan => store.settings.allowLan;
+
+  @override
+  bool? get liveNotifications => store.notificationsEnabled;
 
   @override
   bool? get liveAutoSyncSubs => store.settings.autoSyncSubs;

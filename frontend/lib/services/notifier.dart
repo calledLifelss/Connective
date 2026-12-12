@@ -1,19 +1,28 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-/// Desktop notifications (§23): connected, unexpected disconnect,
-/// failover, subscription update success/failure. Best-effort and
-/// silent on failure (tests, headless, missing daemons); never spam —
-/// only state transitions and update completions notify.
+/// Desktop/Android notifications (§23): connected, unexpected
+/// disconnect, failover, subscription update success/failure. Only
+/// state transitions and update completions notify (never spam).
+/// Failures are SURFACED via [onFailure] (wired to the store's
+/// lastError) instead of swallowed into _ready=false silence.
 class Notifier {
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   static bool _ready = false;
 
+  /// Surface init/show failures (permission denied, plugin missing).
+  static void Function(String message)? onFailure;
+
+  /// Notification tap/action callback (payload from show()).
+  static void Function(String? payload)? onResponse;
+
   static final String _exePath = Platform.resolvedExecutable;
 
-  /// Initialize once at startup. Never throws.
+  /// Initialize once at startup. Never throws; failure is reported
+  /// through [onFailure] and [ready] stays false.
   static Future<void> init() async {
     try {
       final settings = InitializationSettings(
@@ -25,9 +34,8 @@ class Notifier {
             '@mipmap/ic_launcher'),
         // Windows: REQUIRED — without windows settings the plugin
         // throws ArgumentError on initialize and notifications were
-        // silently dead (the failure was swallowed into _ready=false).
-        // guid is a fixed activation GUID for this app; the plugin
-        // registers the AUMID (appUserModelId) for toast display.
+        // silently dead. guid is a fixed activation GUID for this
+        // app; the plugin registers the AUMID for toast display.
         windows: WindowsInitializationSettings(
           appName: 'Connective',
           appUserModelId: 'calledLifelss.Connective.Desktop',
@@ -35,20 +43,52 @@ class Notifier {
           iconPath: _exePath,
         ),
       );
-      await _plugin.initialize(settings: settings);
+      await _plugin.initialize(
+        settings: settings,
+        onDidReceiveNotificationResponse: (resp) {
+          onResponse?.call(resp.payload);
+        },
+      );
       _ready = true;
-    } catch (_) {
+      if (Platform.isAndroid) await requestPermission();
+    } catch (e) {
       _ready = false;
+      debugPrint('Notifier.init failed: $e');
+      onFailure?.call('Notifications unavailable: $e');
     }
   }
 
-  static Future<void> show(String title, String body) async {
+  /// Android 13+ runtime permission (POST_NOTIFICATIONS was declared
+  /// but never requested — notifications stayed silently denied).
+  /// No-op off Android. Returns the grant state when known.
+  static Future<bool?> requestPermission() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      final granted =
+          await android?.requestNotificationsPermission() ?? true;
+      if (granted != true) {
+        onFailure?.call(
+            'Notification permission denied — enable it in system settings to receive status notifications.');
+      }
+      return granted;
+    } catch (e) {
+      debugPrint('Notifier.requestPermission failed: $e');
+      onFailure?.call('Notification permission request failed: $e');
+      return null;
+    }
+  }
+
+  static Future<void> show(String title, String body,
+      {String payload = 'openApp'}) async {
     if (!_ready) return;
     try {
       await _plugin.show(
         id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
         title: title,
         body: body,
+        payload: payload,
         notificationDetails: const NotificationDetails(
           linux: LinuxNotificationDetails(),
           android: AndroidNotificationDetails(
@@ -59,7 +99,10 @@ class Notifier {
           windows: WindowsNotificationDetails(),
         ),
       );
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Notifier.show failed: $e');
+      onFailure?.call('Notification failed to show: $e');
+    }
   }
 
   /// Test hook: whether the backend accepted initialization.

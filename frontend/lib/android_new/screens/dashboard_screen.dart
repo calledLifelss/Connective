@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n_ext.dart';
 import '../../models/connection_state.dart';
 import '../../models/server.dart';
 import '../../models/subscription.dart';
@@ -455,7 +456,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final hintText = store.connectionState == ConnectionStates.unknown
         ? l10n.statusLoading
         : _toggling
@@ -648,10 +649,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(width: AppSpacing.xs),
                 Text(
                   store.connectionState == ConnectionStates.unknown
-                      ? AppLocalizations.of(context)!.statusLoading
+                      ? context.l10n.statusLoading
                       : _isConnected
-                      ? '${AppLocalizations.of(context)!.protectedBadge} · $_activeMs'
-                      : AppLocalizations.of(context)!.statusDisconnected,
+                      ? '${context.l10n.protectedBadge} · $_activeMs'
+                      : context.l10n.statusDisconnected,
                   style: AppText.monoSm(
                     _isConnected
                         ? AppColors.tertiary

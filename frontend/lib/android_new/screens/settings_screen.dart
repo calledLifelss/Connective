@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n_ext.dart';
 import '../../models/connection_state.dart';
 import '../../models/settings.dart';
 import '../../models/stats.dart' show LogEntry;
@@ -464,6 +465,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                           .copyWith(killSwitch: v));
                                     },
                                     semanticLabel: 'Reconnect on drop',
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Notifications',
+                                          style: AppText.titleMd(
+                                            AppColors.onSurface,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Status changes: connected, disconnected, failover',
+                                          style: AppText.bodySm(
+                                            AppColors.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: AppSpacing.md),
+                                  StitchSwitch(
+                                    value: store.notificationsEnabled,
+                                    onChanged: (v) =>
+                                        store.setNotifications(v),
+                                    semanticLabel: 'Notifications',
                                   ),
                                 ],
                               ),
@@ -1005,7 +1041,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             left: 0,
             right: 0,
             child: StitchTopHeader(
-              title: AppLocalizations.of(context)!.settingsTitle,
+              title: context.l10n.settingsTitle,
               connected: ConnectionStates.isConnected(
                 store.connectionState,
               ),

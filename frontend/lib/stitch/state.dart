@@ -179,6 +179,7 @@ class ConnectiveState extends ChangeNotifier {
   bool? get liveTun => null;
   bool? get liveKillSwitch => null;
   bool? get liveAllowLan => null;
+  bool? get liveNotifications => null;
   bool? get liveAutoSyncSubs => null;
   int? get liveMtu => null;
   int? get liveMixedPort => null;
@@ -241,6 +242,7 @@ class ConnectiveState extends ChangeNotifier {
   void Function(bool v)? onTunChanged;
   void Function(bool v)? onKillSwitchChanged;
   void Function(bool v)? onAllowLanChanged;
+  void Function(bool v)? onNotificationsChanged;
   void Function(bool v)? onAutoSyncSubsChanged;
   void Function(int v)? onMtuChanged;
   void Function(String id, bool selected)? onAppToggled;

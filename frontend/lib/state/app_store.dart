@@ -573,6 +573,18 @@ class AppStore extends ChangeNotifier {
   }
 
   void attachEvents() {
+    // Notification failure/tap surfacing (bug42): failures land in
+    // lastError (visible), taps refresh state (the app is being
+    // brought foreground by the OS anyway).
+    Notifier.onFailure = (m) {
+      if (!_disposed) {
+        lastError = m;
+        notifyListeners();
+      }
+    };
+    Notifier.onResponse = (_) {
+      if (!_disposed) unawaited(refreshAll());
+    };
     _events?.cancel();
     _events = client.events.listen(
       applyEvent,
@@ -1059,6 +1071,12 @@ class AppStore extends ChangeNotifier {
     notificationsEnabled = v;
     notifyListeners();
     persistUi();
+    if (v) {
+      // Enabling is the moment to ask (Android 13+ runtime
+      // permission was never requested anywhere before bug42).
+      if (!Notifier.ready) await Notifier.init();
+      await Notifier.requestPermission();
+    }
   }
 
   Future<void> setLaunchOnLogin(bool v) async {

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n_ext.dart';
 import '../../models/connection_state.dart';
 import '../../services/android_bridge.dart';
 import '../../services/android_update_service.dart';
@@ -363,7 +364,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
             left: 0,
             right: 0,
             child: StitchTopHeader(
-              title: AppLocalizations.of(context)!.updatesTitle,
+              title: context.l10n.updatesTitle,
               connected: ConnectionStates.isConnected(
                 widget.store.connectionState,
               ),

@@ -23,6 +23,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _launchStartup = true;
   bool _autoConnect = true;
   bool _minTray = false;
+  bool _notifications = true;
   bool _allowLan = false;
   bool _autoSync = true;
 
@@ -37,6 +38,8 @@ class _SettingsPageState extends State<SettingsPage> {
   bool get _autoConnectNow => widget.state.liveAutoConnect ?? _autoConnect;
   bool get _minTrayNow => widget.state.trayMode ?? _minTray;
   bool get _allowLanNow => widget.state.liveAllowLan ?? _allowLan;
+  bool get _notificationsNow =>
+      widget.state.liveNotifications ?? _notifications;
   // Subscription auto-sync — NOT the app-update auto-check this
   // switch previously (wrongly) toggled.
   bool get _autoSyncNow => widget.state.liveAutoSyncSubs ?? _autoSync;
@@ -150,6 +153,17 @@ class _SettingsPageState extends State<SettingsPage> {
                                       setState(() => _minTray = v);
                                       widget.state.onTrayModeChanged?.call(v);
                                     }, 'Minimize to system tray'),
+                                  ),
+                                  SettingRow(
+                                    title: 'Notifications',
+                                    subtitle:
+                                        'Status changes: connected, disconnected, failover',
+                                    trailing: _sw(_notificationsNow, () {
+                                      final v = !_notificationsNow;
+                                      setState(() => _notifications = v);
+                                      widget.state.onNotificationsChanged
+                                          ?.call(v);
+                                    }, 'Notifications'),
                                   ),
                                 ],
                               ),

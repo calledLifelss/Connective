@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n_ext.dart';
 import '../theme/app_tokens.dart';
 
 /// Shows [child] for this route exactly like the Stitch overlays:
@@ -208,8 +209,8 @@ class ProtectedBadge extends StatelessWidget {
           const SizedBox(width: AppSpacing.xs),
           Text(
             connected
-                ? AppLocalizations.of(context)!.protectedBadge
-                : AppLocalizations.of(context)!.notProtectedBadge,
+                ? context.l10n.protectedBadge
+                : context.l10n.notProtectedBadge,
             style: AppText.monoSm(color),
           ),
         ],
