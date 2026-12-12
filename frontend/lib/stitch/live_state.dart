@@ -57,7 +57,13 @@ class StitchLiveState extends ConnectiveState {
       if (auto) {
         store.selectServer('auto');
       } else {
-        final t = store.connectTarget;
+        // Manual tab while disconnected+auto: connectTarget is null
+        // (no active server), and the old null-check no-opped — the
+        // tab snapped straight back to Auto. Fall back to the
+        // headline/first usable server (selector parity) so picking
+        // Manual always pins something real.
+        final t = store.connectTarget ??
+            store.servers.where((s) => !s.isInfoEntry).firstOrNull;
         if (t != null) store.selectServer(t.id);
       }
     };
@@ -101,6 +107,11 @@ class StitchLiveState extends ConnectiveState {
     onFlushDns = () {
       if (ConnectionStates.isConnected(store.connectionState)) {
         store.reconnectToApply();
+      } else {
+        // Was a silent no-op: say why instead of a dead button.
+        store.lastError =
+            'Connect first — flushing rebuilds the tunnel to clear resolver state.';
+        store.notifyListeners();
       }
     };
     onAutoConnectChanged =

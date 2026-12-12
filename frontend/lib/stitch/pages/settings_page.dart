@@ -341,8 +341,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                               value: 'stable',
                                               child: Text('Stable')),
                                           PopupMenuItem(
-                                              value: 'preview',
-                                              child: Text('Preview')),
+                                              value: 'beta',
+                                              child: Text('Beta')),
                                         ],
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
@@ -380,9 +380,9 @@ class _SettingsPageState extends State<SettingsPage> {
                                   SettingRow(
                                     title: 'Flush DNS cache',
                                     subtitle:
-                                        'Clear local resolver entries without dropping tunnel',
+                                        'Reconnects the tunnel to clear resolver state (brief drop)',
                                     trailing: PillButton(
-                                        label: 'Flush DNS',
+                                        label: 'Reconnect + flush',
                                         onPressed: () => widget.state.onFlushDns
                                             ?.call()),
                                   ),

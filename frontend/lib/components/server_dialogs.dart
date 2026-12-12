@@ -39,23 +39,40 @@ Future<void> showServerEditor(
               child: const Text('Cancel')),
           FilledButton(
             onPressed: () {
-              final s = Server(
-                id: existing?.id ?? '',
-                name: name.text.trim().isEmpty
-                    ? address.text.trim()
-                    : name.text.trim(),
-                subscriptionId: existing?.subscriptionId ?? '',
-                address: address.text.trim(),
-                port: int.tryParse(port.text.trim()) ?? 0,
-                protocol: protocol,
-                transport: transport,
-                security: security,
-                uuid: uuid.text.trim(),
-                password: password.text,
-                sni: sni.text.trim(),
-                fingerprint: fp.text.trim(),
-                country: existing?.country ?? '',
-              );
+              // Edit via copyWith: rebuilding a bare Server dropped
+              // every field this dialog doesn't expose (method,
+              // flow, Reality pbk/sid, path/host/serviceName,
+              // customName/remark/favorite/health) and silently
+              // broke REALITY/WS servers on save.
+              final editedName = name.text.trim().isEmpty
+                  ? address.text.trim()
+                  : name.text.trim();
+              final s = existing != null
+                  ? existing.copyWith(
+                      name: editedName,
+                      address: address.text.trim(),
+                      port: int.tryParse(port.text.trim()) ?? 0,
+                      protocol: protocol,
+                      transport: transport,
+                      security: security,
+                      uuid: uuid.text.trim(),
+                      password: password.text,
+                      sni: sni.text.trim(),
+                      fingerprint: fp.text.trim(),
+                    )
+                  : Server(
+                      id: '',
+                      name: editedName,
+                      address: address.text.trim(),
+                      port: int.tryParse(port.text.trim()) ?? 0,
+                      protocol: protocol,
+                      transport: transport,
+                      security: security,
+                      uuid: uuid.text.trim(),
+                      password: password.text,
+                      sni: sni.text.trim(),
+                      fingerprint: fp.text.trim(),
+                    );
               Navigator.pop(c);
               store.saveServer(s);
             },
