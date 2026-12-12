@@ -1341,7 +1341,25 @@ func (d *Daemon) bringUp(ctx context.Context, targets []*servers.Server, pick *s
 	// list that blocks the tunnel's own endpoints.
 	var ksAllows []string
 	if st.KillSwitch {
-		ksAllows = d.resolveKillAllows(targets)
+		// Union with the PREVIOUS session's targets: on reconnect
+		// the old lockdown stays in force across the core restart,
+		// so allowances must cover endpoints the dying session was
+		// still using until the new apply lands.
+		ksAllows = d.resolveKillAllows(append(append([]*servers.Server{}, targets...), d.lastTargets...))
+		// Apply BEFORE the core starts: between TUN-up and a
+		// post-start apply there was a fail-open window (traffic
+		// egressing direct with no tunnel and no lockdown), and on
+		// reconnect the previous lockdown was torn down first,
+		// reopening egress for the whole quick-test + restart. The
+		// helper re-apply is atomic (Linux single nft transaction;
+		// Windows snapshot-preserving rule swap under a policy that
+		// stays blocked), so keeping it in force has no gap.
+		d.setApplied(true, false)
+		if err := d.applyKillSwitch(ksAllows); err != nil {
+			_ = d.cleanupApplied()
+			_ = d.machine.Transition(connection.StError, err.Error())
+			return fmt.Errorf("kill switch: %w", err)
+		}
 	}
 	_ = d.machine.Transition(connection.StStartingCore, pick.DisplayName())
 	mgr, clashPort, err := d.startCore(ctx, cfgPath, clashSecret)
@@ -1398,17 +1416,7 @@ func (d *Daemon) bringUp(ctx context.Context, targets []*servers.Server, pick *s
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if st.KillSwitch {
-		// Mark before applying so a partial apply (helper fails
-		// mid-way) is still cleaned up by the StError disconnect path.
-		d.setApplied(true, false)
-		if err := d.applyKillSwitch(ksAllows); err != nil {
-			d.stopCore()
-			_ = d.cleanupApplied()
-			_ = d.machine.Transition(connection.StError, err.Error())
-			return fmt.Errorf("kill switch: %w", err)
-		}
-	}
+	// Kill switch already applied pre-core (above); nothing to do here.
 	// A live core is not a working tunnel. Prove the outbound path
 	// through the mixed inbound before reporting "connected"; otherwise
 	// a dead server would look successful until the first HTTP request.
@@ -2114,22 +2122,46 @@ func (d *Daemon) reconnectLocked() {
 }
 
 func (d *Daemon) reconnectWith(serverID string) error {
-	// Undo the previous session's applied state BEFORE anything
-	// re-applies it: callers stop the core but left the kill switch
-	// in force, so bringUp's applyKillSwitch snapshot the CURRENT
-	// (already blocked) policy on Windows — a later killswitch-off
-	// then "restored" blockoutbound and stranded the machine
-	// blocked forever. cleanupApplied is a no-op when nothing was
-	// applied, and also re-opens egress for the quick test below.
-	_ = d.cleanupApplied()
+	// Applied-state handling across reconnect:
+	//
+	//   - Kill switch wanted again: KEEP it in force (fail-closed)
+	//     through the quick test and core restart — tearing it down
+	//     first reopened egress with no tunnel for the whole gap.
+	//     Re-apply atomically with the union of old + candidate
+	//     endpoint allows before testing (helpers preserve the
+	//     pre-lockdown snapshot on re-apply, so a later OFF still
+	//     restores the ORIGINAL policy).
+	//   - Kill switch no longer wanted: full cleanupApplied (also
+	//     re-opens egress for the quick test below).
+	//
+	// TUN cleanup runs either way (the device dies with the old
+	// core; a stale leftover must not survive into the new session).
+	d.mu.Lock()
+	all := usableServers(d.serverList)
+	tunApplied := d.appliedTun
+	d.mu.Unlock()
+	if d.settingsSnapshot().KillSwitch {
+		if tunApplied {
+			if err := d.runHelper("tun-cleanup", "--if", "connective0"); err == nil {
+				d.clearApplied(false, true)
+			} else {
+				d.log.Error("reconnect TUN cleanup: %v", err)
+			}
+		}
+		union := append(append([]*servers.Server{}, all...), d.lastTargets...)
+		if err := d.applyKillSwitch(d.resolveKillAllows(union)); err != nil {
+			d.log.Error("reconnect kill switch re-apply: %v", err)
+		} else {
+			d.setApplied(true, false)
+		}
+	} else {
+		_ = d.cleanupApplied()
+	}
 	// Re-enter the connect path below the connected-state guard.
 	// NOTE: the full candidate set is used (not just the previous
 	// server): reconnecting to a dead server in a loop helps nobody.
 	// serverID is a preference (selector default/incumbent), honored
 	// when it is alive.
-	d.mu.Lock()
-	all := usableServers(d.serverList)
-	d.mu.Unlock()
 	d.quickTest(all)
 	incumbent := ""
 	if serverID != "" {

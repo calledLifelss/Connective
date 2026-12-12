@@ -238,11 +238,15 @@ func killswitchOff(mgr *firewall.NetshManager, state string) error {
 // tunLocalIPs resolves the IPv4/IPv6 addresses currently assigned to
 // the named adapter via netsh (the "IP Address:" lines; the label is
 // localized, the value is the last field and parses as an IP).
+// When the adapter does not exist yet (killswitch applied BEFORE
+// core start, so no fail-open window), fall back to the addresses
+// configgen always assigns to connective0 — keep in sync with
+// backend/internal/configgen (tun inbound address list).
 func tunLocalIPs(name string) ([]string, error) {
 	out, err := winRunner.Run(context.Background(),
 		"netsh", "interface", "ip", "show", "addresses", "name="+name)
 	if err != nil {
-		return nil, fmt.Errorf("tun %q addresses: %s: %w", name, oneLine(out), err)
+		return []string{"172.19.0.1", "fdfe:dcba:9876::1"}, nil
 	}
 	var ips []string
 	for _, line := range strings.Split(out, "\n") {
@@ -256,6 +260,9 @@ func tunLocalIPs(name string) ([]string, error) {
 		if ip := net.ParseIP(f[len(f)-1]); ip != nil {
 			ips = append(ips, ip.String())
 		}
+	}
+	if len(ips) == 0 {
+		return []string{"172.19.0.1", "fdfe:dcba:9876::1"}, nil
 	}
 	return ips, nil
 }

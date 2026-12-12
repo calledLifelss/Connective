@@ -1924,9 +1924,14 @@ func (e *Engine) statsGet() string {
 //     connections without VPN" in system settings). The app cannot
 //     enable it programmatically, so the UI must present it as a
 //     user action, never as an app toggle that "just works".
-//   - When settings.killSwitch is on, the engine additionally treats
-//     any unexpected drop as reconnecting (never silently bare) until
-//     the user disconnects.
+//   - There is NO app-level firewall kill switch on Android
+//     (killSwitchArmed is always false — the previous
+//     ks&&Connected value claimed lockdown that does not exist).
+//     When settings.killSwitch is on, the engine's only enforcement
+//     is reconnect-on-drop: an unexpected drop goes to reconnecting
+//     (never silently bare) until the user disconnects. Between the
+//     drop and the next tunnel, traffic CAN egress direct — only
+//     the OS lockdown above closes that gap.
 func (e *Engine) lockdownStatus() string {
 	e.mu.Lock()
 	ks := e.settings.KillSwitch
@@ -1935,7 +1940,8 @@ func (e *Engine) lockdownStatus() string {
 		"bypassAllowed":     false,
 		"systemLockdown":    "os-controlled",
 		"reconnectOnDrop":   ks,
-		"killSwitchArmed":   ks && e.machine.Connected(),
+		"killSwitchArmed":   false,
+		"appKillSwitch":     "not-enforced (reconnect-on-drop only; enable OS 'Block connections without VPN' for a real kill switch)",
 		"setBlockingIsNotA": "kill switch (it only selects blocking TUN reads)",
 	})
 }
