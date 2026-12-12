@@ -26,12 +26,28 @@ ADB="${ADB:-adb}"
 die() { echo "ERROR: $*" >&2; exit 1; }
 command -v "$ADB" >/dev/null 2>&1 || die "adb not found on PATH"
 
+# PKG is interpolated into device shell commands: pin its charset.
+case "$PKG" in
+  *[!A-Za-z0-9._]*|'') die "invalid package name: $PKG" ;;
+esac
+
+# OUT is recursively deleted below: refuse anything that is not a
+# dedicated report directory (never /, ., .., $HOME, or a pre-existing
+# non-empty directory we did not create).
+case "$OUT" in
+  ""|"/"|"."|".."|"$HOME") die "refusing unsafe output dir: $OUT" ;;
+esac
+if [ -e "$OUT" ] && [ ! -f "$OUT/.connective-android-report" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
+  die "output dir exists and is not a previous report (no marker): $OUT"
+fi
+
 "$ADB" start-server >/dev/null 2>&1 || true
 "$ADB" wait-for-device
 echo "device: $("$ADB" shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
 
-rm -rf "$OUT"
+rm -rf -- "$OUT"
 mkdir -p "$OUT"
+: > "$OUT/.connective-android-report"
 
 # --- device info ---
 {
@@ -52,8 +68,13 @@ if "$ADB" shell "run-as $PKG ls files/debug/" >/dev/null 2>&1; then
   echo "pulling debug files..."
   rm -rf "$OUT/app-session" && mkdir -p "$OUT/app-session"
   # Pull each file individually (adb pull of a dir via run-as is unreliable).
-  for f in $("$ADB" shell "run-as $PKG ls files/debug/" | tr -d '\r'); do
-    # run-as + pull: stage through stdout-safe path via `run-as ... cat`?
+  # Read line-wise (filenames may contain spaces) and reject anything
+  # with a path separator: a device-side name must never become a
+  # host-side path traversal ("../x" in the redirect target).
+  "$ADB" shell "run-as $PKG ls files/debug/" | tr -d '\r' | while IFS= read -r f; do
+    case "$f" in
+      ""|*/*|*\\*|"."|"..") continue ;;
+    esac
     # Simplest reliable route: adb exec-out run-as cat > file.
     "$ADB" exec-out "run-as $PKG cat files/debug/$f" > "$OUT/app-session/$f" 2>/dev/null || echo "FAILED: $f" >&2
   done
@@ -64,8 +85,21 @@ else
   echo "NOTE: run-as unavailable (app not debuggable or not installed?)" | tee "$OUT/app-session-NOTE.txt"
 fi
 
-# --- logcat (own + VPN-relevant lines; full stream, analyst greps it) ---
-"$ADB" logcat -d -v threadtime "*:V" > "$OUT/logcat.txt" 2>&1 || echo "logcat-unavailable" > "$OUT/logcat.txt"
+# --- logcat (own process + VPN-relevant system tags ONLY) ---
+# The old "*:V" dump captured every app's verbose logs (other apps'
+# tokens, may exceed any reasonable size). Bound it: our PID via
+# pidof (covers Go engine + Kotlin + Flutter + libbox lines, the
+# lines analysis actually needs) plus the few system tags that
+# report VPN state. Fallback when pidof is unavailable: tag-filtered.
+APPPID="$("$ADB" shell pidof "$PKG" 2>/dev/null | tr -d '\r' | awk '{print $1}')"
+if [ -n "$APPPID" ]; then
+  "$ADB" logcat -d -v threadtime --pid="$APPPID" -t 20000 > "$OUT/logcat.txt" 2>&1 \
+    || echo "logcat-unavailable" > "$OUT/logcat.txt"
+  "$ADB" logcat -d -v brief -s "ConnectivityService:V" "Vpn:V" "AndroidRuntime:E" >> "$OUT/logcat.txt" 2>&1 || true
+else
+  "$ADB" logcat -d -v threadtime -t 20000 -s "AndroidRuntime:E" "ConnectivityService:V" "Vpn:V" > "$OUT/logcat.txt" 2>&1 \
+    || echo "logcat-unavailable" > "$OUT/logcat.txt"
+fi
 {
   echo "--- Connective lines ---"
   grep -i -E "connective|libbox|sing-box|VpnService|TUN|tun" "$OUT/logcat.txt" | tail -200 || true
@@ -85,8 +119,10 @@ Contents:
                          (Kotlin + Go + Flutter lines, redacted).
 - app-session/           : every session file from files/debug/
                          (connective-session-<timestamp>.log per run).
-- logcat.txt           : full device logcat at collection time.
-- logcat-filtered.txt  : Connective/VPN/TUN-relevant tail.
+- logcat.txt           : Connective-process logcat (own PID, bounded)
+                         plus VPN-relevant system tags — NOT a full
+                         device dump (other apps' logs are excluded).
+- logcat-filtered.txt  : Connective/VPN/TUN-relevant tail of the above.
 - device-info.txt      : model, android/API, ABI, package + VPN state.
 - tombstones.txt       : crash tombstone listing (names only).
 - build-info.txt       : MISSING unless filled from the in-app

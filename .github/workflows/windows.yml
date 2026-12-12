@@ -33,15 +33,15 @@ jobs:
     steps:
       # persist-credentials: false — the token must not sit in
       # .git/config readable by build/test steps (PR code).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.26'
 
-      # NOTE: subosito/flutter-action@v2 started exiting 127 on
+      # NOTE: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2 started exiting 127 on
       # windows-latest (3 consecutive runs) — download the pinned
       # stable SDK directly instead (deterministic, no action magic).
       - name: install flutter (pinned download)
@@ -53,6 +53,12 @@ jobs:
           $url = "https://storage.googleapis.com/flutter_infra_release/releases/$($entry.archive)"
           Write-Host "flutter $($entry.version) from $url"
           Invoke-WebRequest $url -OutFile C:\flutter.zip
+          # Verify against the manifest's sha256 before extracting:
+          # the zip was previously trusted on TLS alone.
+          if ($entry.sha256) {
+            $fh = (Get-FileHash C:\flutter.zip -Algorithm SHA256).Hash.ToLower()
+            if ($fh -ne $entry.sha256.ToLower()) { throw "flutter zip sha256 mismatch: $fh" }
+          }
           # NOT Expand-Archive: it truncates long paths (>260 chars,
           # common in the Flutter SDK) leaving a partial SDK that
           # passes `flutter test` but fails `flutter build windows`.
@@ -174,7 +180,7 @@ jobs:
             foreach ($f in $failed) { Write-Host "::error::frontend failed: $f" }
             if (-not $failed) { Write-Host '::error::frontend: no failure names parsed (see lab-logs artifact)' }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: windows-lab-logs
@@ -338,7 +344,7 @@ jobs:
 
       - name: upload installer artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-installer
           path: packaging\windows\installer-out\*-setup.exe
@@ -461,7 +467,7 @@ jobs:
           if ($delta) { Copy-Item $delta.FullName release-assets\ }
           Get-ChildItem release-assets | Select-Object Name, Length | Format-Table | Out-String | Write-Host
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: release-assets
@@ -479,7 +485,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-assets
           path: release-assets

@@ -53,10 +53,18 @@ function Ensure-OnPath([string]$Dir) {
     if ($env:PATH -notlike "*$Dir*") { $env:PATH = "$Dir;$env:PATH" }
 }
 
-function Download([string]$Url, [string]$Out, [long]$MinBytes = 0) {
+function Download([string]$Url, [string]$Out, [long]$MinBytes = 0, [string]$Sha256 = '') {
     # A previous interrupted run can leave a partial file behind:
-    # never trust an existing file below the expected size floor.
-    if ((Test-Path $Out) -and ((Get-Item $Out).Length -ge $MinBytes)) { return }
+    # never trust an existing file below the expected size floor —
+    # and when a hash is pinned, never trust a cached file whose
+    # hash does not match (a size floor alone accepted anything
+    # big enough, including a substituted toolchain zip).
+    if ((Test-Path $Out) -and ((Get-Item $Out).Length -ge $MinBytes)) {
+        if (-not $Sha256) { return }
+        $h = (Get-FileHash $Out -Algorithm SHA256).Hash.ToLower()
+        if ($h -eq $Sha256.ToLower()) { return }
+        Write-Host "existing download hash mismatch - re-downloading"
+    }
     if (Test-Path $Out) {
         Write-Host "existing partial download ($(Get-Item $Out | Select-Object -ExpandProperty Length) bytes) - re-downloading"
         Remove-Item $Out -Force
@@ -65,6 +73,10 @@ function Download([string]$Url, [string]$Out, [long]$MinBytes = 0) {
     Invoke-WebRequest $Url -OutFile $Out
     if ($MinBytes -gt 0 -and (Get-Item $Out).Length -lt $MinBytes) {
         Fail "download incomplete: $Out ($((Get-Item $Out).Length) bytes < $MinBytes)"
+    }
+    if ($Sha256) {
+        $h = (Get-FileHash $Out -Algorithm SHA256).Hash.ToLower()
+        if ($h -ne $Sha256.ToLower()) { Fail "sha256 mismatch for $Out : $h" }
     }
 }
 
@@ -84,7 +96,9 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         $rel = Invoke-RestMethod 'https://api.github.com/repos/git-for-windows/git/releases/latest' -Headers @{ 'User-Agent' = 'connective-build' }
         $asset = $rel.assets | Where-Object { $_.name -like 'MinGit-*-64-bit.zip' } | Select-Object -First 1
         if (-not $asset) { Fail 'MinGit asset not found in latest git-for-windows release' }
-        Download $asset.browser_download_url $mingitZip 31457280
+        $mingitSha = ''
+        if ($asset.digest) { $mingitSha = ($asset.digest -replace '^sha256:', '') }
+        Download $asset.browser_download_url $mingitZip 31457280 $mingitSha
         $mingitDir = Join-Path $Tools 'mingit'
         New-Item -ItemType Directory -Force -Path $mingitDir | Out-Null
         tar -xf $mingitZip -C $mingitDir
@@ -102,7 +116,7 @@ $GoDir = Join-Path $Tools 'go'
 $GoBin = Join-Path $GoDir 'bin\go.exe'
 if (-not (Test-Path $GoBin)) {
     $goZip = Join-Path $Tools 'go-win.zip'
-    Download 'https://go.dev/dl/go1.27.5.windows-amd64.zip' $goZip 62914560
+    Download 'https://go.dev/dl/go1.27.5.windows-amd64.zip' $goZip 62914560 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
     Say 'extracting Go (tar - handles Flutter-style long paths too)'
     New-Item -ItemType Directory -Force -Path $GoDir | Out-Null
     tar -xf $goZip -C $Tools
@@ -119,11 +133,13 @@ $FlutterDir = Join-Path $Tools 'flutter'
 $FlutterBat = Join-Path $FlutterDir 'bin\flutter.bat'
 if (-not (Test-Path $FlutterBat)) {
     $rel = Invoke-RestMethod 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json'
-    $entry = $rel.releases | Where-Object { $_.hash -eq $rel.current_release.stable } | Select-Object -First 1
-    if (-not $entry) { Fail 'stable flutter release not found in manifest' }
+    # Pinned to the CI version (3.47.5), NOT latest stable: local
+    # builds must reproduce CI, not drift with whatever shipped.
+    $entry = $rel.releases | Where-Object { $_.version -eq '3.47.5' } | Select-Object -First 1
+    if (-not $entry) { Fail 'pinned flutter 3.47.5 not found in manifest' }
     $url = "https://storage.googleapis.com/flutter_infra_release/releases/$($entry.archive)"
     $zip = Join-Path $Tools 'flutter.zip'
-    Download $url $zip 1610612736
+    Download $url $zip 1610612736 $entry.sha256
     Say "extracting Flutter SDK ($($entry.version)) with tar (Expand-Archive truncates long paths)"
     tar -xf $zip -C $Tools
     if ($LASTEXITCODE -ne 0) { Fail 'Flutter extract failed' }
@@ -225,7 +241,7 @@ Say 'fetching sing-box + wintun (pinned, hash-verified)'
 $Dist = Join-Path $Tools 'dist'
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 $sbZip = Join-Path $Tools 'sing-box.zip'
-Download 'https://github.com/SagerNet/sing-box/releases/download/v1.14.1/sing-box-1.14.1-windows-amd64.zip' $sbZip
+Download 'https://github.com/SagerNet/sing-box/releases/download/v1.14.1/sing-box-1.14.1-windows-amd64.zip' $sbZip 0 '5197f16d492d93202dc623622149a6ed040f8eca263128f91d603f2b901baa89'
 $h = (Get-FileHash $sbZip -Algorithm SHA256).Hash.ToLower()
 if ($h -ne '5197f16d492d93202dc623622149a6ed040f8eca263128f91d603f2b901baa89') { Fail "sing-box sha256 mismatch: $h" }
 $sbDir = Join-Path $Tools 'sb'
@@ -240,7 +256,7 @@ $sbLic = Get-ChildItem $sbDir -Recurse -Filter 'LICENSE' | Select-Object -First 
 if ($sbLic) { Copy-Item $sbLic (Join-Path $Dist 'LICENSE-sing-box.txt') -Force }
 
 $wtZip = Join-Path $Tools 'wintun.zip'
-Download 'https://www.wintun.net/builds/wintun-0.14.1.zip' $wtZip
+Download 'https://www.wintun.net/builds/wintun-0.14.1.zip' $wtZip 0 '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
 $wh = (Get-FileHash $wtZip -Algorithm SHA256).Hash.ToLower()
 if ($wh -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') { Fail "wintun sha256 mismatch: $wh" }
 $wtDir = Join-Path $Tools 'wintun'
