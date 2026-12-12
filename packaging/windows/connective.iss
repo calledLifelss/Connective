@@ -75,23 +75,176 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\versions\{#AppVersion}\connective
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\versions\{#AppVersion}\connective.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\versions\{#AppVersion}\connective.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent shellexec
+; runasoriginaluser: the installer runs elevated (admin), but the
+; app must start as the original (unelevated) user — an elevated
+; first run made %LOCALAPPDATA%/socket/config admin-owned and broke
+; every later unelevated launch.
+Filename: "{app}\versions\{#AppVersion}\connective.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent shellexec runasoriginaluser
+
+[UninstallDelete]
+; Trees/pointers the in-app updater adds are not in Inno's install
+; records: without these, uninstall orphaned every updater-installed
+; version (and the current.txt pointing into them).
+Type: filesandordirs; Name: "{app}\versions"
+Type: filesandordirs; Name: "{app}\staging"
+Type: files; Name: "{app}\current.txt"
+Type: files; Name: "{app}\previous.txt"
 
 [Code]
 const
   DataDirName = 'Connective';
 
+{ Compare dotted versions with an optional -suffix, segment-wise
+  on the numeric core; a bare release outranks its suffixed builds
+  (6.0.4 > 6.0.4-beta.1, and a suffixed core-equal never beats a
+  plain newer core). Returns >0 when A > B, 0 when equal, <0 else. }
+function CompareVersions(A, B: String): Integer;
+var
+  AI, BI, N, I, AV, BV: Integer;
+  ACore, BCore, ASuf, BSuf: String;
+  function CorePart(S: String; Idx: Integer): Integer;
+  var
+    P: Integer;
+  begin
+    Result := 0;
+    while Idx > 0 do
+    begin
+      P := Pos('.', S);
+      if P = 0 then
+      begin
+        Result := StrToIntDef(S, 0);
+        S := '';
+        Idx := 0;
+      end
+      else
+      begin
+        if Idx = 1 then
+        begin
+          Result := StrToIntDef(Copy(S, 1, P - 1), 0);
+          S := '';
+          Idx := 0;
+        end
+        else
+        begin
+          S := Copy(S, P + 1, Length(S));
+          Idx := Idx - 1;
+          if S = '' then Idx := 0;
+        end;
+      end;
+    end;
+  end;
+begin
+  A := Trim(A); B := Trim(B);
+  if (Length(A) > 0) and (A[1] = 'v') then A := Copy(A, 2, Length(A));
+  if (Length(B) > 0) and ((B[1] = 'v') or (B[1] = 'V')) then B := Copy(B, 2, Length(B));
+  AI := Pos('-', A); BI := Pos('-', B);
+  if AI > 0 then begin ACore := Copy(A, 1, AI - 1); ASuf := Copy(A, AI + 1, Length(A)); end
+  else begin ACore := A; ASuf := ''; end;
+  if BI > 0 then begin BCore := Copy(B, 1, BI - 1); BSuf := Copy(B, BI + 1, Length(B)); end
+  else begin BCore := B; BSuf := ''; end;
+  Result := 0;
+  N := 4;
+  I := 1;
+  while I <= N do
+  begin
+    AV := CorePart(ACore, I);
+    BV := CorePart(BCore, I);
+    if AV <> BV then
+    begin
+      if AV > BV then Result := 1 else Result := -1;
+      I := N + 1;
+    end
+    else
+      I := I + 1;
+  end;
+  if Result = 0 then
+  begin
+    if (ASuf = '') and (BSuf <> '') then Result := 1
+    else if (ASuf <> '') and (BSuf = '') then Result := -1
+    else if ASuf > BSuf then Result := 1
+    else if ASuf < BSuf then Result := -1;
+  end;
+end;
+
+{ Read the first line of an installed current.txt pointer. }
+function ReadInstalledVersion(): String;
+var
+  Lines: TArrayOfString;
+begin
+  Result := '';
+  if FileExists(ExpandConstant('{app}\current.txt')) then
+  begin
+    if LoadStringsFromFile(ExpandConstant('{app}\current.txt'), Lines) and
+       (GetArrayLength(Lines) > 0) then
+      Result := Trim(Lines[0]);
+  end;
+end;
+
 { Warn before replacing a live install: killing the core mid-tunnel
   drops the VPN. The user disconnects first, or accepts the drop.
-  Silent installs never prompt (automation owns the decision). }
+  Silent installs never prompt (automation owns the decision).
+  Downgrade guard (interactive AND silent): an installer older
+  than the version current.txt already points at (e.g. after an
+  in-app update) must refuse — [Files] would otherwise overwrite
+  current.txt/shortcuts and silently downgrade the install. }
 function InitializeSetup(): Boolean;
+var
+  Installed: String;
 begin
   Result := True;
+  Installed := ReadInstalledVersion();
+  if (Installed <> '') and (CompareVersions(Installed, '{#AppVersion}') > 0) then
+  begin
+    if not WizardSilent() then
+      MsgBox('A newer version (' + Installed + ') is already installed. '
+        + 'This installer (' + '{#AppVersion}' + ') would downgrade it. '
+        + 'Download the latest installer instead.',
+        mbError, MB_OK);
+    Result := False;
+    exit;
+  end;
   if WizardSilent() then
     exit;
   if MsgBox('Installing will stop any running Connective (VPN disconnects). Continue?',
     mbConfirmation, MB_OKCANCEL) = IDCANCEL then
     Result := False;
+end;
+
+{ Delete one candidate data dir only when it really holds
+  Connective state (marker files), never a bare same-named dir. }
+procedure DeleteDataDirIfOurs(DataDir: String);
+begin
+  if DirExists(DataDir) and
+     (FileExists(DataDir + '\settings.json') or
+      FileExists(DataDir + '\servers.json') or
+      FileExists(DataDir + '\subscriptions.json') or
+      FileExists(DataDir + '\connectived.sock')) then
+    DelTree(DataDir, True, True, True);
+end;
+
+{ The uninstaller runs ELEVATED: {localappdata} can resolve to the
+  approving admin's profile instead of the app user's, deleting the
+  wrong profile's data (or leaving the real data behind). Enumerate
+  every loaded user hive's "Local AppData" (absolute paths from
+  Shell Folders) plus the constant, and wipe each Connective data
+  dir that actually holds Connective state. }
+procedure DeleteAllConnectiveDataDirs();
+var
+  Idx: Integer;
+  SubKeyName, LocalAppData: String;
+begin
+  DeleteDataDirIfOurs(ExpandConstant('{localappdata}\') + DataDirName);
+  Idx := 0;
+  while RegEnumKeys(HKEY_USERS, Idx, SubKeyName) do
+  begin
+    Idx := Idx + 1;
+    if Pos('_Classes', SubKeyName) > 0 then
+      continue;
+    if RegQueryStringValue(HKEY_USERS,
+        SubKeyName + '\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders',
+        'Local AppData', LocalAppData) then
+      DeleteDataDirIfOurs(LocalAppData + '\' + DataDirName);
+  end;
 end;
 
 { Optional user-data wipe on uninstall. Default: preserved. Silent
@@ -100,7 +253,6 @@ end;
   NOT be called here: it raises "Internal error ... during Uninstall".) }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  DataDir: String;
   RemoveData: Boolean;
 begin
   if CurUninstallStep = usPostUninstall then
@@ -111,10 +263,6 @@ begin
         '(subscriptions, servers, settings in %LOCALAPPDATA%\Connective)',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES);
     if RemoveData then
-    begin
-      DataDir := ExpandConstant('{localappdata}\') + DataDirName;
-      if DirExists(DataDir) then
-        DelTree(DataDir, True, True, True);
-    end;
+      DeleteAllConnectiveDataDirs();
   end;
 end;
