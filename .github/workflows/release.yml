@@ -4,7 +4,7 @@ name: release
 # v0.5.1-beta.1 prerelease). Normal pushes never publish: see ci.yml.
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '!v*-android*']
 
 permissions:
   contents: write # create releases + upload assets
