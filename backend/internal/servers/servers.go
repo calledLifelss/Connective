@@ -165,16 +165,30 @@ func (s *Server) Validate() error {
 	}
 }
 
-// Key returns a stable dedup identity for a server: protocol, endpoint and
-// authentication identity. Two records with the same key describe the same
-// remote server, even if display names differ.
+// Key returns a stable dedup identity for a server: protocol,
+// endpoint, authentication AND the wire-shape fields that make two
+// records actually different servers (transport, security, path/host/
+// serviceName, flow, Reality key material). The previous key
+// (protocol|address|port|auth|method) conflated e.g. a ws+xhttp or
+// reality-rotated record with its predecessor, so Merge preserved
+// ID/favorite/custom-name/test-result onto a DIFFERENT server.
+// Two records with the same key describe the same remote server,
+// even if display names differ. Display-only fields (name, country,
+// remark, SNI) are deliberately excluded: providers rotate them
+// without changing the server itself.
 func (s *Server) Key() string {
 	auth := s.UUID
 	if auth == "" {
 		auth = s.Password
 	}
+	// Wire-shape discriminator: path/host/serviceName only matter for
+	// the transports that use them, but including them always is
+	// stable (they are empty for plain TCP records).
 	return string(s.Protocol) + "|" + s.Address + "|" +
-		fmt.Sprint(s.Port) + "|" + auth + "|" + s.Method
+		fmt.Sprint(s.Port) + "|" + auth + "|" + s.Method + "|" +
+		string(s.Transport) + "|" + string(s.Security) + "|" +
+		s.Path + "|" + s.Host + "|" + s.ServiceName + "|" +
+		s.Flow + "|" + s.PublicKey + "|" + s.ShortID
 }
 
 // NewID generates a random server ID.

@@ -2889,7 +2889,18 @@ func (d *Daemon) hAddSubscription(p json.RawMessage) (any, error) {
 	d.persistServers()
 	d.mu.Unlock()
 	d.broadcastSubs()
-	return sub, nil
+	// Fetch now (mobile parity): a just-added subscription with zero
+	// servers until a manual Update reads as broken. A fetch failure
+	// is recorded on the subscription (LastError, broadcast by
+	// refreshSubscriptions) and does NOT fail the add — the record
+	// exists and the UI shows the error on it.
+	if _, err := d.refreshSubscriptions(sub.ID); err != nil {
+		d.log.Warn("subscription %s initial fetch: %v", sub.ID, err)
+	}
+	d.mu.Lock()
+	cp := *sub
+	d.mu.Unlock()
+	return &cp, nil
 }
 
 func (d *Daemon) hListSubscriptions(p json.RawMessage) (any, error) {
@@ -2949,9 +2960,22 @@ func (d *Daemon) hEditSubscription(p json.RawMessage) (any, error) {
 			}
 			*s = cand
 			d.persistServers()
+			enabled := cand.Enabled
 			d.mu.Unlock()
 			d.broadcastSubs()
-			return s, nil
+			// Refresh after edit (mobile parity), especially on a
+			// URL change: without it the server list kept showing
+			// the OLD subscription's servers indefinitely. Failure
+			// lands in the record's LastError, not the edit result.
+			if enabled {
+				if _, err := d.refreshSubscriptions(req.ID); err != nil {
+					d.log.Warn("subscription %s post-edit fetch: %v", req.ID, err)
+				}
+			}
+			d.mu.Lock()
+			cp := *s
+			d.mu.Unlock()
+			return &cp, nil
 		}
 	}
 	d.mu.Unlock()

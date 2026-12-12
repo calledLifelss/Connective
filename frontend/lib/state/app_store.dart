@@ -947,7 +947,22 @@ class AppStore extends ChangeNotifier {
 
   // --- loading ---
 
-  Future<void> refreshAll() => _guarded(() async {
+  Future<void>? _refreshAllInFlight;
+
+  /// Single-flight full refresh (see refreshSubs): overlapping
+  /// refreshAll calls (boot + events + user actions) used to race
+  /// three large list fetches and apply them out of order.
+  Future<void> refreshAll() {
+    final inFlight = _refreshAllInFlight;
+    if (inFlight != null) return inFlight;
+    final f = _refreshAllImpl();
+    _refreshAllInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_refreshAllInFlight, f)) _refreshAllInFlight = null;
+    });
+  }
+
+  Future<void> _refreshAllImpl() => _guarded(() async {
         final rawState = await client.call('state.get');
         final state = rawState is Map
             ? Map<String, dynamic>.from(rawState)
@@ -1270,7 +1285,11 @@ class AppStore extends ChangeNotifier {
   Future<String?> tryAddSubscription(String name, String url) =>
       _guardedResult(() async {
         await client.call('subscriptions.add', {'name': name, 'url': url});
+        // The daemon fetches the new subscription before replying;
+        // pull both lists so the freshly fetched servers show up
+        // without waiting for a manual refresh.
         await refreshSubs();
+        await refreshServers();
       });
 
   Future<void> editSubscription(String id,
@@ -1300,6 +1319,7 @@ class AppStore extends ChangeNotifier {
         }
         await client.call('subscriptions.edit', payload);
         await refreshSubs();
+        await refreshServers();
       });
 
   Future<void> removeSubscription(String id) => _guarded(() async {
@@ -1308,12 +1328,14 @@ class AppStore extends ChangeNotifier {
       });
 
   Future<void> updateSubscriptions([String? id]) => _guarded(() async {
-        if (id != null) {
-          updatingSubs[id] = true;
-        } else {
-          for (final s in subscriptions) {
-            updatingSubs[s.id] = true;
-          }
+        // Mark only OUR keys: clear() in finally used to kill the
+        // spinner of a concurrent refresh that had set its own keys.
+        final mine = <String>{
+          if (id != null) id,
+          if (id == null) for (final s in subscriptions) s.id,
+        };
+        for (final k in mine) {
+          updatingSubs[k] = true;
         }
         notifyListeners();
         var ok = 0;
@@ -1324,7 +1346,10 @@ class AppStore extends ChangeNotifier {
             ok = (out['updated'] as num?)?.toInt() ?? 0;
           }
         } finally {
-          updatingSubs.clear();
+          for (final k in mine) {
+            updatingSubs.remove(k);
+          }
+          notifyListeners();
         }
         await refreshAll();
         if (ok > 0) {
@@ -1333,7 +1358,22 @@ class AppStore extends ChangeNotifier {
         }
       });
 
-  Future<void> refreshSubs() async {
+  Future<void>? _subsRefreshInFlight;
+
+  /// Single-flight subscriptions refresh (mirrors _reconnectInner):
+  /// concurrent callers share one fetch instead of racing stale
+  /// lists over each other.
+  Future<void> refreshSubs() {
+    final inFlight = _subsRefreshInFlight;
+    if (inFlight != null) return inFlight;
+    final f = _refreshSubsImpl();
+    _subsRefreshInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_subsRefreshInFlight, f)) _subsRefreshInFlight = null;
+    });
+  }
+
+  Future<void> _refreshSubsImpl() async {
     try {
       final subs = await client.call('subscriptions.list');
       if (subs is List) {
@@ -1387,7 +1427,20 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshServers() async {
+  Future<void>? _serversRefreshInFlight;
+
+  /// Single-flight servers refresh (see refreshSubs).
+  Future<void> refreshServers() {
+    final inFlight = _serversRefreshInFlight;
+    if (inFlight != null) return inFlight;
+    final f = _refreshServersImpl();
+    _serversRefreshInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_serversRefreshInFlight, f)) _serversRefreshInFlight = null;
+    });
+  }
+
+  Future<void> _refreshServersImpl() async {
     try {
       final list = await client.call('servers.list');
       if (list is List) {
