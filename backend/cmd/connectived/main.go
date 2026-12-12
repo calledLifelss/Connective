@@ -183,6 +183,40 @@ func run() error {
 	d.logFile = newDaemonLogFile(dataDir)
 	log.Seed(d.logFile.load())
 	log.SetSink(d.logFile.appendEntry)
+	// Single-instance guard FIRST — before loadState/reconcileApplied/
+	// initUpdates: a duplicate daemon used to run the boot reconciler
+	// (killswitch-off, tun-cleanup, stale-core stop) against the LIVE
+	// daemon's session before being refused at Listen. The pidfile
+	// check comes first (a bare dial registers a client and arms the
+	// last-client self-shutdown); the flock closes the simultaneous-
+	// starter window. A lock-infra failure other than "running" falls
+	// back to the probes rather than refusing to start at all.
+	sockPath, err := platform.SocketPath()
+	if err != nil {
+		return err
+	}
+	// Windows AF_UNIX paths live in the ~108-byte sockaddr_un limit:
+	// a long profile path or CONNECTIVE_DATA_DIR override would fail
+	// Listen with a cryptic error. Name the fix instead.
+	if len(sockPath) > 100 {
+		return fmt.Errorf("socket path too long for this platform (%d bytes): %s — set CONNECTIVE_DATA_DIR to a shorter path", len(sockPath), sockPath)
+	}
+	if pid := liveDaemonPid(sockPath); pid > 0 {
+		return fmt.Errorf("connectived already running (pid %d); refusing to start a second instance", pid)
+	}
+	if c, derr := net.DialTimeout("unix", sockPath, 300*time.Millisecond); derr == nil {
+		c.Close()
+		return fmt.Errorf("connectived already running (socket %s answers); refusing to start a second instance", sockPath)
+	}
+	pidPath := sockPath + ".pid"
+	if lockFile, lerr := platform.AcquireInstanceLock(pidPath); lerr == nil {
+		d.instanceLock = lockFile
+		defer lockFile.Close()
+	} else if errors.Is(lerr, platform.ErrInstanceRunning) {
+		return fmt.Errorf("connectived already running (instance lock held); refusing to start a second instance")
+	} else {
+		log.Warn("could not take instance lock (%v); falling back to pidfile/dial checks", lerr)
+	}
 	d.loadState()
 	// Undo kill switch/TUN state left behind by a crash before anything
 	// can connect (synchronous: no connect may race the cleanup).
@@ -198,49 +232,9 @@ func run() error {
 	d.initUpdates()
 	d.registerHandlers()
 
-	sockPath, err := platform.SocketPath()
-	if err != nil {
-		return err
-	}
-	// Windows AF_UNIX paths live in the ~108-byte sockaddr_un limit:
-	// a long profile path or CONNECTIVE_DATA_DIR override would fail
-	// Listen with a cryptic error. Name the fix instead.
-	if len(sockPath) > 100 {
-		return fmt.Errorf("socket path too long for this platform (%d bytes): %s — set CONNECTIVE_DATA_DIR to a shorter path", len(sockPath), sockPath)
-	}
-	// Single instance: a live daemon means we are a duplicate — never
-	// steal its endpoint (unconditional Remove used to let two daemons
-	// race over socket/pid/applied state). A stale socket file refuses
-	// the dial and is removed.
-	//
-	// The pidfile check comes FIRST and must stay first: accepting a
-	// socket connection registers a client (superseding the real UI
-	// connection), and closing it arms the last-client self-shutdown —
-	// a bare dial-out probe once kicked the UI off and then shut the
-	// live daemon (and tunnel) down seconds later. The dial remains as
-	// the fallback for a daemon whose pidfile is missing/stale.
-	if pid := liveDaemonPid(sockPath); pid > 0 {
-		return fmt.Errorf("connectived already running (pid %d); refusing to start a second instance", pid)
-	}
-	if c, derr := net.DialTimeout("unix", sockPath, 300*time.Millisecond); derr == nil {
-		c.Close()
-		return fmt.Errorf("connectived already running (socket %s answers); refusing to start a second instance", sockPath)
-	}
-	// Atomic serialization for simultaneous starters: the checks
-	// above still have a window (both pass, both Remove+Listen).
-	// The flock on the pidfile closes it — exactly one starter
-	// wins; the loser refuses here instead of stealing the
-	// endpoint. A lock-infra failure falls back to the probes
-	// above rather than refusing to start at all.
-	pidPath := sockPath + ".pid"
-	if lockFile, lerr := platform.AcquireInstanceLock(pidPath); lerr == nil {
-		d.instanceLock = lockFile
-		defer lockFile.Close()
-	} else if errors.Is(lerr, platform.ErrInstanceRunning) {
-		return fmt.Errorf("connectived already running (instance lock held); refusing to start a second instance")
-	} else {
-		log.Warn("could not take instance lock (%v); falling back to pidfile/dial checks", lerr)
-	}
+	// sockPath + single-instance guard already ran above (before any
+	// reconcile/update work could touch a live daemon's state). A
+	// stale socket file refuses the dial and is removed here.
 	os.Remove(sockPath)
 	l, err := net.Listen("unix", sockPath)
 	if err != nil {
@@ -1192,6 +1186,16 @@ func (d *Daemon) clearApplied(kill, tun bool) {
 // the IPC listener so nothing else exists yet. On cleanup failure the
 // marker stays so the next boot retries.
 func (d *Daemon) reconcileApplied() {
+	// Live-session guard: this also runs (in a goroutine) after every
+	// auth.set. Mid-session the applied markers legitimately describe
+	// the RUNNING session, and reconciling them tore down a live
+	// tunnel/kill switch under a Connected machine (auth retry racing
+	// its own reconnect). Boot reconcile (disconnected, no core) is
+	// the only case that must proceed.
+	if d.machine.Connected() || d.coreMgr != nil || d.recoveryUnderway() {
+		d.log.Info("reconcile: skipping, live session in progress (state=%s)", d.machine.State())
+		return
+	}
 	// System-proxy crash recovery runs regardless of the KS/TUN
 	// marker: a proxy-only session that was killed left ProxyEnable
 	// (or gsettings manual mode) pointing at a dead local port, and
@@ -2598,6 +2602,20 @@ func (d *Daemon) hUpdateSettings(p json.RawMessage) (any, error) {
 	// silently drop/truncate them and pretend the update succeeded).
 	if err := checkSplitApps(s.SplitApps); err != nil {
 		return nil, err
+	}
+	// Binary paths aim the ELEVATED helper/core launch: validate at
+	// the door (root-owned or shipped-next-to-daemon only), not just
+	// at launch time — a planted settings.json must be rejected
+	// here with a clear error instead of stored for later elevation.
+	if s.CorePath != "" {
+		if err := platform.TrustedBinary(s.CorePath); err != nil {
+			return nil, fmt.Errorf("corePath untrusted: %w", err)
+		}
+	}
+	if s.HelperPath != "" {
+		if err := platform.TrustedBinary(s.HelperPath); err != nil {
+			return nil, fmt.Errorf("helperPath untrusted: %w", err)
+		}
 	}
 	s.Validate()
 	// Persist BEFORE applying: a failed save must leave the live

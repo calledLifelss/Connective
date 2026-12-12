@@ -366,6 +366,18 @@ func (s *Server) serveConn(nc net.Conn) {
 		go func(req Message, h Handler) {
 			defer c.wg.Done()
 			defer func() { <-c.sem }()
+			// A panicking handler must never kill the daemon: recover,
+			// answer this request with an error frame, keep serving.
+			defer func() {
+				if r := recover(); r != nil {
+					resp := Message{V: Version, ID: req.ID, Type: req.Type,
+						Error: fmt.Sprintf("internal error in %s", req.Type)}
+					select {
+					case c.send <- resp:
+					case <-c.done:
+					}
+				}
+			}()
 			out, err := h(req.Payload)
 			resp := Message{V: Version, ID: req.ID, Type: req.Type}
 			if err != nil {

@@ -14,10 +14,13 @@ import (
 // particular safe to elevate via the privileged helper. Policy (all on
 // the fully resolved path, so a symlink cannot smuggle a temp-dir or
 // world-writable target past the string checks): absolute path, never
-// under temp dirs, regular file owned by root or the current user and
-// not group/world-writable, parent directory likewise owned and not
-// group/world-writable. A malicious or sloppy settings.json must not
-// turn the elevation prompt into arbitrary root execution.
+// under temp dirs, regular file not group/world-writable, and — the
+// elevation-critical rule — owned by root OR located next to the
+// running executable (the shipped install layout: daemon, helper and
+// sing-box side by side). Same-UID ownership alone is NOT enough: a
+// planted ~/evil-helper would pass it, and settings.json is
+// user-writable input that must never be able to aim the elevation
+// prompt at an arbitrary binary. Parent directory likewise.
 func isTrustedBinary(path string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("not absolute: %q", path)
@@ -41,7 +44,7 @@ func isTrustedBinary(path string) error {
 	if fi.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("group/world-writable binary refused: %q", path)
 	}
-	if err := checkTrustedOwner(fi, path); err != nil {
+	if err := checkTrustedOwner(fi, resolved); err != nil {
 		return err
 	}
 	parent := filepath.Dir(resolved)
@@ -58,21 +61,43 @@ func isTrustedBinary(path string) error {
 	return nil
 }
 
-// checkTrustedOwner requires root or current-user ownership: a binary
-// owned by another user (or a shipped install tree writable by a group
-// an attacker controls) is not a safe elevation target. Same-uid
-// ownership is accepted because same-uid processes already control the
-// user's own files; the cached-password deputy is closed separately by
-// clearing session auth whenever configured binary paths change.
+// executableDir is the resolved directory of the running binary
+// (daemon or helper invoking this check), or "" if unavailable.
+func executableDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe)
+}
+
+// checkTrustedOwner requires root ownership, or current-user ownership
+// of a file/dir located in the executable's own directory (shipped
+// layout). Same-UID anywhere else (~/bin, ~/Downloads, a PATH plant)
+// is refused for elevation targets.
 func checkTrustedOwner(fi os.FileInfo, path string) error {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return nil // non-unix Stat_t: owner check not available
 	}
-	if st.Uid == 0 || int(st.Uid) == os.Geteuid() {
+	if st.Uid == 0 {
 		return nil
 	}
-	return fmt.Errorf("binary not owned by root or the current user: %q", path)
+	if int(st.Uid) == os.Geteuid() {
+		dir := path
+		if fi.IsDir() {
+			// path is the directory itself.
+		} else {
+			dir = filepath.Dir(path)
+		}
+		if exeDir := executableDir(); exeDir != "" && dir == exeDir {
+			return nil
+		}
+	}
+	return fmt.Errorf("binary not owned by root or shipped next to the daemon: %q", path)
 }
 
 // TrustedBinary validates path for execution (see isTrustedBinary).

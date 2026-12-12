@@ -55,7 +55,36 @@ func isTrustedBinary(path string) error {
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("not a regular file: %q", path)
 	}
+	// Elevation target location: an elevated binary must live either next
+	// to the running executable (shipped layout) or under an
+	// admin-owned install root (Program Files / Windows). The old
+	// blocklist let C:\Users\<user>\evil.exe through — a planted
+	// settings.json HelperPath aimed UAC straight at it.
+	if !trustedWindowsLocation(lower) {
+		return fmt.Errorf("untrusted location (must ship next to the daemon or under Program Files): %q", path)
+	}
 	return nil
+}
+
+// trustedWindowsLocation reports whether the normalized path is in
+// the executable's own directory or an admin-owned install root.
+func trustedWindowsLocation(lower string) bool {
+	roots := []string{}
+	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "SystemRoot"} {
+		if v := os.Getenv(env); v != "" {
+			roots = append(roots, strings.ToLower(strings.ReplaceAll(v, "/", "\\"))+"\\")
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := strings.ToLower(strings.ReplaceAll(filepath.Dir(exe), "/", "\\"))
+		roots = append(roots, dir+"\\")
+	}
+	for _, r := range roots {
+		if strings.HasPrefix(lower, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // TrustedBinary validates path for execution (see isTrustedBinary).
