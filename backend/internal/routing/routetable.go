@@ -19,18 +19,20 @@ type routeEntry struct {
 }
 
 // parseIPv4Table parses `route print -4` IPv4 Route Table rows.
+//
+// Locale-independent by construction: everything except the numeric
+// columns is localized output (the "Network Destination" header, the
+// "On-link" gateway word — which is TWO words in several locales,
+// e.g. de "Auf Verbindung", es "Enlace en red"). So rows are
+// recognized structurally instead: dest and mask parse as IPv4, the
+// last field is an integer metric, the second-to-last parses as the
+// interface IPv4, and whatever sits between mask and interface is
+// either a gateway IP (one token) or the localized on-link phrase
+// (any non-IP tokens → gateway is the interface itself).
 func parseIPv4Table(out string) ([]routeEntry, error) {
 	var entries []routeEntry
-	inTable := false
 	for _, line := range strings.Split(out, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "Network Destination") {
-			inTable = true
-			continue
-		}
-		if !inTable {
-			continue
-		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "=") {
 			if len(entries) > 0 {
 				break
@@ -43,17 +45,15 @@ func parseIPv4Table(out string) ([]routeEntry, error) {
 		}
 		dest := parseIPv4(f[0])
 		mask := parseIPv4(f[1])
-		gw := net.ParseIP(f[2])
-		iface := net.ParseIP(f[3])
-		metric, _ := strconv.Atoi(f[4])
-		if dest == nil || mask == nil || iface == nil {
+		iface := parseIPv4(f[len(f)-2])
+		metric, merr := strconv.Atoi(f[len(f)-1])
+		if dest == nil || mask == nil || iface == nil || merr != nil {
 			continue
 		}
+		gw := parseIPv4(strings.Join(f[2:len(f)-2], " "))
 		if gw == nil {
-			// "On-link": directly attached, gateway is the interface.
-			if !strings.EqualFold(f[2], "On-link") {
-				continue
-			}
+			// Localized "on-link": directly attached, so the
+			// gateway IS the interface address.
 			gw = iface
 		}
 		entries = append(entries, routeEntry{
@@ -65,6 +65,26 @@ func parseIPv4Table(out string) ([]routeEntry, error) {
 		return nil, fmt.Errorf("routing: empty IPv4 route table")
 	}
 	return entries, nil
+}
+
+// firstIPv4InText returns the first dotted-quad IPv4 token in text.
+// Used for `netsh interface ip show addresses`, whose "IP Address:"
+// label is localized but whose output order (interface address
+// first) and IP tokens are not. CIDR tokens ("10.0.0.0/30") do not
+// parse as IPs and are skipped.
+func firstIPv4InText(out string) (string, bool) {
+	for _, tok := range strings.FieldsFunc(out, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\r', '\n', ':', ',', ';':
+			return true
+		}
+		return false
+	}) {
+		if ip := parseIPv4(tok); ip != nil {
+			return ip.String(), true
+		}
+	}
+	return "", false
 }
 
 // longestMatch implements longest-prefix match with metric tie-break

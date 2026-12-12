@@ -1205,7 +1205,11 @@ func (e *Engine) protectedTCPTestFunc(opts tester.Options) func(context.Context,
 	return func(ctx context.Context, s *servers.Server) tester.Result {
 		var err error
 		var latency int64 = -1
-		for i := 0; i <= opts.Retries; i++ {
+		retries := opts.Retries
+		if retries < 0 {
+			retries = 0
+		}
+		for i := 0; i <= retries; i++ {
 			latency, err = e.protectedTCPing(ctx, s.Address, s.Port, opts.Timeout)
 			if err == nil || ctx.Err() != nil {
 				break

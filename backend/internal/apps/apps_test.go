@@ -14,7 +14,10 @@ func TestNormalizeAppID(t *testing.T) {
 		"":                               "",
 		"   ":                            "",
 		".exe":                           "",
-		"has space":                      "",
+		"has space":                      "has space",
+		"Microsoft Teams.exe":            "microsoft teams",
+		"Café.exe":                       "café",
+		"browser (deleted)":              "browser",
 		"evil;rm":                        "",
 		"a/b/../c":                       "c",
 		"UPPER.EXE":                      "upper",
@@ -27,7 +30,7 @@ func TestNormalizeAppID(t *testing.T) {
 }
 
 func TestNormalizeListDedupesAndCaps(t *testing.T) {
-	in := []string{"Firefox", "firefox", "FIREFOX.EXE", "", "  ", "discord", "has space", "slack"}
+	in := []string{"Firefox", "firefox", "FIREFOX.EXE", "", "  ", "discord", "bad;name", "slack"}
 	got := NormalizeList(in, 3)
 	if len(got) != 3 || got[0] != "firefox" || got[1] != "discord" || got[2] != "slack" {
 		t.Fatalf("bad normalize: %v", got)

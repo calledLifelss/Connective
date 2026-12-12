@@ -94,6 +94,59 @@ func TestRunBulk(t *testing.T) {
 	}
 }
 
+func TestNegativeRetriesStillAttemptsOnce(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	port := l.Addr().(*net.TCPAddr).Port
+	s := &servers.Server{ID: "x", Address: "127.0.0.1", Port: port, Protocol: servers.ProtocolVLESS}
+	r := TCPTestFunc(Options{Timeout: 2 * time.Second, Retries: -3})(context.Background(), s)
+	if r.Err != nil {
+		t.Fatalf("negative retries must still attempt once: %v", r.Err)
+	}
+	Outcome(s, Result{ServerID: "x", LatencyMs: -1})
+	if s.Health != servers.HealthUnhealthy {
+		t.Fatalf("nil-error negative-latency result must not read healthy: %+v", s)
+	}
+}
+
+func TestRunBulkConsumerStopsStillTerminates(t *testing.T) {
+	mk := func(id string) *servers.Server {
+		return &servers.Server{ID: id, Address: "192.0.2.1", Port: 443, Protocol: servers.ProtocolVLESS}
+	}
+	var list []*servers.Server
+	for i := 0; i < 10; i++ {
+		list = append(list, mk(string(rune('a'+i))))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range RunBulk(ctx, list, Defaults(), func(context.Context, *servers.Server) Result {
+			return Result{Err: context.Canceled}
+		}) {
+			cancel() // consumer stops after first result + cancels
+			return
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("RunBulk hung after consumer stopped (unbuffered send deadlock)")
+	}
+}
+
 func TestRunBulkCancel(t *testing.T) {
 	mk := func(id string) *servers.Server {
 		return &servers.Server{ID: id, Address: "192.0.2.1", Port: 443, Protocol: servers.ProtocolVLESS}

@@ -12,30 +12,43 @@ import (
 	"connective/backend/internal/platform"
 )
 
-// defaultRoutes for Windows: parse `route print -4` structurally —
-// default rows are the numeric 0.0.0.0/0.0.0.0 entries (destination,
-// netmask, gateway, interface-IP, metric), so header localization
-// cannot break it. Output format is change-detection-only.
+// defaultRoutes for Windows: parse `route print -4` and `-6`
+// structurally — default rows are the numeric 0.0.0.0/0.0.0.0 (v4)
+// and ::/0 entries (v6), so header localization cannot break it.
+// IPv6 included: a v6-only default change altered no v4 row (L5).
+// Output format is change-detection-only.
 func defaultRoutes() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "route", "print", "-4")
-	platform.ApplyHideWindow(cmd)
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
+	var def []string
+	for _, fam := range []string{"-4", "-6"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, "route", "print", fam)
+		platform.ApplyHideWindow(cmd)
+		out, err := cmd.Output()
+		cancel()
+		if err != nil {
+			if fam == "-4" {
+				return "", err
+			}
+			continue // v6 unavailable: v4 snapshot still usable
+		}
+		def = append(def, parseWindowsDefaultRoutes(string(out))...)
 	}
-	return parseWindowsDefaultRoutes(string(out)), nil
+	sort.Strings(def)
+	return strings.Join(def, ","), nil
 }
 
-func parseWindowsDefaultRoutes(out string) string {
+func parseWindowsDefaultRoutes(out string) []string {
 	var def []string
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) >= 5 && f[0] == "0.0.0.0" && f[1] == "0.0.0.0" {
-			def = append(def, f[3]+"="+f[2])
+		if len(f) < 5 {
+			continue
+		}
+		if f[0] == "0.0.0.0" && f[1] == "0.0.0.0" {
+			def = append(def, f[3]+"="+f[2]) // v4 default
+		} else if f[0] == "::/0" && f[1] == "::" {
+			def = append(def, "v6:"+f[3]+"="+f[2]) // v6 default
 		}
 	}
-	sort.Strings(def)
-	return strings.Join(def, ",")
+	return def
 }

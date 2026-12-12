@@ -86,6 +86,9 @@ func Probe(ctx context.Context, proxyURL, testURL string, timeout time.Duration)
 		transport.Proxy = http.ProxyURL(proxy)
 	}
 	client := &http.Client{Transport: transport, Timeout: timeout}
+	// The cloned transport is per-probe: without this its idle
+	// connections (and goroutines) pile up per health tick.
+	defer transport.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, testURL, nil)
 	if err != nil {
 		return err
@@ -95,11 +98,19 @@ func Probe(ctx context.Context, proxyURL, testURL string, timeout time.Duration)
 		return fmt.Errorf("probe %s: %w", testURL, err)
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if n == 0 {
+			// An empty 2xx is how many captive portals answer
+			// before auth: accepting it reads "healthy" with
+			// no working path. (A portal serving an HTML login
+			// page still passes — undetectable without an
+			// expected-body config; 204 endpoints unaffected.)
+			return fmt.Errorf("probe %s: empty %s body", testURL, resp.Status)
+		}
 		return nil
 	}
 	return fmt.Errorf("probe %s: unexpected status %s", testURL, resp.Status)
@@ -177,9 +188,21 @@ func (w *Watcher) Start() {
 		confirm = 1
 	}
 	go func() {
-		base, err := take()
-		if err != nil {
-			base = ""
+		// Baseline must be a SUCCESSFUL snapshot: falling back to
+		// "" on error made the first good snapshot look like a
+		// network change and fired a spurious OnChange reconnect.
+		var base string
+		for {
+			b, berr := take()
+			if berr == nil {
+				base = b
+				break
+			}
+			select {
+			case <-w.stop:
+				return
+			case <-time.After(interval):
+			}
 		}
 		pending, rounds := "", 0
 		tick := time.NewTicker(interval)

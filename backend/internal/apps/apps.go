@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // App is one distinct running program.
@@ -43,16 +44,31 @@ func NormalizeAppID(s string) string {
 	}
 	lower := strings.ToLower(s)
 	lower = strings.TrimSuffix(lower, ".exe")
+	// Kernel-appended marker on /proc/PID/exe for binaries replaced
+	// on disk while running ("app (deleted)"): identity is the app,
+	// not the deleted inode, or upgraded running apps vanish.
+	lower = strings.TrimSuffix(lower, " (deleted)")
+	lower = strings.TrimSpace(lower)
 	if lower == "" {
 		return ""
 	}
 	if len(lower) > 128 {
 		return ""
 	}
+	// Real exe names contain spaces and non-ASCII letters
+	// ("Microsoft Teams", "café"); the old ASCII-only charset
+	// rejected them, so those apps vanished from the picker and
+	// their split entries were dropped. Accept letters/digits
+	// (any script), space, and ._-+ ; reject shell/path metachars.
 	for _, c := range lower {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' || c == '+') {
-			return ""
+		if unicode.IsLetter(c) || unicode.IsDigit(c) ||
+			c == '.' || c == '_' || c == '-' || c == '+' || c == ' ' {
+			continue
 		}
+		return ""
+	}
+	if strings.Trim(lower, ". ") == "" {
+		return ""
 	}
 	return lower
 }
@@ -155,7 +171,11 @@ func linuxProcesses() []string {
 		// basename — truncated ids can never match a split-tunnel
 		// rule, so the app they name stays on the VPN.
 		if target, err := os.Readlink(filepath.Join(procRoot, name, "exe")); err == nil {
-			if base := filepath.Base(strings.TrimSpace(target)); base != "" && base != "." && base != "/" {
+			// Upgraded-while-running binaries read back with a
+			// " (deleted)" suffix; strip it so the app keeps
+			// its identity in the picker and split rules.
+			target = strings.TrimSuffix(strings.TrimSpace(target), " (deleted)")
+			if base := filepath.Base(target); base != "" && base != "." && base != "/" {
 				out = append(out, base)
 				continue
 			}

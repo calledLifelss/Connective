@@ -89,15 +89,10 @@ func TunAddress(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("routing: tun address: %w", err)
 	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "IP Address") {
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) == 2 {
-				if ip := net.ParseIP(strings.TrimSpace(parts[1])); ip != nil {
-					return ip.String(), nil
-				}
-			}
-		}
+	// The "IP Address:" label is localized; the interface address
+	// is the first IPv4 token netsh prints. Parse it structurally.
+	if ip, ok := firstIPv4InText(out); ok {
+		return ip, nil
 	}
 	return "", fmt.Errorf("routing: no address on %q", name)
 }

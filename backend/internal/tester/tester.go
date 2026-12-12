@@ -61,7 +61,10 @@ func TCPing(ctx context.Context, address string, port int, timeout time.Duration
 // Outcome applies a Result to its server record.
 func Outcome(s *servers.Server, r Result) {
 	s.LastTest = r.At
-	if r.Err != nil {
+	if r.Err != nil || r.LatencyMs < 0 {
+		// LatencyMs < 0 with a nil error is the "never actually
+		// tested" shape (e.g. a negative-Retries zero-attempt run):
+		// it must never read as healthy.
 		s.LatencyMs = -1
 		s.Health = servers.HealthUnhealthy
 		return
@@ -96,7 +99,12 @@ func RunBulk(ctx context.Context, list []*servers.Server, opts Options, test fun
 			go func(srv *servers.Server) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				out <- test(ctx, srv)
+				// Never block forever on a consumer that stopped
+				// reading (cancel): the send races ctx.Done.
+				select {
+				case out <- test(ctx, srv):
+				case <-ctx.Done():
+				}
 			}(s)
 		}
 		wg.Wait()
@@ -109,7 +117,14 @@ func TCPTestFunc(opts Options) func(context.Context, *servers.Server) Result {
 	return func(ctx context.Context, s *servers.Server) Result {
 		var err error
 		var latency int64 = -1
-		for i := 0; i <= opts.Retries; i++ {
+		// Negative Retries would run ZERO attempts and return a
+		// nil-error Result that Outcome read as healthy. Clamp:
+		// at least one attempt always runs.
+		retries := opts.Retries
+		if retries < 0 {
+			retries = 0
+		}
+		for i := 0; i <= retries; i++ {
 			latency, err = TCPing(ctx, s.Address, s.Port, opts.Timeout)
 			if err == nil || ctx.Err() != nil {
 				break

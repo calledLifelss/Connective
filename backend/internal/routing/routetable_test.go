@@ -76,6 +76,59 @@ func TestMetricTieBreak(t *testing.T) {
 	}
 }
 
+// Localized (German) route print: header labels and the on-link
+// phrase differ ("Auf Verbindung" is two tokens) — parsing must be
+// structural, not English-text-dependent.
+const fixtureRoutePrintDE = `===========================================================================
+Schnittstellenliste
+  7...Intel Ethernet
+ 21...connective0
+===========================================================================
+
+IPv4-Routentabelle
+===========================================================================
+Aktive Routen:
+Zielnetzwerk        Netzwerkmaske          Gateway       Schnittstelle  Metrik
+          0.0.0.0          0.0.0.0      192.168.1.1    192.168.1.50     25
+        127.0.0.0        255.0.0.0         Auf Verbindung         127.0.0.1    331
+      192.168.1.0    255.255.255.0         Auf Verbindung      192.168.1.50    281
+===========================================================================
+Persistente Routen:
+  Keine
+`
+
+func TestParseIPv4TableLocalizedDE(t *testing.T) {
+	entries, err := parseIPv4Table(fixtureRoutePrintDE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("got %d entries, want 3", len(entries))
+	}
+	best, ok := longestMatch(entries, net.ParseIP("8.8.8.8"))
+	if !ok || best.Gateway.String() != "192.168.1.1" || best.Iface.String() != "192.168.1.50" {
+		t.Fatalf("default route wrong: %+v %v", best, ok)
+	}
+	lan, ok := longestMatch(entries, net.ParseIP("192.168.1.9"))
+	if !ok || lan.Gateway.String() != "192.168.1.50" {
+		t.Fatalf("on-link gateway must be the interface: %+v %v", lan, ok)
+	}
+}
+
+func TestFirstIPv4InTextLocalized(t *testing.T) {
+	out := `
+Konfiguration für Schnittstelle "connective0"
+    DHCP aktiviert:          Nein
+    IP-Adresse:              172.19.0.1
+    Teilnetzpräfix:          172.19.0.0/30 (Maske 255.255.255.252)
+    Standardgateway:         0.0.0.0
+`
+	ip, ok := firstIPv4InText(out)
+	if !ok || ip != "172.19.0.1" {
+		t.Fatalf("firstIPv4 = %q %v, want 172.19.0.1", ip, ok)
+	}
+}
+
 func TestParseEmptyTable(t *testing.T) {
 	if _, err := parseIPv4Table("nothing here"); err == nil {
 		t.Fatal("empty table must fail")

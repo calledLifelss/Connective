@@ -15,6 +15,23 @@ func TestDefaultRouteLive(t *testing.T) {
 	t.Logf("default via %s dev %s", gw, iface)
 }
 
+// Multi-homed: two defaults, the SECOND row has the lower metric
+// and must win (the old first-row logic picked the backup link).
+func TestParseDefaultRouteLowestMetric(t *testing.T) {
+	raw := "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
+		"ethbackup\t00000000\t0101A8C0\t0003\t0\t0\t5000\t00000000\t0\t0\t0\n" +
+		"ethmain\t00000000\tFE01A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n" +
+		"ethmain\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n"
+	iface, gw, err := parseDefaultRoute(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// FE01A8C0 little-endian decodes to 192.168.1.254.
+	if iface != "ethmain" || gw != "192.168.1.254" {
+		t.Fatalf("got %q via %q, want ethmain via 192.168.1.254", iface, gw)
+	}
+}
+
 func TestHexIP(t *testing.T) {
 	// 192.168.1.1 little-endian hex as stored in /proc/net/route.
 	if got := hexIP("0101A8C0"); got != "192.168.1.1" {

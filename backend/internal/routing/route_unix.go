@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -16,13 +17,36 @@ func DefaultRoute() (iface, gateway string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	for _, line := range strings.Split(string(raw), "\n")[1:] {
+	return parseDefaultRoute(string(raw))
+}
+
+// parseDefaultRoute picks the effective default route from
+// /proc/net/route content: among dest-0 entries with a gateway, the
+// LOWEST metric wins (kernel preference). Returning the first row
+// picked the wrong gateway on multi-homed hosts (e.g. a high-metric
+// backup link listed before the preferred one).
+func parseDefaultRoute(raw string) (string, string, error) {
+	bestMetric := -1
+	var bestIface, bestGW string
+	for _, line := range strings.Split(raw, "\n")[1:] {
 		f := strings.Fields(line)
-		if len(f) >= 3 && f[1] == "00000000" && f[2] != "00000000" {
-			return f[0], hexIP(f[2]), nil
+		if len(f) < 8 || f[1] != "00000000" || f[2] == "00000000" {
+			continue
+		}
+		metric, err := strconv.Atoi(f[6])
+		if err != nil {
+			metric = 1 << 30 // malformed loses to every sane metric
+		}
+		if bestMetric < 0 || metric < bestMetric {
+			bestMetric = metric
+			bestIface = f[0]
+			bestGW = hexIP(f[2])
 		}
 	}
-	return "", "", fmt.Errorf("routing: no default route found")
+	if bestMetric < 0 {
+		return "", "", fmt.Errorf("routing: no default route found")
+	}
+	return bestIface, bestGW, nil
 }
 
 // EgressIface returns the interface the kernel would actually use for
