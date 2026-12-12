@@ -428,14 +428,28 @@ func dnsConfigIran() map[string]any {
 	return map[string]any{
 		"servers": []any{
 			map[string]any{"tag": "iran-dns", "type": "udp", "server": "178.22.122.100"},
+			map[string]any{"tag": "iran-dns-2", "type": "udp", "server": "185.51.200.2"},
 			map[string]any{"tag": "remote-dns", "type": "https", "server": "cloudflare-dns.com", "path": "/dns-query", "detour": ProxyTag},
+			map[string]any{"tag": "remote-dns-2", "type": "https", "server": "dns.google", "path": "/dns-query", "detour": ProxyTag},
 			map[string]any{"tag": "local-dns", "type": "local"},
 		},
+		// Real failover, not just extra server entries: sing-box
+		// picks one server per query, so a listed-but-unreferenced
+		// backup never answers. Each primary is queried with
+		// `evaluate` (bounded timeout); a usable answer is returned
+		// by `respond`, and a timeout/SERVFAIL/REFUSED falls through
+		// to the backup resolver for the same query class. Never
+		// fall back to local-dns here — that would leak lookups.
 		"rules": []any{
-			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "server": "iran-dns"},
 			map[string]any{"clash_mode": "direct", "server": "local-dns"},
+			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "action": "evaluate", "server": "iran-dns", "tag": "iran-primary", "timeout": "3s"},
+			map[string]any{"match_response": "iran-primary", "response_rcode": []string{"NOERROR", "NXDOMAIN"}, "action": "respond"},
+			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "server": "iran-dns-2"},
+			map[string]any{"action": "evaluate", "server": "remote-dns", "tag": "remote-primary", "timeout": "3s"},
+			map[string]any{"match_response": "remote-primary", "response_rcode": []string{"NOERROR", "NXDOMAIN"}, "action": "respond"},
 		},
-		"final": "remote-dns",
+		"final":   "remote-dns-2",
+		"timeout": "5s",
 	}
 }
 
@@ -443,8 +457,10 @@ func dnsConfigIran() map[string]any {
 // server objects (sing-box >= 1.12; legacy string addresses were
 // removed in 1.14 — verified by `sing-box check`).
 //
-//	proxy-aware/custom: DoT to 8.8.8.8 detoured through the proxy so
+//	proxy-aware/custom: DoH (443) detoured through the proxy so
 //	lookups neither leak plaintext to the LAN nor bypass the tunnel.
+//	DoH, not DoT: many proxy exits block/filter outbound 853 while
+//	443 stays open, which made a healthy tunnel look dead.
 //	system: no tunnel DNS at all — hijacked queries go to the OS
 //	resolver directly (user asked for system DNS behavior).
 func dnsConfig(mode string) map[string]any {
@@ -459,7 +475,8 @@ func dnsConfig(mode string) map[string]any {
 	}
 	return map[string]any{
 		"servers": []any{
-			map[string]any{"tag": "proxy-dns", "type": "tls", "server": "8.8.8.8", "detour": "proxy"},
+			map[string]any{"tag": "proxy-dns", "type": "https", "server": "cloudflare-dns.com", "path": "/dns-query", "detour": "proxy"},
+			map[string]any{"tag": "proxy-dns-2", "type": "https", "server": "dns.google", "path": "/dns-query", "detour": "proxy"},
 			// No detour on local-dns: sing-box 1.14 rejects a detour
 			// to a direct outbound ("detour to an empty direct
 			// outbound makes no sense"), which broke EVERY hostname
@@ -469,10 +486,18 @@ func dnsConfig(mode string) map[string]any {
 			// resolver directly.
 			map[string]any{"tag": "local-dns", "type": "local"},
 		},
+		// Same evaluate/respond failover as the Iran profile: the
+		// primary answer is used when it arrives usable within the
+		// timeout; otherwise the query falls through to the second
+		// provider as `final`. Both detour via the proxy, so the
+		// backup cannot leak to the LAN/carrier resolver.
 		"rules": []any{
 			map[string]any{"clash_mode": "direct", "server": "local-dns"},
+			map[string]any{"action": "evaluate", "server": "proxy-dns", "tag": "proxy-primary", "timeout": "3s"},
+			map[string]any{"match_response": "proxy-primary", "response_rcode": []string{"NOERROR", "NXDOMAIN"}, "action": "respond"},
 		},
-		"final": "proxy-dns",
+		"final":   "proxy-dns-2",
+		"timeout": "5s",
 	}
 }
 
@@ -571,6 +596,9 @@ func routeConfig(mode Mode, final string, splitMode string, splitApps []string, 
 	// reaches a rule (hardcoded IPs, app-resolved DNS).
 	if mode == ModeIranDirect {
 		rules = append(rules,
+			// Shecan resolvers must go direct explicitly, not only
+			// when the geoip-ir set happens to contain them.
+			map[string]any{"ip_cidr": []string{"178.22.122.100/32", "185.51.200.2/32"}, "action": "route", "outbound": "direct"},
 			map[string]any{"rule_set": []string{rulesets.GeoIPIRTag}, "action": "route", "outbound": "direct"},
 			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "action": "route", "outbound": "direct"},
 		)

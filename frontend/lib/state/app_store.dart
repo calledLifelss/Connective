@@ -52,6 +52,11 @@ String friendlyError(Object e) {
     return "Kill switch and split tunneling can't both be on. "
         'Turn one of them off.';
   }
+  if (msg.contains('needs at least one package') ||
+      msg.contains('needs at least one app')) {
+    return 'Split tunneling is set to selected apps only, but no app '
+        'is selected. Pick at least one app or turn split tunneling off.';
+  }
   if (msg.contains('split app list exceeds')) {
     return 'Split tunnel list is full ($kMaxSplitApps apps). '
         'Remove some first.';
@@ -188,6 +193,7 @@ class AppStore extends ChangeNotifier {
         s.killSwitch,
         s.splitMode,
         s.splitApps.join('\n'),
+        s.mtu,
       ];
 
   /// True while connected with saved routing settings that differ from
@@ -1075,8 +1081,22 @@ class AppStore extends ChangeNotifier {
   /// to the same log pipeline the Logs tab renders and the UI can return
   /// to a clean Disconnected state instead of staying stuck mid-connect.
   bool _connectCommand = false;
+  bool _toggleInFlight = false;
 
   Future<void> toggleConnection() async {
+    // Single-flight: a second tap (or a server-row connect racing
+    // the robot) must not queue a duplicate connect whose busy
+    // error then flips the UI to disconnected mid-connect.
+    if (_toggleInFlight) return;
+    _toggleInFlight = true;
+    try {
+      await _toggleConnection();
+    } finally {
+      _toggleInFlight = false;
+    }
+  }
+
+  Future<void> _toggleConnection() async {
     // If elevation interrupts this call, the auth dialog retries this
     // exact operation (re-evaluated against the state at retry time).
     // Armed now, disarmed below unless elevation actually fired
@@ -1116,7 +1136,8 @@ class AppStore extends ChangeNotifier {
         message: 'connect failed: $message',
       ),
     ];
-    if (!ConnectionStates.isConnected(connectionState)) {
+    if (!ConnectionStates.isConnected(connectionState) &&
+        !ConnectionStates.isBusy(connectionState)) {
       connectionState = ConnectionStates.disconnected;
     }
   }

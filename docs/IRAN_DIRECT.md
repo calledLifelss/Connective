@@ -54,8 +54,17 @@ DNS profile (`dnsMode: proxy-aware` + Iran Direct):
 | Server | Use |
 |---|---|
 | `iran-dns` — UDP `178.22.122.100` (Shecan) | `geosite-ir` names only; direct (it is an Iranian resolver answering with Iranian CDN IPs) |
-| `remote-dns` — `https://cloudflare-dns.com/dns-query`, detour `proxy` | everything else (final) |
+| `iran-dns-2` — UDP `185.51.200.2` (Shecan secondary) | fallback for `geosite-ir` names when the primary times out or returns SERVFAIL/REFUSED |
+| `remote-dns` — `https://cloudflare-dns.com/dns-query`, detour `proxy` | everything else (primary) |
+| `remote-dns-2` — `https://dns.google/dns-query`, detour `proxy` | fallback for everything else (final) |
 | `local-dns` — OS resolver | bootstrap: resolves the DoH hostname and server names pre-tunnel; `clash_mode: direct` |
+
+Failover is real, not just extra server entries: each primary is
+queried with sing-box `evaluate` (3s timeout) and a usable answer is
+returned via `respond`; a timeout or SERVFAIL/REFUSED falls through
+to the backup for the same query class. There is deliberately no
+fallback to `local-dns`, which would leak lookups to the LAN/carrier
+resolver.
 
 Choosing **System** DNS afterwards overrides this profile (route
 rules stay). The guide's DNS warning applies in spirit: if Iranian

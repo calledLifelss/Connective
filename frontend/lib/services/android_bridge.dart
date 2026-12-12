@@ -52,14 +52,23 @@ class AndroidBridge extends BackendClient {
   /// vpnPrepare/requestVpnConsent, so on a fresh install the dial
   /// tap always failed (invisibly: the dashboard never surfaced
   /// store.lastError). Returns true when consent is (now) granted.
-  Future<bool> ensureVpnConsent() async {
+  Future<bool>? _consentInFlight;
+
+  Future<bool> ensureVpnConsent() {
+    // Single-flight: concurrent connects share one dialog/verdict.
+    return _consentInFlight ??= _ensureVpnConsent().whenComplete(() {
+      _consentInFlight = null;
+    });
+  }
+
+  Future<bool> _ensureVpnConsent() async {
     Map<String, dynamic> prep;
     try {
       prep = await vpnPrepare();
     } catch (_) {
       return false;
     }
-    if (prep['granted'] == true || prep['consentRequired'] == false) {
+    if (prep['granted'] == true && prep['consentRequired'] == false) {
       return true;
     }
     // Consent required: subscribe BEFORE launching the system
@@ -99,7 +108,7 @@ class AndroidBridge extends BackendClient {
     }
 
     if (method == 'connection.connect') {
-      if (!await ensureVpnConsent()) {
+      if (!await ensureVpnConsent() || !_attached) {
         final err = Exception(
             'VPN permission was not granted. Tap Connect and allow the VPN prompt.');
         observe(err);
@@ -143,6 +152,8 @@ class AndroidBridge extends BackendClient {
       case 'connection.disconnect':
         return const Duration(seconds: 60);
       case 'subscriptions.update':
+      case 'subscriptions.add':
+      case 'subscriptions.edit':
         return const Duration(seconds: 330);
       default:
         return const Duration(seconds: 10);

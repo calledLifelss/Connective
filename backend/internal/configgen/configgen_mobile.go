@@ -250,6 +250,13 @@ func androidInbounds(opts AndroidOptions) []any {
 	if mtu <= 0 {
 		mtu = 9000
 	}
+	// Defense in depth: never render an out-of-range MTU verbatim.
+	if mtu < 1280 {
+		mtu = 1280
+	}
+	if mtu > 9000 {
+		mtu = 9000
+	}
 	tun := map[string]any{
 		"type":       "tun",
 		"tag":        "tun-in",
@@ -336,6 +343,7 @@ func androidRouteConfig(mode Mode, final string, ruleSetDir string) map[string]a
 	}
 	if mode == ModeIranDirect {
 		rules = append(rules,
+			map[string]any{"ip_cidr": []string{"178.22.122.100/32", "185.51.200.2/32"}, "action": "route", "outbound": "direct"},
 			map[string]any{"rule_set": []string{rulesets.GeoIPIRTag}, "action": "route", "outbound": "direct"},
 			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "action": "route", "outbound": "direct"},
 		)

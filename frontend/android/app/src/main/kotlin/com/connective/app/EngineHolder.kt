@@ -92,12 +92,14 @@ object EngineHolder {
     @Synchronized
     fun peek(): Engine? = engine
 
+    @Synchronized
     fun attachSink(s: EventChannel.EventSink) {
         sink = s
         flushPending()
         startPolling()
     }
 
+    @Synchronized
     fun detachSink() {
         sink = null
         polling = false
@@ -112,6 +114,10 @@ object EngineHolder {
         val s = sink
         if (s != null) {
             main.post { try { s.success(frame) } catch (_: Exception) {} }
+        } else if (type == "event.vpnConsent") {
+            // Never queue a consent verdict: a stale granted replayed
+            // to a later request fakes consent after revoke/denial.
+            DebugLog.w("Kotlin", "dropping consent verdict with no sink attached")
         } else {
             pending.addLast(frame)
             if (pending.size > 100) pending.removeFirst()

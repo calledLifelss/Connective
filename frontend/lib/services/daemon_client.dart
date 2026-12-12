@@ -22,6 +22,8 @@ class DaemonClient extends BackendClient {
     'connection.connect': Duration(seconds: 120),
     'connection.disconnect': Duration(seconds: 60),
     'subscriptions.update': Duration(seconds: 330),
+    'subscriptions.add': Duration(seconds: 330),
+    'subscriptions.edit': Duration(seconds: 330),
   };
   static const _defaultTimeout = Duration(seconds: 10);
 

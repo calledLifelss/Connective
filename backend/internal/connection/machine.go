@@ -52,7 +52,7 @@ var allowed = map[State][]State{
 	StReconnecting:    {StSelecting, StConnecting, StConnected, StDisconnecting, StError},
 	StSwitchingServer: {StConnecting, StConnected, StDegraded, StDisconnecting, StError},
 	StDisconnecting:   {StDisconnected, StError},
-	StError:           {StDisconnected, StSelecting, StReconnecting},
+	StError:           {StDisconnected, StTesting, StSelecting, StReconnecting, StDisconnecting},
 }
 
 // Machine is a goroutine-safe connection state machine.
@@ -97,6 +97,9 @@ func (m *Machine) Transition(to State, reason string) error {
 			ev := Event{From: m.state, To: to, At: time.Now(), Reason: reason, Server: m.serverID}
 			m.state = to
 			m.history = append(m.history, ev)
+			if len(m.history) > 200 {
+				m.history = append([]Event(nil), m.history[len(m.history)-200:]...)
+			}
 			for _, fn := range m.listeners {
 				fn(ev)
 			}
@@ -124,7 +127,11 @@ func (m *Machine) Reset(reason string) {
 	}
 	ev := Event{From: m.state, To: StDisconnected, At: time.Now(), Reason: reason, Server: m.serverID}
 	m.state = StDisconnected
+	m.serverID = ""
 	m.history = append(m.history, ev)
+	if len(m.history) > 200 {
+		m.history = append([]Event(nil), m.history[len(m.history)-200:]...)
+	}
 	for _, fn := range m.listeners {
 		fn(ev)
 	}

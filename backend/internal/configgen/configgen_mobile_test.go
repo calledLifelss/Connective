@@ -254,7 +254,7 @@ func TestGenerateAndroidIranDirect(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Route.Final != "proxy" || cfg.DNS.Final != "remote-dns" {
+	if cfg.Route.Final != "proxy" || cfg.DNS.Final != "remote-dns-2" {
 		t.Fatalf("bad finals route=%q dns=%q", cfg.Route.Final, cfg.DNS.Final)
 	}
 	direct := 0

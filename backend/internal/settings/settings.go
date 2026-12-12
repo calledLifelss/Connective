@@ -198,4 +198,9 @@ func (s *Settings) Validate() {
 		s.RoutingMode = RoutingGlobal
 	}
 	s.SplitApps = apps.NormalizeList(s.SplitApps, MaxSplitApps)
+	// Heal legacy only+empty: it can never connect (configgen refuses
+	// it), so downgrade to off instead of bricking every connect.
+	if s.SplitMode == SplitOnly && len(s.SplitApps) == 0 {
+		s.SplitMode = SplitOff
+	}
 }

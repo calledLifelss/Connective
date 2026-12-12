@@ -299,6 +299,16 @@ func (e *Engine) Handle(method, payloadJSON string) (out string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			e.log.Error("mobile: PANIC in %s: %v\n%s", method, r, debug.Stack())
+			if method == "connection.connect" || method == "connection.disconnect" {
+				// A panic mid-connect must not leave a permanent busy
+				// state (Disconnect would reject forever). connMu was
+				// released by Connect's deferred unlock during unwind.
+				e.connMu.Lock()
+				e.cleanupCoreLocked()
+				e.activeID, e.activeCfg = "", ""
+				e.machine.Reset("panic in " + method)
+				e.connMu.Unlock()
+			}
 			out, err = "", fmt.Errorf("mobile: internal error in %s", method)
 		}
 	}()
@@ -493,18 +503,21 @@ func (e *Engine) Connect(serverID string) (string, error) {
 
 	if serverID == "" || serverID == "auto" {
 		if err := e.machine.Transition(connection.StTesting, "auto connect"); err != nil {
+			e.settleErrorLocked(err.Error())
 			return "", err
 		}
 		if err := e.runTestsLocked(context.Background(), nil); err != nil {
 			e.log.Warn("mobile: bulk test: %v", err)
 		}
 		if err := e.machine.Transition(connection.StSelecting, "rank candidates"); err != nil {
+			e.settleErrorLocked(err.Error())
 			return "", err
 		}
 	} else {
 		// Manual connect still flows through selecting so the UI and
 		// event stream observe the same lifecycle as AUTO.
 		if err := e.machine.Transition(connection.StSelecting, "manual connect"); err != nil {
+			e.settleErrorLocked(err.Error())
 			return "", err
 		}
 	}
@@ -525,6 +538,7 @@ func (e *Engine) Connect(serverID string) (string, error) {
 		e.log.Info("mobile: manual target %s", serverSummary(target))
 	}
 	if err := e.machine.Transition(connection.StConnecting, target.DisplayName()); err != nil {
+		e.settleErrorLocked(err.Error())
 		return "", err
 	}
 	e.machine.SetServer(target.ID)
@@ -539,6 +553,7 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	e.log.Info("mobile: config generated %s", configSummary(cfg))
 	e.log.Debug("mobile: redacted config:\n%s", RedactConfigJSON(cfg))
 	if err := e.machine.Transition(connection.StStartingCore, "start libbox service"); err != nil {
+		e.settleErrorLocked(err.Error())
 		return "", err
 	}
 	t0 := time.Now()
@@ -561,6 +576,7 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	if err := e.machine.Transition(connection.StInitializingTUN, "vpn interface established"); err != nil {
 		e.cleanupCoreLocked()
 		e.activeCfg = ""
+		e.settleErrorLocked(err.Error())
 		return "", err
 	}
 	e.tunEstablished = true
@@ -570,6 +586,7 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	if err := e.machine.Transition(connection.StApplyingRouting, "verify traffic"); err != nil {
 		e.cleanupCoreLocked()
 		e.activeCfg = ""
+		e.settleErrorLocked(err.Error())
 		return "", err
 	}
 	v0 := time.Now()
@@ -588,6 +605,7 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	if err := e.machine.Transition(connection.StConnected, target.DisplayName()); err != nil {
 		e.cleanupCoreLocked()
 		e.activeCfg = ""
+		e.settleErrorLocked(err.Error())
 		return "", err
 	}
 	e.statsMu.Lock()
@@ -601,6 +619,15 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	e.startHealth()
 	e.emit("event.servers", e.serversSnapshot())
 	return e.stateGet(), nil
+}
+
+// settleErrorLocked lands the machine in error, or force-resets it
+// when even that edge is illegal, so a failed Connect can never
+// leave a permanent busy state behind. Caller holds connMu.
+func (e *Engine) settleErrorLocked(reason string) {
+	if err := e.machine.Transition(connection.StError, reason); err != nil {
+		e.machine.Reset(reason)
+	}
 }
 
 func busy(s connection.State) bool {
@@ -660,12 +687,17 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 	// sockets cannot loop into the TUN. Hostnames must be resolved to
 	// IP prefixes first: sing-box rejects bare hostnames in
 	// route_exclude_address at config decode.
-	exclude := tunExcludeAddrs(list, e.log)
+	resolveList := list
+	if !auto && target != nil {
+		// Manual connect renders only the target outbound; resolving
+		// every server's hostname here only burns the connect budget.
+		resolveList = []*servers.Server{target}
+	}
+	exclude, pins := excludeAddrsAndPins(resolveList, e.log)
 	// Pin pre-resolved server IPs into the outbounds: post-TUN DNS
 	// for the proxy hostname goes through platform local-dns on the
 	// underlying network, whose answers proved unreliable on-device
 	// (empty NOERROR -> every proxy dial stalls -> verify times out).
-	pins := serverIPPins(list, e.log)
 	var pkgs []string
 	if st.SplitMode == settings.SplitBypass || st.SplitMode == settings.SplitOnly {
 		// Desktop exe basenames are meaningless on Android; only real
@@ -681,6 +713,7 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 		Mode:         mode,
 		LogLevel:     "info",
 		ClashPort:    st.ClashAPIPort,
+		MTU:          st.MTU,
 		ExcludeAddrs: exclude,
 		ServerPins:   pins,
 		DNSMode:      st.DNSMode,
@@ -689,8 +722,8 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 	}
 	if auto {
 		defID := ""
-		if !e.sel.Auto {
-			defID = e.sel.ServerID
+		if target != nil {
+			defID = target.ID
 		}
 		return configgen.GenerateAndroidGroup(list, defID, opts)
 	}
@@ -706,7 +739,7 @@ func splitModeOrOff(m string) string {
 	}
 }
 
-// verifyURL returns the probe URL for traffic verification.
+// verifyURL returns the primary probe URL for traffic verification.
 func (e *Engine) verifyURL() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -714,6 +747,46 @@ func (e *Engine) verifyURL() string {
 		return e.settings.ConnectionTestURL
 	}
 	return "http://connectivitycheck.gstatic.com/generate_204"
+}
+
+// probeURLs is the diverse probe set: configured URL first, then
+// fallbacks on other CDNs. One blocked/filtered/slow host must never
+// declare a working tunnel dead (desktop learned this first; mobile
+// never ported it).
+func (e *Engine) probeURLs() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, u := range []string{
+		e.verifyURL(),
+		"http://www.gstatic.com/generate_204",
+		"http://cp.cloudflare.com/generate_204",
+		"https://example.com/",
+	} {
+		if u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// probeRound probes every URL in parallel; first success wins, only
+// all-fail means the path is down.
+func (e *Engine) probeRound(timeout time.Duration) error {
+	urls := e.probeURLs()
+	errs := make(chan error, len(urls))
+	for _, u := range urls {
+		go func(u string) { errs <- e.verifyOnce(u, timeout) }(u)
+	}
+	var last error
+	for range urls {
+		if err := <-errs; err == nil {
+			return nil
+		} else {
+			last = err
+		}
+	}
+	return last
 }
 
 // verifyTraffic proves the tunnel carries real traffic: a plain
@@ -727,13 +800,12 @@ func (e *Engine) verifyURL() string {
 // 3x instant RST). Attempts are logged individually; only the last
 // error surfaces.
 func (e *Engine) verifyTraffic() error {
-	url := e.verifyURL()
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if attempt > 1 {
 			time.Sleep(3 * time.Second)
 		}
-		if err = e.verifyOnce(url); err == nil {
+		if err = e.probeRound(10 * time.Second); err == nil {
 			if attempt > 1 {
 				e.log.Info("mobile: traffic verification SUCCEEDED on attempt %d", attempt)
 			}
@@ -744,15 +816,15 @@ func (e *Engine) verifyTraffic() error {
 	return err
 }
 
-func (e *Engine) verifyOnce(url string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (e *Engine) verifyOnce(url string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	client := &http.Client{
-		Timeout: 15 * time.Second,
+		Timeout: timeout,
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
 			DialContext: (&net.Dialer{
@@ -765,7 +837,9 @@ func (e *Engine) verifyOnce(url string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
+	// Any 2xx/3xx proves request+response traversed the tunnel; a
+	// redirect or odd status from one origin is not a dead tunnel.
+	if resp.StatusCode/100 != 2 && resp.StatusCode/100 != 3 {
 		return fmt.Errorf("probe returned %s", resp.Status)
 	}
 	return nil
@@ -966,13 +1040,14 @@ func (e *Engine) stopHealthLocked() {
 // clash-API totals) and probes the proxy path. Stats staleness alone
 // is not failure (idle tunnel is healthy); a failed probe is.
 func (e *Engine) healthTick() error {
+	// Stats are control-plane: their failure alone must never kill
+	// a tunnel whose traffic probe passes.
 	raw, err := e.controller.FetchStats()
-	if err != nil {
-		return fmt.Errorf("stats: %w", err)
-	}
 	var snap StatsSnapshot
-	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-		return fmt.Errorf("stats: %w", err)
+	if err != nil {
+		e.log.Warn("mobile: health stats fetch failed (not fatal): %v", err)
+	} else if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		e.log.Warn("mobile: health stats parse failed (not fatal): %v", err)
 	}
 	now := time.Now()
 	e.statsMu.Lock()
@@ -1009,27 +1084,9 @@ func (e *Engine) healthTick() error {
 }
 
 func (e *Engine) verifyTrafficQuick() error {
-	e.mu.Lock()
-	url := e.settings.ConnectionTestURL
-	e.mu.Unlock()
-	if url == "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := probeClient().Do(req)
-	if err != nil {
-		return err
-	}
-	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("probe returned %s", resp.Status)
-	}
-	return nil
+	// Same diverse GET probe as connect verification: a HEAD-only
+	// single-host check killed healthy tunnels (405/403/blocked).
+	return e.probeRound(8 * time.Second)
 }
 
 // failover re-ranks with hysteresis and reconnects to a better server
@@ -1066,7 +1123,10 @@ func (e *Engine) failover() {
 	}
 	e.log.Warn("mobile: FAILOVER decision cur=%s score=%.1f best=%s score=%.1f reason=%q",
 		e.activeID, cur, best.Server.ID, best.Score, reason)
-	_ = e.machine.Transition(connection.StConnecting, reason)
+	if err := e.machine.Transition(connection.StConnecting, reason); err != nil {
+		e.settleErrorLocked(err.Error())
+		return
+	}
 	e.machine.SetServer(nextID)
 	e.activeID = nextID
 	var target *servers.Server
@@ -1112,7 +1172,26 @@ func (e *Engine) failover() {
 		return
 	}
 	e.verifySucceeded = true
-	_ = e.machine.Transition(connection.StConnected, target.DisplayName())
+	// Walk the same lifecycle edges as Connect: connecting ->
+	// connected is illegal, and ignoring that error left the
+	// machine busy in connecting forever despite a verified core.
+	for _, step := range []struct {
+		st     connection.State
+		reason string
+	}{
+		{connection.StStartingCore, "failover restart"},
+		{connection.StInitializingTUN, "vpn interface established"},
+		{connection.StApplyingRouting, "verify traffic"},
+		{connection.StConnected, target.DisplayName()},
+	} {
+		if err := e.machine.Transition(step.st, step.reason); err != nil {
+			e.cleanupCoreLocked()
+			e.activeCfg = ""
+			e.settleErrorLocked(err.Error())
+			e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-transition", err, false))
+			return
+		}
+	}
 	e.log.Info("mobile: FAILOVER SUCCEEDED in %dms", since(t0))
 	e.startHealth()
 }
@@ -1380,17 +1459,19 @@ func (e *Engine) addSub(name, url string) (string, error) {
 		return "", err
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.subs = append(e.subs, sub)
 	_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
 	e.emit("event.subscriptions", e.subsSnapshotLocked())
+	e.mu.Unlock()
+	if _, err := e.updateSubs(sub.ID); err != nil {
+		return mustJSON(sub), err
+	}
 	return mustJSON(sub), nil
 }
 
 func (e *Engine) editSub(p map[string]any) (string, error) {
 	id, _ := p["id"].(string)
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	for _, s := range e.subs {
 		if s.ID == id {
 			// Validate a candidate copy first: mutating the live
@@ -1411,14 +1492,24 @@ func (e *Engine) editSub(p map[string]any) (string, error) {
 				candidate.UpdateInterval = time.Duration(v) * time.Minute
 			}
 			if err := subscriptions.Validate(&candidate); err != nil {
+				e.mu.Unlock()
 				return "", err
 			}
 			*s = candidate
 			_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
 			e.emit("event.subscriptions", e.subsSnapshotLocked())
-			return mustJSON(s), nil
+			out := mustJSON(s)
+			enabled := s.Enabled
+			e.mu.Unlock()
+			if enabled {
+				if _, err := e.updateSubs(id); err != nil {
+					return out, err
+				}
+			}
+			return out, nil
 		}
 	}
+	e.mu.Unlock()
 	return "", fmt.Errorf("mobile: subscription %q not found", id)
 }
 
@@ -1517,6 +1608,7 @@ func (e *Engine) updateSubs(id string) (string, error) {
 		fetcher.Client = protectedHTTPClient(30*time.Second, e.controller.ProtectFd)
 	}
 	updated := 0
+	var firstErr error
 	for i := range targets {
 		sub := &targets[i]
 		st0 := time.Now()
@@ -1526,7 +1618,22 @@ func (e *Engine) updateSubs(id string) (string, error) {
 		res, err := subscriptions.UpdateOne(ctx, fetcher, sub)
 		cancel()
 		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
 			e.log.Warn("mobile: subscription %q update failed: %v", logging.Redact(sub.Name), err)
+			e.mu.Lock()
+			if cur := e.findSubLocked(sub.ID); cur != nil {
+				cur.LastError = err.Error()
+			}
+			e.mu.Unlock()
+			continue
+		}
+		if len(res.Servers) == 0 {
+			err := fmt.Errorf("mobile: subscription %q returned no servers", sub.Name)
+			if firstErr == nil {
+				firstErr = err
+			}
 			e.mu.Lock()
 			if cur := e.findSubLocked(sub.ID); cur != nil {
 				cur.LastError = err.Error()
@@ -1576,6 +1683,9 @@ func (e *Engine) updateSubs(id string) (string, error) {
 	e.mu.Unlock()
 	e.emit("event.subscriptions", e.subsSnapshot())
 	e.emit("event.servers", e.serversSnapshot())
+	if updated == 0 && firstErr != nil {
+		return mustJSON(map[string]any{"updated": updated}), firstErr
+	}
 	return mustJSON(map[string]any{"updated": updated}), nil
 }
 

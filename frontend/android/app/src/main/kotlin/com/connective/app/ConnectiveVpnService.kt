@@ -77,6 +77,38 @@ class ConnectiveVpnService :
         var instance: ConnectiveVpnService? = null
             private set
 
+        // Readiness is separate from existence: instance is published
+        // at onCreate start, but libbox setup finishes later (or
+        // fails). Consent granted must never be treated as ready.
+        private val readyLock = Object()
+        @Volatile
+        var ready: Boolean = false
+            private set
+
+        fun setReady(v: Boolean) {
+            synchronized(readyLock) {
+                ready = v
+                readyLock.notifyAll()
+            }
+        }
+
+        /** Bounded wait for libbox setup; called off the UI thread. */
+        fun awaitReady(timeoutMs: Long): Boolean {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            synchronized(readyLock) {
+                while (!ready) {
+                    val left = deadline - System.currentTimeMillis()
+                    if (left <= 0) return false
+                    try {
+                        readyLock.wait(left)
+                    } catch (_: InterruptedException) {
+                        return ready
+                    }
+                }
+                return true
+            }
+        }
+
         fun ensureRunning(context: android.content.Context) {
             if (instance == null) EngineHolder.startVpnService(context)
         }
@@ -141,6 +173,7 @@ class ConnectiveVpnService :
             val server = Libbox.newCommandServer(this, this)
             server.start()
             commandServer = server
+            setReady(true)
             DebugLog.i("Kotlin", "libbox CommandServer started in ${System.currentTimeMillis() - t0}ms")
             Log.i(TAG, "libbox command server started")
         } catch (e: Exception) {
@@ -150,6 +183,11 @@ class ConnectiveVpnService :
                 "event.log",
                 mapOf("level" to 3, "message" to "VPN core failed to initialize: ${e.message}"),
             )
+            // Never leave a fake-alive instance: ensureRunning must
+            // be able to retry on the next connect tap.
+            setReady(false)
+            if (instance === this) instance = null
+            stopSelf()
         }
     }
 
@@ -157,6 +195,7 @@ class ConnectiveVpnService :
         DebugLog.i("Kotlin", "VpnService onStartCommand action=${intent?.action} flags=$flags startId=$startId")
         when (intent?.action) {
             ACTION_STOP -> {
+                setReady(false)
                 stopVpn("service stop requested")
                 stopSelf()
                 return START_NOT_STICKY
@@ -170,6 +209,7 @@ class ConnectiveVpnService :
     }
 
     override fun onRevoke() {
+        setReady(false)
         DebugLog.e("Kotlin", "VPN REVOKED by system (unexpected failure, not user action)")
         Log.w(TAG, "VPN revoked by system")
         try {
@@ -186,6 +226,8 @@ class ConnectiveVpnService :
 
     override fun onDestroy() {
         DebugLog.i("Kotlin", "VpnService onDestroy")
+        setReady(false)
+        if (instance === this) instance = null
         stopVpn("service destroyed")
         try {
             networkMonitor.stop()
@@ -519,8 +561,10 @@ class ConnectiveVpnService :
         }
 
         val dnsServers = mutableListOf<String>()
-        var routes = 0
+        var routes4 = 0
+        var routes6 = 0
         val allowed = mutableListOf<String>()
+        var includeRequested = false
         val disallowed = mutableListOf<String>()
         if (options.autoRoute) {
             if (options.dnsMode?.value != Libbox.DNSModeDisabled) {
@@ -565,13 +609,13 @@ class ConnectiveVpnService :
                         val p = routePrefixOrNull(pfx, "inet4") ?: continue
                         try {
                             builder.addRoute(p)
-                            routes++
+                            routes4++
                         } catch (e: IllegalArgumentException) {
                             DebugLog.w("Kotlin", "openTun: skipping inet4 route ${pfx.address()}/${pfx.prefix()} (${e.message})")
                         }
                     }
-                } else if (options.inet4Address.hasNext()) {
-                    routes++
+                } else if (addrs4.isNotEmpty()) {
+                    routes4++
                     builder.addRoute("0.0.0.0", 0)
                 }
                 val r6 = options.inet6RouteAddress
@@ -581,13 +625,13 @@ class ConnectiveVpnService :
                         val p = routePrefixOrNull(pfx, "inet6") ?: continue
                         try {
                             builder.addRoute(p)
-                            routes++
+                            routes6++
                         } catch (e: IllegalArgumentException) {
                             DebugLog.w("Kotlin", "openTun: skipping inet6 route ${pfx.address()}/${pfx.prefix()} (${e.message})")
                         }
                     }
-                } else if (options.inet6Address.hasNext()) {
-                    routes++
+                } else if (addrs6.isNotEmpty()) {
+                    routes6++
                     builder.addRoute("::", 0)
                 }
                 val e4 = options.inet4RouteExcludeAddress
@@ -628,7 +672,7 @@ class ConnectiveVpnService :
                         val a = r4.next()
                         try {
                             builder.addRoute(a.address(), a.prefix().toInt())
-                            routes++
+                            routes4++
                         } catch (e: IllegalArgumentException) {
                             DebugLog.w("Kotlin", "openTun: skipping inet4 range route ${a.address()}/${a.prefix()} (${e.message})")
                         }
@@ -640,7 +684,7 @@ class ConnectiveVpnService :
                         val a = r6.next()
                         try {
                             builder.addRoute(a.address(), a.prefix().toInt())
-                            routes++
+                            routes6++
                         } catch (e: IllegalArgumentException) {
                             DebugLog.w("Kotlin", "openTun: skipping inet6 range route ${a.address()}/${a.prefix()} (${e.message})")
                         }
@@ -648,8 +692,20 @@ class ConnectiveVpnService :
                 }
             }
 
+            if (routes4 == 0 && addrs4.isNotEmpty()) {
+                DebugLog.w("Kotlin", "openTun: no inet4 routes, adding default route")
+                builder.addRoute("0.0.0.0", 0)
+                routes4++
+            }
+            if (routes6 == 0 && addrs6.isNotEmpty()) {
+                DebugLog.w("Kotlin", "openTun: no inet6 routes, adding default route")
+                builder.addRoute("::", 0)
+                routes6++
+            }
+
             val include = options.includePackage
             if (include.hasNext()) {
+                includeRequested = true
                 while (include.hasNext()) {
                     val pkg = include.next()
                     try {
@@ -665,6 +721,8 @@ class ConnectiveVpnService :
             if (exclude.hasNext()) {
                 while (exclude.hasNext()) {
                     val pkg = exclude.next()
+                    // Own package must always ride the VPN (probes).
+                    if (pkg == packageName) continue
                     try {
                         builder.addDisallowedApplication(pkg)
                         disallowed.add(pkg)
@@ -678,9 +736,21 @@ class ConnectiveVpnService :
         DebugLog.i(
             "Kotlin",
             "openTun builder mtu=${options.mtu} addrs4=$addrs4 addrs6=$addrs6 " +
-                "dns=$dnsServers routes=$routes allowed=${allowed.size} disallowed=${disallowed.size}",
+                "dns=$dnsServers routes=${routes4 + routes6} routes4=$routes4 routes6=$routes6 allowed=${allowed.size} disallowed=${disallowed.size}",
         )
 
+        if (addrs4.isEmpty() && addrs6.isEmpty()) {
+            error("android: TUN has no addresses")
+        }
+        if (options.autoRoute && routes4 + routes6 == 0) {
+            error("android: TUN has no routes")
+        }
+        // Include mode where every selected package failed (uninstalled
+        // or invalid) would silently capture only ourselves while the
+        // UI claims the selected apps are protected. Fail loudly.
+        if (includeRequested && allowed.none { it != packageName }) {
+            error("android: split only mode: no selected app could be allowed")
+        }
         val pfd = try {
             builder.establish()
         } catch (e: Exception) {

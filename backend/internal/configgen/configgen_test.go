@@ -469,8 +469,9 @@ func TestRouteGlobalProxiesPrivateExceptLoopback(t *testing.T) {
 	}
 }
 
-// B5: DNSMode reaches the generated config. proxy-aware/custom keep the
-// DoT-via-proxy resolver; system leaves lookups to the OS resolver.
+// B5: DNSMode reaches the generated config. proxy-aware/custom keep
+// DoH-via-proxy resolvers with evaluate/respond failover to a second
+// provider; system leaves lookups to the OS resolver.
 func TestDNSModeWiring(t *testing.T) {
 	s := mustParse(t, "trojan://pw@trojan.example.org:443#T")
 	for _, mode := range []string{"proxy-aware", "custom", ""} {
@@ -491,8 +492,8 @@ func TestDNSModeWiring(t *testing.T) {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if cfg.DNS.Final != "proxy-dns" {
-			t.Fatalf("mode %q: final = %q, want proxy-dns", mode, cfg.DNS.Final)
+		if cfg.DNS.Final != "proxy-dns-2" {
+			t.Fatalf("mode %q: final = %q, want proxy-dns-2 (backup; primary via evaluate)", mode, cfg.DNS.Final)
 		}
 	}
 	opts := DefaultOptions()
@@ -709,7 +710,7 @@ func TestIranDirectDNS(t *testing.T) {
 		return cfg.DNS
 	}
 	d := gen("proxy-aware")
-	if d.Final != "remote-dns" {
+	if d.Final != "remote-dns-2" {
 		t.Fatalf("iran final dns = %q", d.Final)
 	}
 	byTag := map[string]int{}
@@ -753,5 +754,78 @@ func TestIranDirectDNS(t *testing.T) {
 		if srv.Tag == "iran-dns" || srv.Tag == "remote-dns" {
 			t.Fatalf("system mode must not carry iran dns servers: %+v", d.Servers)
 		}
+	}
+}
+
+// Bug 10: no profile may depend on a single resolver. Every primary
+// must be queried via evaluate with a respond rule, and the backup
+// must be reachable as final (or a scoped route rule for Iran names),
+// on a different provider — a merely listed server never answers.
+func TestDNSFailoverWiring(t *testing.T) {
+	s := mustParse(t, "trojan://pw@trojan.example.org:443#T")
+	type dnsShape struct {
+		Servers []struct {
+			Tag    string `json:"tag"`
+			Type   string `json:"type"`
+			Server string `json:"server"`
+			Detour string `json:"detour"`
+		} `json:"servers"`
+		Rules []map[string]any `json:"rules"`
+		Final string           `json:"final"`
+	}
+	gen := func(mode Mode) dnsShape {
+		opts := DefaultOptions()
+		opts.Mode = mode
+		raw, err := Generate(s, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			DNS dnsShape `json:"dns"`
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg.DNS
+	}
+	hasRule := func(d dnsShape, key, val string) bool {
+		for _, r := range d.Rules {
+			if r[key] == val {
+				return true
+			}
+		}
+		return false
+	}
+
+	d := gen(ModeGlobal)
+	if d.Final != "proxy-dns-2" || !hasRule(d, "action", "evaluate") || !hasRule(d, "action", "respond") {
+		t.Fatalf("proxy-aware must evaluate primary and fall through to backup: final=%q rules=%v", d.Final, d.Rules)
+	}
+	providers := map[string]bool{}
+	for _, srv := range d.Servers {
+		if srv.Tag == "proxy-dns" || srv.Tag == "proxy-dns-2" {
+			if srv.Type != "https" || srv.Detour != "proxy" {
+				t.Fatalf("tunnel resolver must be DoH via proxy, not DoT 853: %+v", srv)
+			}
+			providers[srv.Server] = true
+		}
+	}
+	if len(providers) != 2 {
+		t.Fatalf("want two distinct DoH providers, got %v", providers)
+	}
+
+	d = gen(ModeIranDirect)
+	if d.Final != "remote-dns-2" || !hasRule(d, "server", "iran-dns-2") {
+		t.Fatalf("iran profile must fall through to backup resolvers: final=%q rules=%v", d.Final, d.Rules)
+	}
+	servers := map[string]string{}
+	for _, srv := range d.Servers {
+		servers[srv.Tag] = srv.Server
+	}
+	if servers["iran-dns"] != "178.22.122.100" || servers["iran-dns-2"] != "185.51.200.2" {
+		t.Fatalf("both Shecan resolvers required: %v", servers)
+	}
+	if servers["remote-dns"] == "" || servers["remote-dns"] == servers["remote-dns-2"] {
+		t.Fatalf("remote resolvers must be distinct providers: %v", servers)
 	}
 }

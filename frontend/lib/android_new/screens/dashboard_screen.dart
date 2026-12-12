@@ -186,6 +186,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   String? _lastToastError;
+  DateTime? _lastToggleTap;
 
   void _onStore() {
     if (!mounted) return;
@@ -238,7 +239,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _onRobotToggle() {
-    if (_toggling) return;
+    final now = DateTime.now();
+    if (_lastToggleTap != null &&
+        now.difference(_lastToggleTap!) < const Duration(milliseconds: 600)) {
+      return;
+    }
+    _lastToggleTap = now;
+    if (_toggling) {
+      _showToast('Working…');
+      return;
+    }
+    _lastToastError = null;
     store.toggleConnection();
   }
 

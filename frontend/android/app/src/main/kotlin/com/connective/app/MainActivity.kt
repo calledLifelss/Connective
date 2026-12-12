@@ -277,7 +277,9 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == CONSENT_REQUEST) {
-            val granted = resultCode == RESULT_OK
+            // RESULT_OK alone is not proof: another VPN may have
+            // taken over between dialog and result. Recheck prepare.
+            val granted = resultCode == RESULT_OK && VpnService.prepare(this) == null
             DebugLog.i("Kotlin", "vpn consent result granted=$granted resultCode=$resultCode")
             if (granted) ConnectiveVpnService.ensureRunning(this)
             EngineHolder.emit("event.vpnConsent", mapOf("granted" to granted))

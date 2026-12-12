@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"connective/backend/internal/logging"
@@ -126,4 +127,92 @@ func serverIPPins(list []*servers.Server, log *logging.Logger) map[string]string
 		}
 	}
 	return pins
+}
+
+// resolveAll resolves each unique server address once, in parallel,
+// under one overall deadline, so connect time no longer scales
+// linearly with the server count (sequential 5s lookups, twice:
+// excludes then pins, could eat the whole 120s UI budget alone).
+func resolveAll(list []*servers.Server, log *logging.Logger) map[string][]net.IP {
+	uniq := map[string]bool{}
+	var addrs []string
+	for _, s := range list {
+		if s == nil || s.Address == "" || uniq[s.Address] {
+			continue
+		}
+		uniq[s.Address] = true
+		addrs = append(addrs, s.Address)
+	}
+	out := make(map[string][]net.IP, len(addrs))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	for _, addr := range addrs {
+		wg.Add(1)
+		go func(addr string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			ips, err := lookupServerIPs(addr)
+			if err != nil {
+				log.Warn("mobile: cannot resolve %q, skipping exclusion/pin: %v",
+					logging.Redact(addr), err)
+				return
+			}
+			mu.Lock()
+			out[addr] = ips
+			mu.Unlock()
+		}(addr)
+	}
+	wg.Wait()
+	return out
+}
+
+// excludeAddrsAndPins computes route exclusions and IP pins from a
+// single parallel resolution pass.
+func excludeAddrsAndPins(list []*servers.Server, log *logging.Logger) ([]string, map[string]string) {
+	resolved := resolveAll(list, log)
+	seen := map[string]bool{}
+	var exclude []string
+	pins := map[string]string{}
+	for _, s := range list {
+		if s == nil || s.Address == "" {
+			continue
+		}
+		ips := resolved[s.Address]
+		for _, ip := range ips {
+			cidr := ip.String() + "/128"
+			if v4 := ip.To4(); v4 != nil {
+				cidr = v4.String() + "/32"
+			}
+			if p, err := netip.ParsePrefix(cidr); err == nil && p.Addr().IsLoopback() {
+				log.Warn("mobile: exclude addrs: skipping loopback endpoint %s (Android Builder rejects loopback routes)", cidr)
+				continue
+			}
+			if !seen[cidr] {
+				seen[cidr] = true
+				exclude = append(exclude, cidr)
+			}
+		}
+		if net.ParseIP(s.Address) != nil {
+			continue
+		}
+		if _, done := pins[s.Address]; done {
+			continue
+		}
+		pick := ""
+		for _, ip := range ips {
+			if v4 := ip.To4(); v4 != nil {
+				pick = v4.String()
+				break
+			}
+		}
+		if pick == "" && len(ips) > 0 {
+			pick = ips[0].String()
+		}
+		if pick != "" {
+			pins[s.Address] = pick
+		}
+	}
+	return exclude, pins
 }
