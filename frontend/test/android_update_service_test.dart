@@ -12,6 +12,7 @@ class _FakeBridge extends AndroidBridge {
   _FakeBridge(this.dir);
   final String dir;
   String? installedPath;
+  String? installedExpectedVersion;
 
   @override
   Future<Map<String, dynamic>> debugInfo() async =>
@@ -19,8 +20,9 @@ class _FakeBridge extends AndroidBridge {
   @override
   Future<String> appFilesDir() async => dir;
   @override
-  Future<bool> installApk(String path) async {
+  Future<bool> installApk(String path, [String? expectedVersion]) async {
     installedPath = path;
+    installedExpectedVersion = expectedVersion;
     return true;
   }
 }

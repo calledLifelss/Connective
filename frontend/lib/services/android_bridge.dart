@@ -243,9 +243,11 @@ class AndroidBridge extends BackendClient {
   /// Hand a downloaded APK to the system installer. Returns true when
   /// the installer UI was launched; false when the user must first
   /// grant "install unknown apps" (system settings opened instead).
-  Future<bool> installApk(String path) async {
-    final out =
-        await _methods.invokeMethod<bool>('update.installApk', {'path': path});
+  Future<bool> installApk(String path, [String? expectedVersion]) async {
+    final out = await _methods.invokeMethod<bool>('update.installApk', {
+      'path': path,
+      if (expectedVersion != null) 'expectedVersion': expectedVersion,
+    });
     return out ?? false;
   }
 

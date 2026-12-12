@@ -231,12 +231,13 @@ class MainActivity : FlutterActivity() {
                     }
                     "update.installApk" -> {
                         val path = call.argument<String>("path")
+                        val expectedVersion = call.argument<String>("expectedVersion")
                         // APK parse + signature check is real I/O/CPU:
                         // off the main thread (installer intent uses
                         // FLAG_ACTIVITY_NEW_TASK, safe from bg).
                         background.execute {
                             try {
-                                val opened = installApk(path)
+                                val opened = installApk(path, expectedVersion)
                                 runOnUiThread { result.success(opened) }
                             } catch (e: Exception) {
                                 DebugLog.e("Kotlin", "update.installApk FAILED err=${e.message}", e)
@@ -492,7 +493,7 @@ class MainActivity : FlutterActivity() {
      * system installer. Without the "install unknown apps" grant
      * (API 26+) the settings screen is opened instead and false is
      * returned so the UI can tell the user to allow it and retry. */
-    private fun installApk(path: String?): Boolean {
+    private fun installApk(path: String?, expectedVersion: String? = null): Boolean {
         if (path.isNullOrEmpty()) return false
         val file = java.io.File(path)
         if (!file.exists()) return false
@@ -512,6 +513,50 @@ class MainActivity : FlutterActivity() {
         if (!apkSignedLikeUs(canonical)) {
             DebugLog.w("Kotlin", "update.installApk refused: signature mismatch for ${file.name}")
             return false
+        }
+        // Identity + version gates (signature alone is not intent: a
+        // same-key APK for a DIFFERENT package, or a stale/same
+        // version, must never reach the installer prompt).
+        val archiveInfo = try {
+            packageManager.getPackageArchiveInfo(canonical.absolutePath, 0)
+        } catch (e: Exception) {
+            DebugLog.w("Kotlin", "update.installApk refused: archive parse FAILED err=${e.message}")
+            null
+        }
+        if (archiveInfo == null) {
+            DebugLog.w("Kotlin", "update.installApk refused: unparseable archive ${file.name}")
+            return false
+        }
+        if (archiveInfo.packageName != packageName) {
+            DebugLog.w("Kotlin", "update.installApk refused: package ${archiveInfo.packageName} != $packageName")
+            return false
+        }
+        val theirVc: Long = if (Build.VERSION.SDK_INT >= 28) {
+            archiveInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION") archiveInfo.versionCode.toLong()
+        }
+        val ourVc: Long = try {
+            val ours = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= 28) ours.longVersionCode else {
+                @Suppress("DEPRECATION") ours.versionCode.toLong()
+            }
+        } catch (_: Exception) {
+            0L
+        }
+        if (theirVc <= ourVc) {
+            DebugLog.w("Kotlin", "update.installApk refused: versionCode $theirVc not newer than installed $ourVc")
+            return false
+        }
+        if (!expectedVersion.isNullOrEmpty()) {
+            val theirVn = archiveInfo.versionName ?: ""
+            // Android hotfix tags (6.0.4-android.1) ship a bare
+            // versionName (6.0.4): accept the core-stripped form too.
+            val expectedCore = expectedVersion.substringBefore("-android")
+            if (theirVn != expectedVersion && theirVn != expectedCore) {
+                DebugLog.w("Kotlin", "update.installApk refused: versionName $theirVn != expected $expectedVersion")
+                return false
+            }
         }
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             DebugLog.w("Kotlin", "update.installApk: install permission missing, opening settings")

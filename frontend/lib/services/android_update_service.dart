@@ -224,7 +224,8 @@ class AndroidUpdateService extends ChangeNotifier {
     return pa.pre.length.compareTo(pb.pre.length);
   }
 
-  AndroidRelease? _parseRelease(Map<String, dynamic> j) {
+  AndroidRelease? _parseRelease(Map<String, dynamic> j,
+      {List<String> preferredAbis = const []}) {
     final tag = (j['tag_name'] as String?)?.trim();
     if (tag == null || tag.isEmpty || j['draft'] == true) return null;
     String? apkUrl;
@@ -232,16 +233,31 @@ class AndroidUpdateService extends ChangeNotifier {
     String? apkDigest;
     final assets = j['assets'];
     if (assets is List) {
-      for (final a in assets) {
-        if (a is Map) {
-          final name = a['name']?.toString() ?? '';
-          if (name.toLowerCase().endsWith('.apk')) {
-            apkName = name;
-            apkUrl = a['browser_download_url']?.toString();
-            apkDigest = a['digest']?.toString();
+      final apks = [
+        for (final a in assets)
+          if (a is Map &&
+              (a['name']?.toString() ?? '').toLowerCase().endsWith('.apk'))
+            a,
+      ];
+      // ABI-aware pick: prefer the asset matching this device's
+      // ABI list (debugInfo SUPPORTED_ABIS) over the first .apk.
+      Map<dynamic, dynamic>? chosen;
+      for (final abi in preferredAbis) {
+        final token = abi == 'arm64-v8a' ? 'arm64' : abi;
+        for (final a in apks) {
+          final name = a['name'].toString().toLowerCase();
+          if (name.contains(token.toLowerCase())) {
+            chosen = a;
             break;
           }
         }
+        if (chosen != null) break;
+      }
+      chosen ??= apks.isEmpty ? null : apks.first;
+      if (chosen != null) {
+        apkName = chosen['name'].toString();
+        apkUrl = chosen['browser_download_url']?.toString();
+        apkDigest = chosen['digest']?.toString();
       }
     }
     return AndroidRelease(
@@ -297,9 +313,17 @@ class AndroidUpdateService extends ChangeNotifier {
         return false;
       }
       final decoded = jsonDecode(resp.body);
+      // Device ABIs for asset selection (best-effort).
+      var preferredAbis = const <String>[];
+      try {
+        final info = await bridge.debugInfo();
+        preferredAbis = [
+          for (final a in (info['abis'] as List? ?? const [])) a.toString(),
+        ];
+      } catch (_) {}
       AndroidRelease? rel;
       if (decoded is Map<String, dynamic>) {
-        rel = _parseRelease(decoded);
+        rel = _parseRelease(decoded, preferredAbis: preferredAbis);
       } else if (decoded is List) {
         // Highest applicable version wins — NOT the first list
         // entry. GitHub orders by creation date, so a later-created
@@ -308,7 +332,7 @@ class AndroidUpdateService extends ChangeNotifier {
         // beta channel never offered v6.0.4-android.1 to 6.0.4).
         for (final e in decoded) {
           if (e is Map<String, dynamic>) {
-            final cand = _parseRelease(e);
+            final cand = _parseRelease(e, preferredAbis: preferredAbis);
             if (cand != null &&
                 (rel == null ||
                     compareVersions(cand.version, rel.version) > 0)) {
@@ -417,7 +441,7 @@ class AndroidUpdateService extends ChangeNotifier {
           return;
         }
       }
-      final opened = await bridge.installApk(file.path);
+      final opened = await bridge.installApk(file.path, rel.version);
       _installSettingsOpened = !opened;
       if (opened) {
         // Stamp BEFORE the system installer replaces us: next launch
