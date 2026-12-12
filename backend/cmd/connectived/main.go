@@ -44,6 +44,7 @@ import (
 	"connective/backend/internal/settings"
 	"connective/backend/internal/stats"
 	"connective/backend/internal/subscriptions"
+	"connective/backend/internal/sysproxy"
 	"connective/backend/internal/tester"
 	"connective/backend/internal/update"
 )
@@ -79,7 +80,10 @@ type Daemon struct {
 	appliedKill bool
 	appliedTun  bool
 
-	connMu  sync.Mutex
+	connMu sync.Mutex
+	// sysproxyMgr applies the OS system proxy in proxy-only mode
+	// (TUN off); nil in tests that do not exercise it.
+	sysproxyMgr sysproxy.Manager
 	// connCancel cancels the in-flight connectLocked (overall budget
 	// or a Disconnect request); guarded by connCancelMu because
 	// Disconnect reads it BEFORE taking connMu (which the connect
@@ -161,13 +165,14 @@ func run() error {
 		return err
 	}
 	d := &Daemon{
-		log:      log,
-		store:    store,
-		dataDir:  dataDir,
-		machine:  connection.NewMachine(),
-		settings: settings.Defaults(),
-		sel:      selection{Auto: true},
-		auth:     &platform.SessionAuth{},
+		log:         log,
+		store:       store,
+		dataDir:     dataDir,
+		machine:     connection.NewMachine(),
+		settings:    settings.Defaults(),
+		sel:         selection{Auto: true},
+		auth:        &platform.SessionAuth{},
+		sysproxyMgr: sysproxy.NewManagerAt(filepath.Join(dataDir, "sysproxy-state.json")),
 	}
 	// Durable log history: seed the ring with the previous run's INFO+
 	// entries (so the Logs view doesn't reset to a lone "listening"
@@ -447,6 +452,7 @@ func (d *Daemon) shutdownTunnel() {
 	d.stopMonitors()
 	d.stopCore()
 	_ = d.cleanupApplied()
+	_ = d.restoreSysProxy()
 	d.removeCoreConfig()
 	if d.machine.State() != connection.StDisconnected {
 		d.machine.Reset("shutdown")
@@ -1186,6 +1192,13 @@ func (d *Daemon) clearApplied(kill, tun bool) {
 // the IPC listener so nothing else exists yet. On cleanup failure the
 // marker stays so the next boot retries.
 func (d *Daemon) reconcileApplied() {
+	// System-proxy crash recovery runs regardless of the KS/TUN
+	// marker: a proxy-only session that was killed left ProxyEnable
+	// (or gsettings manual mode) pointing at a dead local port, and
+	// applied.json only ever recorded kill switch/TUN state.
+	if err := d.restoreSysProxy(); err != nil {
+		d.log.Error("startup system proxy restore: %v (will retry next boot)", err)
+	}
 	raw, err := os.ReadFile(d.appliedPath())
 	if err != nil {
 		return // no marker: clean state
@@ -1248,7 +1261,7 @@ func (d *Daemon) disconnect(reason string) error {
 		d.log.Warn("disconnect from %s: forcing cleanup", st)
 		d.stopMonitors()
 		d.stopCore()
-		cerr := d.cleanupApplied()
+		cerr := errors.Join(d.cleanupApplied(), d.restoreSysProxy())
 		d.removeCoreConfig()
 		if aliveErr := d.disconnectIncompleteErr(cerr); aliveErr != nil {
 			// Stay in error (no Reset to disconnected): the core
@@ -1263,7 +1276,7 @@ func (d *Daemon) disconnect(reason string) error {
 	_ = d.machine.Transition(connection.StDisconnecting, reason)
 	d.stopMonitors()
 	d.stopCore()
-	cerr := d.cleanupApplied()
+	cerr := errors.Join(d.cleanupApplied(), d.restoreSysProxy())
 	d.removeCoreConfig()
 	if h, err := dns.ResolverSnapshot(); err == nil && d.resolvHash != "" && h != d.resolvHash {
 		d.log.Warn("system resolver changed during session (before=%s after=%s)", d.resolvHash, h)
@@ -1291,6 +1304,40 @@ func (d *Daemon) disconnectIncompleteErr(cleanupErr error) error {
 	}
 	if cleanupErr != nil {
 		return fmt.Errorf("disconnect incomplete, applied-state cleanup failed: %w", cleanupErr)
+	}
+	return nil
+}
+
+// applySysProxy points the OS system proxy at the mixed inbound
+// (proxy-only mode). The pre-Apply values are snapshotted inside the
+// manager (persisted for crash recovery); failure is loud, not fatal.
+func (d *Daemon) applySysProxy(st settings.Settings) {
+	if d.sysproxyMgr == nil {
+		return
+	}
+	err := d.sysproxyMgr.Apply(sysproxy.Config{
+		Enabled: true,
+		Host:    "127.0.0.1",
+		Port:    st.MixedPort,
+		Bypass:  []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1", "localhost"},
+	})
+	if err != nil {
+		d.log.Error("system proxy apply failed (apps without manual proxy config will egress direct): %v", err)
+		return
+	}
+	d.log.Info("system proxy applied: 127.0.0.1:%d", st.MixedPort)
+}
+
+// restoreSysProxy restores the pre-Apply system proxy values.
+// No-op when nothing was applied (incl. crash-recovery adoption of a
+// persisted snapshot at boot).
+func (d *Daemon) restoreSysProxy() error {
+	if d.sysproxyMgr == nil {
+		return nil
+	}
+	if err := d.sysproxyMgr.Restore(); err != nil {
+		d.log.Error("system proxy restore: %v", err)
+		return err
 	}
 	return nil
 }
@@ -1452,6 +1499,13 @@ func (d *Daemon) bringUp(ctx context.Context, targets []*servers.Server, pick *s
 	}
 	_ = d.machine.Transition(connection.StConnected, pick.DisplayName())
 	d.log.Info("connected via %s (%s)", pick.DisplayName(), pick.ID)
+	if !st.TunEnabled && st.MixedPort > 0 {
+		// Proxy-only mode: point the OS at the mixed inbound, or
+		// apps without manual proxy config egress direct (leak).
+		// Failure is loud but non-fatal: manually configured apps
+		// still work through the inbound.
+		d.applySysProxy(st)
+	}
 	d.connectAt = time.Now()
 	d.failCount = 0
 	d.flapCount = 0

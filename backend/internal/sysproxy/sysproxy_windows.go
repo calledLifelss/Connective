@@ -30,6 +30,9 @@ type WindowsManager struct {
 	runner platform.Runner
 	prev   map[string]string
 	active bool
+	// StatePath, when set, persists the pre-Apply snapshot so a
+	// crashed/killed daemon's proxy can still be restored at boot.
+	StatePath string
 }
 
 // NewWindowsManager returns a Manager.
@@ -39,6 +42,14 @@ func NewWindowsManager() *WindowsManager {
 
 // NewManager returns the platform Manager.
 func NewManager() Manager { return NewWindowsManager() }
+
+// NewManagerAt returns the platform Manager persisting its snapshot
+// at statePath (crash recovery).
+func NewManagerAt(statePath string) Manager {
+	m := NewWindowsManager()
+	m.StatePath = statePath
+	return m
+}
 
 func (m *WindowsManager) run(args ...string) (string, error) {
 	return m.runner.Run(context.Background(), "reg", args...)
@@ -75,6 +86,21 @@ func (m *WindowsManager) Apply(c Config) error {
 			}
 		}
 	}
+	// Persist BEFORE touching the registry: a crash between the
+	// first reg add and process exit must still be recoverable.
+	// A previously persisted snapshot (crash recovery pending) is
+	// kept as-is: Apply's unseen-only fill above already avoided
+	// overwriting true originals with our own applied values, and
+	// the file must keep representing those originals.
+	if _, persisted := loadSnapshot(m.StatePath); !persisted {
+		if err := saveSnapshot(m.StatePath, m.prev); err != nil {
+			return fmt.Errorf("sysproxy: persist snapshot: %w", err)
+		}
+	} else if len(m.prev) == 0 {
+		if vals, ok := loadSnapshot(m.StatePath); ok {
+			m.prev = vals
+		}
+	}
 	bypass := "<local>"
 	if len(c.Bypass) > 0 {
 		bypass = "<local>;" + strings.Join(c.Bypass, ";")
@@ -94,8 +120,20 @@ func (m *WindowsManager) Apply(c Config) error {
 }
 
 // Restore implements Manager: writes back the snapshot (deleting keys
-// we created when nothing was there before).
+// we created when nothing was there before). A failed value restore
+// RETAINS that key in the snapshot (memory + file) so a retry can
+// finish it — the previous defer-clear discarded the snapshot on
+// first error, making retry a silent no-op over a half-restored
+// registry.
 func (m *WindowsManager) Restore() error {
+	// Crash recovery: adopt the persisted snapshot when this
+	// process never applied (daemon restarted after a kill).
+	if !m.active && len(m.prev) == 0 {
+		if vals, ok := loadSnapshot(m.StatePath); ok {
+			m.prev = vals
+			m.active = true
+		}
+	}
 	// Never-applied (or already restored): touching the registry
 	// would DELETE the user's own proxy values (empty snapshot) or
 	// resurrect a stale snapshot over changes made after our
@@ -103,8 +141,7 @@ func (m *WindowsManager) Restore() error {
 	if !m.active && len(m.prev) == 0 {
 		return nil
 	}
-	m.active = false
-	defer func() { m.prev = map[string]string{} }()
+	var firstErr error
 	for _, v := range []string{valEnable, valServer, valOverride} {
 		prev, had := m.prev[v]
 		typ := "REG_SZ"
@@ -116,10 +153,24 @@ func (m *WindowsManager) Restore() error {
 			continue
 		}
 		if _, err := m.run("add", regKey, "/v", v, "/t", typ, "/d", prev, "/f"); err != nil {
-			return fmt.Errorf("sysproxy: restore %s: %w", v, err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("sysproxy: restore %s: %w", v, err)
+			}
+			continue // retain m.prev[v] for retry
 		}
+		delete(m.prev, v)
+	}
+	if firstErr != nil {
+		// Still active-ish: remaining keys unrestored. Persist the
+		// remainder (file still holds the full snapshot; rewrite
+		// it trimmed) and report failure.
+		m.active = len(m.prev) > 0
+		_ = saveSnapshot(m.StatePath, m.prev)
+		return firstErr
 	}
 	m.active = false
+	m.prev = map[string]string{}
+	clearSnapshot(m.StatePath)
 	return nil
 }
 

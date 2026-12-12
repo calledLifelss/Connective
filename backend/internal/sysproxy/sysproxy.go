@@ -1,14 +1,20 @@
 // Package sysproxy manages the OS-level system proxy settings
-// (gsettings on GNOME, kwriteconfig on KDE Plasma, registry on Windows).
-// Applied on connect in proxy mode, restored on disconnect. The desktop
-// backends land in phase 2; the interface is fixed now so the state
-// machine and settings can be built against it.
+// (gsettings on Linux, registry on Windows). Applied on connect in
+// proxy-only mode (TUN off), restored on disconnect. The pre-Apply
+// values are persisted to a state file (StatePath) so a daemon crash
+// or kill mid-session can still restore the user's original proxy
+// settings at next boot instead of stranding them on a dead local
+// proxy — the in-memory snapshot alone lost exactly that race.
 package sysproxy
 
-import "errors"
+import (
+	"encoding/json"
+	"errors"
+	"os"
+)
 
-// ErrNotImplemented is returned by every reserved interface.
-var ErrNotImplemented = errors.New("sysproxy: desktop backends land in phase 2")
+// ErrNotImplemented is returned by backends this platform lacks.
+var ErrNotImplemented = errors.New("sysproxy: no backend for this platform")
 
 // Config is the desired system proxy state.
 type Config struct {
@@ -40,3 +46,45 @@ func (s *Stub) Restore() error { return ErrNotImplemented }
 
 // Active implements Manager.
 func (s *Stub) Active() (bool, error) { return s.active, nil }
+
+// --- persisted snapshot (crash recovery) ---
+
+type snapshotFile struct {
+	Values map[string]string `json:"values"`
+}
+
+// saveSnapshot persists the pre-Apply values (0600; they are the
+// user's proxy config, not secrets, but keep them owner-only like
+// the rest of the daemon state).
+func saveSnapshot(path string, values map[string]string) error {
+	if path == "" {
+		return nil
+	}
+	raw, err := json.Marshal(snapshotFile{Values: values})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o600)
+}
+
+func loadSnapshot(path string) (map[string]string, bool) {
+	if path == "" {
+		return nil, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	var f snapshotFile
+	if err := json.Unmarshal(raw, &f); err != nil || f.Values == nil {
+		return nil, false
+	}
+	return f.Values, true
+}
+
+func clearSnapshot(path string) {
+	if path == "" {
+		return
+	}
+	_ = os.Remove(path)
+}
