@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -105,8 +106,12 @@ func (c *Client) SwitchProxy(ctx context.Context, group, target string) error {
 	return nil
 }
 
-// Tracker turns Totals polls into per-second snapshots.
+// Tracker turns Totals polls into per-second snapshots. Sample is
+// called concurrently (1s stats loop + stats.get handler): the
+// last/lastAt pair is mutex-guarded so concurrent samples cannot
+// interleave into negative or double-counted deltas.
 type Tracker struct {
+	mu     sync.Mutex
 	client *Client
 	last   Totals
 	lastAt time.Time
@@ -122,17 +127,20 @@ func (t *Tracker) Sample(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	snap := Snapshot{Up: tot.Up, Down: tot.Down, At: now}
 	if !t.lastAt.IsZero() {
 		dt := now.Sub(t.lastAt).Seconds()
 		if dt > 0 {
-			snap.UpRate = int64(float64(tot.Up-t.last.Up) / dt)
-			snap.DownRate = int64(float64(tot.Down-t.last.Down) / dt)
-			if snap.UpRate < 0 {
-				snap.UpRate = 0
+			// Counter reset (core restart): negative deltas clamp
+			// to a 0 rate instead of reporting backwards traffic;
+			// the new totals become the baseline below.
+			if tot.Up >= t.last.Up {
+				snap.UpRate = int64(float64(tot.Up-t.last.Up) / dt)
 			}
-			if snap.DownRate < 0 {
-				snap.DownRate = 0
+			if tot.Down >= t.last.Down {
+				snap.DownRate = int64(float64(tot.Down-t.last.Down) / dt)
 			}
 		}
 	}

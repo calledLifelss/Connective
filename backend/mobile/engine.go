@@ -1013,6 +1013,7 @@ func (e *Engine) recover(reason string) {
 	}
 	e.libboxRunning = true
 	e.log.Info("mobile: recovery core restarted in %dms", since(t0))
+	e.rebaselineStats()
 	e.tunEstablished = true
 	if err := e.verifyTraffic(); err != nil {
 		e.log.Error("mobile: recovery verification failed: %v", err)
@@ -1030,16 +1031,38 @@ func (e *Engine) recover(reason string) {
 
 // --- health ---
 
-// startHealth launches the background health loop: clash-API stats via
-// the controller plus a proxy probe each HealthIntervalSec (default
-// 30s). No 1 Hz background polling; the foreground UI polls stats.get
-// itself while visible.
+// startHealth launches the background health loops: a proxy probe
+// each HealthIntervalSec (default 30s) plus a decoupled 2s stats
+// ticker emitting event.stats (the UI renders live rates from those
+// events; at the 30s probe cadence rates were useless). Stats
+// fetching lives ONLY in the ticker so session totals are mutated
+// exactly once per sample.
 func (e *Engine) startHealth() {
 	gen := e.healthGen.Add(1)
 	e.stopHealthLocked()
 	stop := make(chan struct{})
 	e.stopHealth = stop
 	interval := e.healthInterval()
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if gen != e.healthGen.Load() {
+					return
+				}
+				if !e.machine.Connected() {
+					return
+				}
+				if snap, ok := e.fetchStatsSample(); ok {
+					e.applyStatsSample(snap)
+				}
+			}
+		}
+	}()
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
@@ -1100,25 +1123,36 @@ func (e *Engine) stopHealthLocked() {
 	}
 }
 
-// healthTick refreshes session stats from the controller (real
-// clash-API totals) and probes the proxy path. Stats staleness alone
-// is not failure (idle tunnel is healthy); a failed probe is.
-func (e *Engine) healthTick() error {
-	// Stats are control-plane: their failure alone must never kill
-	// a tunnel whose traffic probe passes.
+// fetchStatsSample fetches + parses one stats sample. ok=false on
+// ANY failure: callers must not mutate session totals then — the
+// previous code ran the delta arithmetic on a zero Snapshot after a
+// failed fetch, subtracting the whole accumulated baseline and
+// corrupting (often zeroing/negating) the session totals.
+func (e *Engine) fetchStatsSample() (StatsSnapshot, bool) {
 	raw, err := e.controller.FetchStats()
-	var snap StatsSnapshot
 	if err != nil {
-		e.log.Warn("mobile: health stats fetch failed (not fatal): %v", err)
-	} else if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-		e.log.Warn("mobile: health stats parse failed (not fatal): %v", err)
+		e.log.Warn("mobile: stats fetch failed (not fatal): %v", err)
+		return StatsSnapshot{}, false
 	}
+	var snap StatsSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		e.log.Warn("mobile: stats parse failed (not fatal): %v", err)
+		return StatsSnapshot{}, false
+	}
+	return snap, true
+}
+
+// applyStatsSample folds one SUCCESSFUL sample into the session
+// totals and emits event.stats. Counter resets (core restart below
+// the previous totals) add 0 and rebaseline — never negative.
+func (e *Engine) applyStatsSample(snap StatsSnapshot) {
 	now := time.Now()
 	e.statsMu.Lock()
 	if !e.lastStatsAt.IsZero() {
-		dt := now.Sub(e.lastStatsAt).Seconds()
-		if dt > 0 {
+		if snap.UpTotal >= e.lastUp {
 			e.sessionUp += snap.UpTotal - e.lastUp
+		}
+		if snap.DownTotal >= e.lastDown {
 			e.sessionDown += snap.DownTotal - e.lastDown
 		}
 	}
@@ -1129,7 +1163,7 @@ func (e *Engine) healthTick() error {
 		durMs = now.Sub(e.connectAt).Milliseconds()
 	}
 	e.statsMu.Unlock()
-	e.log.Debug("mobile: health stats upRate=%d downRate=%d upTotal=%d downTotal=%d",
+	e.log.Debug("mobile: stats upRate=%d downRate=%d upTotal=%d downTotal=%d",
 		snap.Up, snap.Down, upTotal, downTotal)
 	e.emit("event.stats", map[string]any{
 		"connected": true,
@@ -1137,8 +1171,24 @@ func (e *Engine) healthTick() error {
 		"upTotal": upTotal, "downTotal": downTotal,
 		"durationMs": durMs,
 	})
+}
+
+// rebaselineStats forgets the previous core's last totals after a
+// core restart (recover/failover): the new core's counters start at
+// zero, so deltas against the old baseline would go negative.
+func (e *Engine) rebaselineStats() {
+	e.statsMu.Lock()
+	e.lastUp, e.lastDown = 0, 0
+	e.lastStatsAt = time.Time{}
+	e.statsMu.Unlock()
+}
+
+// healthTick probes the proxy path. Stats staleness alone is not
+// failure (idle tunnel is healthy); a failed probe is. Stats
+// themselves refresh on the separate 2s stats ticker (startHealth).
+func (e *Engine) healthTick() error {
 	t0 := time.Now()
-	err = e.verifyTrafficQuick()
+	err := e.verifyTrafficQuick()
 	if err != nil {
 		e.log.Warn("mobile: health probe failed after %dms: %v", since(t0), err)
 		return err
@@ -1257,6 +1307,7 @@ func (e *Engine) failover() {
 	}
 	e.libboxRunning = true
 	e.tunEstablished = true
+	e.rebaselineStats()
 	e.log.Info("mobile: failover core restarted in %dms", since(t0))
 	e.activeCfg = string(cfg)
 	if err := e.verifyTraffic(); err != nil {
@@ -1922,11 +1973,21 @@ func (e *Engine) statsGet() string {
 	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
 		return mustJSON(map[string]any{"connected": connected, "upRate": 0, "downRate": 0, "upTotal": sessionUp, "downTotal": sessionDown, "durationMs": durMs})
 	}
+	// Clamp negative deltas (core restarted between samples): the
+	// new core's counters legitimately sit below the old baseline.
+	upDelta := snap.UpTotal - lastUp
+	if upDelta < 0 {
+		upDelta = 0
+	}
+	downDelta := snap.DownTotal - lastDown
+	if downDelta < 0 {
+		downDelta = 0
+	}
 	return mustJSON(map[string]any{
 		"connected": connected,
 		"upRate":    snap.Up, "downRate": snap.Down,
-		"upTotal":    sessionUp + snap.UpTotal - lastUp,
-		"downTotal":  sessionDown + snap.DownTotal - lastDown,
+		"upTotal":    sessionUp + upDelta,
+		"downTotal":  sessionDown + downDelta,
 		"durationMs": durMs,
 	})
 }

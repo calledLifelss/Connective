@@ -105,8 +105,13 @@ type Daemon struct {
 	monMu       sync.Mutex
 	mons        *monSet
 	monGen      int
-	sessionUp   int64
-	sessionDown int64
+	// statsMu guards sessionUp/sessionDown + the baseline-pending
+	// flag: bringUp (connMu) writes the baseline while the 1s stats
+	// loop and stats.get handler read it concurrently.
+	statsMu              sync.Mutex
+	sessionUp            int64
+	sessionDown          int64
+	statsBaselinePending bool
 	connectAt   time.Time
 	failCount   int
 	flapCount   int
@@ -1513,10 +1518,51 @@ func (d *Daemon) bringUp(ctx context.Context, targets []*servers.Server, pick *s
 	d.connectAt = time.Now()
 	d.failCount = 0
 	d.flapCount = 0
-	if tot, err := d.clash.Totals(context.Background()); err == nil {
-		d.sessionUp, d.sessionDown = tot.Up, tot.Down
+	// Session baseline = the new core's counters NOW, so displayed
+	// totals count only this session. The clash API can lag core
+	// start by a beat: retry briefly, and if it still fails mark the
+	// baseline pending (captured by the first successful Sample in
+	// sessionTotals) instead of keeping the PREVIOUS core's baseline
+	// — that produced negative totals all session.
+	baselineOK := false
+	for attempt := 0; attempt < 5; attempt++ {
+		if tot, err := d.clash.Totals(context.Background()); err == nil {
+			d.statsMu.Lock()
+			d.sessionUp, d.sessionDown = tot.Up, tot.Down
+			d.statsBaselinePending = false
+			d.statsMu.Unlock()
+			baselineOK = true
+			break
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	if !baselineOK {
+		d.statsMu.Lock()
+		d.statsBaselinePending = true
+		d.statsMu.Unlock()
+		d.log.Warn("stats: baseline capture deferred to first sample")
 	}
 	return nil
+}
+
+// sessionTotals converts a core-cumulative sample into session
+// totals. Captures a pending baseline on first use and rebaselines
+// (never negative) when a core restart resets the counters below
+// the stored baseline.
+func (d *Daemon) sessionTotals(snap stats.Snapshot) (int64, int64) {
+	d.statsMu.Lock()
+	defer d.statsMu.Unlock()
+	if d.statsBaselinePending {
+		d.sessionUp, d.sessionDown = snap.Up, snap.Down
+		d.statsBaselinePending = false
+	}
+	if snap.Up < d.sessionUp {
+		d.sessionUp = snap.Up
+	}
+	if snap.Down < d.sessionDown {
+		d.sessionDown = snap.Down
+	}
+	return snap.Up - d.sessionUp, snap.Down - d.sessionDown
 }
 
 // elevatedCoreCommand builds the helper-mediated core launch. When the
@@ -1751,9 +1797,10 @@ func (d *Daemon) statsLoop(m *monSet) {
 			if err != nil {
 				continue
 			}
+			upTotal, downTotal := d.sessionTotals(snap)
 			d.ipc.Broadcast(ipc.EventStats, map[string]any{
 				"upRate": snap.UpRate, "downRate": snap.DownRate,
-				"upTotal": snap.Up - d.sessionUp, "downTotal": snap.Down - d.sessionDown,
+				"upTotal": upTotal, "downTotal": downTotal,
 				"durationMs": time.Since(d.connectAt).Milliseconds(),
 			})
 		}
@@ -3183,12 +3230,13 @@ func (d *Daemon) hGetStats(p json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	upTotal, downTotal := d.sessionTotals(snap)
 	return map[string]any{
 		"connected":  true,
 		"upRate":     snap.UpRate,
 		"downRate":   snap.DownRate,
-		"upTotal":    snap.Up - d.sessionUp,
-		"downTotal":  snap.Down - d.sessionDown,
+		"upTotal":    upTotal,
+		"downTotal":  downTotal,
 		"durationMs": time.Since(d.connectAt).Milliseconds(),
 	}, nil
 }
