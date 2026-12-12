@@ -53,6 +53,17 @@ func TestClientCountCallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A bare connect (no frame yet) must NOT register: launcher
+	// socketAlive probes connect+close without sending, and
+	// registering them armed the last-client self-shutdown.
+	time.Sleep(100 * time.Millisecond)
+	if got := s.ClientCount(); got != 0 {
+		t.Fatalf("bare connect registered as client, ClientCount = %d", got)
+	}
+	var out map[string]string
+	if err := c.Call(MethodPing, nil, &out); err != nil {
+		t.Fatal(err)
+	}
 	if n := <-counts; n != 1 {
 		t.Fatalf("connect count = %d, want 1", n)
 	}
@@ -84,6 +95,11 @@ func TestSecondClientDoesNotKickFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c1.Close()
+	// Registration happens on the first valid frame now.
+	var out0 map[string]string
+	if err := c1.Call(MethodPing, nil, &out0); err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for s.ClientCount() < 1 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -93,6 +109,10 @@ func TestSecondClientDoesNotKickFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c2.Close()
+	var out2 map[string]string
+	if err := c2.Call(MethodPing, nil, &out2); err != nil {
+		t.Fatal(err)
+	}
 	deadline = time.Now().Add(2 * time.Second)
 	for s.ClientCount() < 2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -206,18 +226,27 @@ func TestBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rawConn.Close()
-	// Give the server a moment to register the connection.
+	// Registration now happens on the first valid frame (bare
+	// probes must not register): send a ping, then broadcast.
+	if _, err := rawConn.Write([]byte("{\"v\":\"1\",\"id\":\"x\",\"type\":\"ping\"}\n")); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(100 * time.Millisecond)
 	s.Broadcast(EventStats, map[string]int{"up": 1})
 	rawConn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	buf := make([]byte, 4096)
-	n, err := rawConn.Read(buf)
-	if err != nil {
-		t.Fatalf("no event received: %v", err)
-	}
+	r := bufio.NewReader(rawConn)
 	var m Message
-	if err := json.Unmarshal(buf[:n], &m); err != nil {
-		t.Fatal(err)
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("no event received: %v", err)
+		}
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			continue
+		}
+		if m.Type == EventStats {
+			break
+		}
 	}
 	if m.V != Version || m.Type != EventStats {
 		t.Fatalf("bad event frame: %+v", m)

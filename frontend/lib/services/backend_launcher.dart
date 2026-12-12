@@ -265,6 +265,13 @@ class BackendLauncher {
     final pid = _readDaemonPid();
     final sock = socketPath();
     if (pid != null) {
+      // Re-verify identity immediately before EVERY signal: the pid
+      // was verified when read, but the SIGKILL below fires ~3s
+      // later — a PID reused in that window (daemon exited, OS
+      // recycled the pid) must never receive it. (The cleanup path
+      // at _cleanupStaleEndpoint already re-verified before its
+      // SIGKILL; forceStop now matches.)
+      if (!pidIsConnectived(pid)) return;
       try {
         Process.killPid(pid, ProcessSignal.sigterm);
       } catch (_) {}
@@ -272,12 +279,15 @@ class BackendLauncher {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         if (!await socketAlive(sock)) return;
       }
+      if (!pidIsConnectived(pid)) return;
       try {
         Process.killPid(pid, ProcessSignal.sigkill);
       } catch (_) {
-        try {
-          Process.killPid(pid);
-        } catch (_) {}
+        if (pidIsConnectived(pid)) {
+          try {
+            Process.killPid(pid);
+          } catch (_) {}
+        }
       }
     }
     // Owned child fallback (pid file missing or unreadable).

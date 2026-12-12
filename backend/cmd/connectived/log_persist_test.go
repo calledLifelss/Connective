@@ -94,6 +94,11 @@ func TestWireLogSinkBroadcastsInfoNotDebug(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	// Registration happens on the first valid frame (bare probes
+	// must not register as clients): send a ping first.
+	if _, err := conn.Write([]byte("{\"v\":\"1\",\"id\":\"x\",\"type\":\"ping\"}\n")); err != nil {
+		t.Fatal(err)
+	}
 	// Let serveConn register the subscriber before logging.
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for d.ipc.ClientCount() == 0 && time.Now().Before(deadline) {

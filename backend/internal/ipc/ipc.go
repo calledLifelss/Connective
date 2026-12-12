@@ -282,7 +282,6 @@ func (c *conn) enqueue(m Message) bool {
 func (s *Server) serveConn(nc net.Conn) {
 	defer s.wg.Done()
 	c := &conn{net: nc, send: make(chan Message, 256), done: make(chan struct{}), sem: make(chan struct{}, maxHandlersPerConn)}
-	s.mu.Lock()
 	// Multiple clients may be attached at once (the UI plus a short-lived
 	// probe/driver). Superseding the existing client here was load-bearing
 	// harm: any new connection — a duplicate-daemon probe, a health
@@ -292,18 +291,25 @@ func (s *Server) serveConn(nc net.Conn) {
 	// registrations still clear themselves: a dead client's writer fails
 	// and serveConn's cleanup unregisters it, and Broadcast drops any
 	// client whose send buffer fills.
-	s.subs[c] = struct{}{}
-	s.mu.Unlock()
-	s.notifyClients()
+	// Registration is DEFERRED until the first valid frame (below):
+	// a bare connect-and-close probe (launcher socketAlive polls,
+	// duplicate-daemon dial checks) must never register as a
+	// client — registering announced a client attach+detach, which
+	// armed the daemon's last-client self-shutdown seconds later.
+	registered := false
 	defer func() {
-		s.mu.Lock()
-		delete(s.subs, c)
-		s.mu.Unlock()
+		if registered {
+			s.mu.Lock()
+			delete(s.subs, c)
+			s.mu.Unlock()
+		}
 		close(c.done)
 		c.wg.Wait()
 		close(c.send)
 		nc.Close()
-		s.notifyClients()
+		if registered {
+			s.notifyClients()
+		}
 	}()
 
 	go func() {
@@ -337,6 +343,14 @@ func (s *Server) serveConn(nc net.Conn) {
 				return
 			}
 			continue
+		}
+		if !registered {
+			// First valid frame: this connection is a real client.
+			s.mu.Lock()
+			s.subs[c] = struct{}{}
+			s.mu.Unlock()
+			registered = true
+			s.notifyClients()
 		}
 		s.mu.Lock()
 		h := s.handlers[req.Type]
