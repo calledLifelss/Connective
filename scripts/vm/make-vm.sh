@@ -19,10 +19,13 @@
 # Requirements: qemu-kvm, qemu-img, 7z (p7zip), dosfstools (mkfs.vfat),
 # mtools (mcopy), openssh client, sshpass, socat, edk2-ovmf.
 #
-# Guest: user `tester`, password $TESTER_PASS (default below; change
-# it — this VM is throwaway, delete ~/vm-win10 when done).
+# Guest: user `tester`, password from $TESTER_PASS or a per-VM
+# generated secret stored 0600 in $VM_DIR/tester-pass (NEVER a
+# hardcoded/shared default — this VM is throwaway, delete
+# ~/vm-win10 when done). Autologon uses that same per-VM secret.
 # Networking: QEMU user-mode NAT. Guest egress works (needed for TUN
-# traffic tests); SSH is forwarded to host port 2222.
+# traffic tests); SSH is forwarded to 127.0.0.1:2222 ONLY (loopback
+# hostfwd — never a LAN-facing port).
 set -euo pipefail
 
 VM_DIR="${VM_DIR:-$HOME/vm-win10}"
@@ -34,7 +37,21 @@ PIDFILE="$VM_DIR/qemu.pid"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE.fd}"
 OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS.fd}"
 OVMF_VARS="$VM_DIR/OVMF_VARS.fd"
-TESTER_PASS="${TESTER_PASS:-Windows-Test-1!}"
+# Per-VM generated password (0600 file), unless the caller pins one.
+# The previous hardcoded default made every VM's admin password
+# publicly known.
+if [ -z "${TESTER_PASS:-}" ]; then
+    mkdir -p "$VM_DIR"
+    PASSFILE="$VM_DIR/tester-pass"
+    if [ -f "$PASSFILE" ]; then
+        TESTER_PASS="$(cat "$PASSFILE")"
+    else
+        TESTER_PASS="Aa1!$(head -c 18 /dev/urandom | base64 | tr -cd 'A-Za-z0-9')"
+        printf '%s' "$TESTER_PASS" > "$PASSFILE"
+        chmod 600 "$PASSFILE"
+    fi
+fi
+export TESTER_PASS
 RAM="${VM_RAM:-6144}"
 SMP="${VM_SMP:-4}"
 SSH_PORT="${VM_SSH_PORT:-2222}"
@@ -74,7 +91,7 @@ qemu_base() {
         -drive "file=$DISK,format=qcow2,if=ide,index=0"
         -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE"
         -drive "if=pflash,format=raw,file=$OVMF_VARS"
-        -nic "user,hostfwd=tcp::${SSH_PORT}-:22"
+        -nic "user,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22"
         -usb -device usb-tablet
         -monitor "unix:$MON,server,nowait"
         -pidfile "$PIDFILE"
@@ -264,7 +281,7 @@ cmd_install() {
     local xml stick
     xml="$(make_answer)"
     stick="$(build_stick "$iso" "$xml")"
-    echo "install stick: $stick (tester / $TESTER_PASS)"
+    echo "install stick: $stick (tester password in $VM_DIR/tester-pass, 0600)"
     if [ ! -f "$DISK" ]; then
         qemu-img create -f qcow2 "$DISK" 64G
     fi

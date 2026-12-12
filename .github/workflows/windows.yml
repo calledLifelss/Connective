@@ -9,8 +9,12 @@ on:
     tags: ['v*', '!v*-android*']
   pull_request:
 
+# Read-only by default: PR builds (including same-repo PRs) run
+# untrusted code with NO write token. The single tag-only
+# release-upload job below escalates to contents:write for the
+# gh-release-upload step alone.
 permissions:
-  contents: write # upload release assets on tags
+  contents: read
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -27,7 +31,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
+      # persist-credentials: false — the token must not sit in
+      # .git/config readable by build/test steps (PR code).
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -437,8 +445,46 @@ jobs:
             if (Test-Path $keyFile) { Remove-Item $keyFile -Force }
           }
 
-      - name: upload to release (tags only)
+      # Hand the built release files to the write-scoped
+      # release-upload job via an artifact; this (read-only) build
+      # job never holds a write token.
+      - name: stage release assets (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item (Get-ChildItem packaging\windows\installer-out\*-setup.exe).FullName release-assets\
+          Copy-Item "C:\upd\full-${{ env.VER }}-windows-x64.zip" release-assets\
+          Copy-Item "C:\upd\update-manifest-windows.json" release-assets\
+          Copy-Item "C:\upd\update-manifest-windows.json.sig" release-assets\
+          $delta = Get-ChildItem "C:\upd\delta-${{ env.VER }}-windows-x64.zip" -ErrorAction SilentlyContinue
+          if ($delta) { Copy-Item $delta.FullName release-assets\ }
+          Get-ChildItem release-assets | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The ONLY job with a write token, tag-only, and its sole step is
+  # the artifact→release upload. PR builds never reach it.
+  release-upload:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: upload to release (tags only)
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -453,13 +499,7 @@ jobs:
             Start-Sleep -Seconds 30
           }
           if (-not $ready) { throw 'release not created by linux job within 30m — refusing partial upload' }
-          $files = @(
-            (Get-ChildItem packaging\windows\installer-out\*-setup.exe).FullName,
-            "C:\upd\full-${{ env.VER }}-windows-x64.zip",
-            "C:\upd\update-manifest-windows.json",
-            "C:\upd\update-manifest-windows.json.sig"
-          )
-          $delta = Get-ChildItem "C:\upd\delta-${{ env.VER }}-windows-x64.zip" -ErrorAction SilentlyContinue
-          if ($delta) { $files += $delta.FullName }
+          $files = @((Get-ChildItem release-assets -File).FullName)
+          if ($files.Count -eq 0) { throw 'release-assets artifact empty' }
           gh release upload "${{ github.ref_name }}" $files --clobber
           if ($LASTEXITCODE -ne 0) { throw 'release upload failed' }
