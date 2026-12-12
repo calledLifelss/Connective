@@ -24,6 +24,7 @@ object EngineHolder {
     private var engine: Engine? = null
     private var sink: EventChannel.EventSink? = null
     private val main = Handler(Looper.getMainLooper())
+    @Volatile
     private var polling = false
     private val pending = ArrayDeque<Map<String, Any?>>()
 
@@ -103,6 +104,8 @@ object EngineHolder {
     fun detachSink() {
         sink = null
         polling = false
+        pollFuture?.cancel(false)
+        pollFuture = null
         main.removeCallbacksAndMessages(null)
     }
 
@@ -132,33 +135,39 @@ object EngineHolder {
         }
     }
 
+    // Event poll runs on a background scheduled executor (the JNI
+    // pollEvents call + fan-out parsing must not occupy the main
+    // thread every 500ms); only sink.success hops back to main.
+    private val pollExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "engine-event-poll").apply { isDaemon = true }
+    }
+    @Volatile
+    private var pollFuture: java.util.concurrent.ScheduledFuture<*>? = null
+
     private fun startPolling() {
         if (polling) return
         polling = true
-        val tick = object : Runnable {
-            override fun run() {
-                if (!polling) return
-                try {
-                    val e = peek() ?: return
-                    val raw = e.pollEvents()
-                    for (frame in splitFrames(raw)) {
-                        val s = sink ?: break
-                        try { s.success(frame) } catch (_: Exception) { break }
+        pollFuture = pollExecutor.scheduleWithFixedDelay({
+            if (!polling) return@scheduleWithFixedDelay
+            try {
+                val e = peek() ?: return@scheduleWithFixedDelay
+                val raw = e.pollEvents()
+                val frames = splitFrames(raw)
+                if (frames.isNotEmpty()) {
+                    main.post {
+                        val s = sink ?: return@post
+                        for (frame in frames) {
+                            try { s.success(frame) } catch (_: Exception) { break }
+                        }
                     }
-                    // NOTE: no drainGoLogs here anymore — the 2s
-                    // background drain thread is the SINGLE drain
-                    // owner. Two competing drainers both read the
-                    // same cursor window and persisted every line
-                    // twice (bug30).
-                } catch (ex: Exception) {
-                    DebugLog.w("Kotlin", "event poll failed err=${ex.message}")
-                    Log.w(TAG, "poll: ${ex.message}")
-                } finally {
-                    if (polling) main.postDelayed(this, 500)
                 }
+                // NOTE: no drainGoLogs here — the 2s background
+                // drain thread is the SINGLE drain owner (bug30).
+            } catch (ex: Exception) {
+                DebugLog.w("Kotlin", "event poll failed err=${ex.message}")
+                Log.w(TAG, "poll: ${ex.message}")
             }
-        }
-        main.post(tick)
+        }, 0, 500, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** Pulls Go engine log lines (see mobile.DrainLogs) into the

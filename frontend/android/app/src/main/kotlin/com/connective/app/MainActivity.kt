@@ -47,6 +47,15 @@ class MainActivity : FlutterActivity() {
     // (the Go engine itself also assumes one caller at a time).
     private val backend = Executors.newSingleThreadExecutor()
 
+    // Urgent read-only calls (ping/state/stats/logs) run on the
+    // cached pool instead: serializing them behind a 120s connect
+    // made the Dart side report transport death for a healthy
+    // engine (head-of-line blocking, bug40). These methods only
+    // take the engine's short internal locks (mu/statsMu/log ring)
+    // and never connMu-held connect state, so concurrency is safe;
+    // everything mutating stays on the serialized `backend` thread.
+    private val urgentMethods = setOf("ping", "state.get", "stats.get", "logs.get")
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DebugLog.init(this)
@@ -69,12 +78,16 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "backend.ping" -> {
-                        try {
-                            EngineHolder.ensure(this)
-                            result.success(mapOf("version" to "1"))
-                        } catch (e: Exception) {
-                            DebugLog.e("Kotlin", "backend.ping FAILED err=${e.message}", e)
-                            result.error("UNAVAILABLE", e.message, null)
+                        // ensure() loads libgojni + opens the engine:
+                        // never on the main (channel) thread.
+                        background.execute {
+                            try {
+                                EngineHolder.ensure(this)
+                                runOnUiThread { result.success(mapOf("version" to "1")) }
+                            } catch (e: Exception) {
+                                DebugLog.e("Kotlin", "backend.ping FAILED err=${e.message}", e)
+                                runOnUiThread { result.error("UNAVAILABLE", e.message, null) }
+                            }
                         }
                     }
                     "backend.call" -> {
@@ -91,10 +104,12 @@ class MainActivity : FlutterActivity() {
                         // The engine performs real network I/O (tests,
                         // subscription fetch, traffic verification) — never
                         // on the UI thread. Replies may arrive later; the
-                        // Dart side budgets per-method timeouts. Runs on
-                        // the serialized `backend` executor so calls
-                        // cannot overtake each other.
-                        backend.execute {
+                        // Dart side budgets per-method timeouts. Mutating
+                        // calls run on the serialized `backend` executor
+                        // so they cannot overtake each other; urgent
+                        // read-only calls take the cached pool (bug40).
+                        val executor = if (method in urgentMethods) background else backend
+                        executor.execute {
                             val t0 = System.currentTimeMillis()
                             try {
                                 val engine = EngineHolder.ensure(this)
@@ -216,16 +231,29 @@ class MainActivity : FlutterActivity() {
                     }
                     "update.installApk" -> {
                         val path = call.argument<String>("path")
-                        try {
-                            val opened = installApk(path)
-                            result.success(opened)
-                        } catch (e: Exception) {
-                            DebugLog.e("Kotlin", "update.installApk FAILED err=${e.message}", e)
-                            result.error("INSTALL_APK", e.message, null)
+                        // APK parse + signature check is real I/O/CPU:
+                        // off the main thread (installer intent uses
+                        // FLAG_ACTIVITY_NEW_TASK, safe from bg).
+                        background.execute {
+                            try {
+                                val opened = installApk(path)
+                                runOnUiThread { result.success(opened) }
+                            } catch (e: Exception) {
+                                DebugLog.e("Kotlin", "update.installApk FAILED err=${e.message}", e)
+                                runOnUiThread { result.error("INSTALL_APK", e.message, null) }
+                            }
                         }
                     }
                     "debug.info" -> {
-                        result.success(debugInfo())
+                        background.execute {
+                            try {
+                                val info = debugInfo()
+                                runOnUiThread { result.success(info) }
+                            } catch (e: Exception) {
+                                DebugLog.e("Kotlin", "debug.info FAILED err=${e.message}", e)
+                                runOnUiThread { result.error("DEBUG_INFO", e.message, null) }
+                            }
+                        }
                     }
                     "debug.logpath" -> {
                         DebugLog.flush()
@@ -238,7 +266,10 @@ class MainActivity : FlutterActivity() {
                     }
                     "debug.recent" -> {
                         val n = (call.argument<Int>("n") ?: 300).coerceIn(1, 2000)
-                        result.success(DebugLog.recent(n).map { DebugLog.entryToMap(it) })
+                        background.execute {
+                            val entries = DebugLog.recent(n).map { DebugLog.entryToMap(it) }
+                            runOnUiThread { result.success(entries) }
+                        }
                     }
                     "debug.export" -> {
                         background.execute {
