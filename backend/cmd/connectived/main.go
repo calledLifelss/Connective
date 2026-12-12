@@ -1315,6 +1315,23 @@ func (d *Daemon) bringUp(targets []*servers.Server, pick *servers.Server, cfgPat
 		_ = d.machine.Transition(connection.StError, err.Error())
 		return fmt.Errorf("could not connect to %s: %w", pick.DisplayName(), err)
 	}
+	if st.TunEnabled {
+		// verifyOutbound proves the proxy path via the loopback
+		// mixed inbound — it never traverses the TUN adapter. An
+		// adapter that merely exists (or a stale leftover enabling
+		// instant false verification) with a dead data plane would
+		// still declare "connected". Prove real system traffic
+		// flows through the TUN (direct probe, no proxy) — under
+		// the kill switch when one is applied, which also proves
+		// TUN egress is allowed by it.
+		if err := d.verifyTUNDataPlane(); err != nil {
+			d.log.Warn("TUN data-plane verification failed for %s: %v", pick.DisplayName(), err)
+			d.stopCore()
+			d.cleanupApplied()
+			_ = d.machine.Transition(connection.StError, err.Error())
+			return fmt.Errorf("could not connect to %s: %w", pick.DisplayName(), err)
+		}
+	}
 	_ = d.machine.Transition(connection.StConnected, pick.DisplayName())
 	d.log.Info("connected via %s (%s)", pick.DisplayName(), pick.ID)
 	d.connectAt = time.Now()
@@ -1623,6 +1640,29 @@ func (d *Daemon) verifyOutbound() error {
 	return fmt.Errorf("%w: %v", errPathDown, last)
 }
 
+// verifyTUNDataPlane proves the TUN data plane itself carries traffic:
+// a DIRECT probe (no proxy) whose only path to the internet is the
+// system default route — into the TUN, through the core, out the
+// proxy. Adapter existence (verifyTUN) and the route table
+// (verifyRouting) cannot prove this; a stale enabled adapter or a
+// dead inbound stack passes both while forwarding nothing. Two
+// rounds mirror verifyOutbound's cold-start tolerance.
+func (d *Daemon) verifyTUNDataPlane() error {
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(1 * time.Second)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		last = monitor.ProbeURLs(ctx, "", d.probeURLs(), 10*time.Second)
+		cancel()
+		if last == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: tun data plane: %v", errPathDown, last)
+}
+
 func (d *Daemon) checkHealth(st settings.Settings) {
 	if !d.machine.Connected() {
 		return
@@ -1637,6 +1677,18 @@ func (d *Daemon) checkHealth(st settings.Settings) {
 		if err != nil {
 			d.log.Warn("health probe failed: %v", err)
 			healthy = false
+		} else if st.TunEnabled {
+			// The mixed-inbound probe cannot see a dead TUN data
+			// plane (adapter up, core tun stack forwarding nothing).
+			// In TUN mode health additionally requires a direct
+			// probe — system traffic's only path is through the TUN.
+			ctx2, cancel2 := context.WithTimeout(context.Background(), 15*time.Second)
+			err2 := monitor.ProbeURLs(ctx2, "", d.probeURLs(), 10*time.Second)
+			cancel2()
+			if err2 != nil {
+				d.log.Warn("TUN data-plane health probe failed: %v", err2)
+				healthy = false
+			}
 		}
 	}
 	if healthy {

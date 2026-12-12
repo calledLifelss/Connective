@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,6 +104,13 @@ func TestKillswitchOnOffWindows(t *testing.T) {
 	add("name=Connective Allow ff00::/8 dir=out action=allow enable=yes remoteip=ff00::/8")
 	add("name=Connective Allow DHCP dir=out action=allow enable=yes remoteip=255.255.255.255 protocol=UDP remoteport=67")
 	add("name=Connective Allow DHCPv6 dir=out action=allow enable=yes remoteip=ff02::1 protocol=UDP remoteport=546")
+	// TUN-egress allows resolved from the live adapter (--tun): traffic
+	// sourced from a TUN address may leave toward any remote. Without
+	// these, blockoutbound stops all tunnel-bound internet traffic.
+	fake.On("netsh interface ip show addresses name=connective0",
+		"Configuration for interface \"connective0\"\n    DHCP enabled:                         No\n    IP Address:                           172.19.0.1\n    Subnet Prefix:                        172.19.0.0/30 (mask 255.255.255.252)\n    IP Address:                           fdfe:dcba:9876::1\n", nil)
+	add("name=Connective Allow TUN 172.19.0.1 dir=out action=allow enable=yes remoteip=any localip=172.19.0.1")
+	add("name=Connective Allow TUN fdfe:dcba:9876::1 dir=out action=allow enable=yes remoteip=any localip=fdfe:dcba:9876::1")
 	fake.On("netsh advfirewall firewall delete rule name=Connective Allow 127.0.0.0/8", "Ok.\n", nil)
 	fake.On("netsh advfirewall set allprofiles firewallpolicy blockinbound,blockoutbound", "Ok.\n", nil)
 
@@ -146,5 +154,21 @@ func TestTunCleanupWindows(t *testing.T) {
 		"There is no such interface.\n", nil)
 	if err := tunCleanup([]string{"--if", "connective0"}); err != nil {
 		t.Fatalf("absent own interface must succeed: %v", err)
+	}
+
+	// Present adapter whose delete fails must converge to DISABLED,
+	// never re-enabled: an enabled stale adapter with no core behind
+	// it black-holes traffic and falsely verifies at next connect.
+	fake.On("netsh interface show interface name=connective0",
+		"Admin State    State          Type             Interface Name\nEnabled        Connected      Dedicated        connective0\n", nil)
+	fake.On("netsh interface delete interface name=connective0", "", errors.New("exit status 1"))
+	fake.On("netsh interface set interface name=connective0 admin=disable", "Ok.\n", nil)
+	if err := tunCleanup([]string{"--if", "connective0"}); err != nil {
+		t.Fatalf("delete-failed cleanup must disable and succeed: %v", err)
+	}
+	for _, c := range fake.Calls {
+		if strings.Contains(c, "admin=enable") {
+			t.Fatalf("tun-cleanup must never enable a stale adapter: %q", c)
+		}
 	}
 }

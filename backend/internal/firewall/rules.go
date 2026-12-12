@@ -35,9 +35,31 @@ var lanCIDRs = []string{
 // AllowRule describes one owned allow rule (netsh argv form).
 type AllowRule struct {
 	Name   string
-	Remote string // remoteip CIDR or address
+	Remote string // remoteip CIDR or address ("any" for TUN rules)
+	Local  string // localip address, "" = any (TUN-egress rules only)
 	Proto  string // "" = any, else TCP/UDP
 	Port   string // remoteport, "" = any
+}
+
+// TunAllowRules builds the TUN-egress allow set: outbound traffic
+// SOURCED from a TUN address may go anywhere (it is, by construction,
+// heading into the tunnel, not out a physical interface). This is the
+// Windows counterpart of the Linux helper's oif-connective0 allow and
+// was missing entirely: with blockoutbound policy and remoteip-only
+// allows, every TUN-bound packet to an internet destination was
+// blocked, so kill switch + TUN could never carry traffic on Windows
+// (the allow set proved only loopback/LAN/server endpoints).
+func TunAllowRules(localIPs []string) ([]AllowRule, error) {
+	var out []AllowRule
+	for _, s := range localIPs {
+		ip := net.ParseIP(strings.TrimSpace(s))
+		if ip == nil {
+			return nil, fmt.Errorf("firewall: bad TUN local ip %q", s)
+		}
+		v := ip.String()
+		out = append(out, AllowRule{Name: "Allow TUN " + v, Remote: "any", Local: v})
+	}
+	return out, nil
 }
 
 // BuildAllowRules composes the owned allow set: LAN/loopback, DHCP,

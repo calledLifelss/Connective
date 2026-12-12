@@ -20,6 +20,11 @@ import (
 type NetshManager struct {
 	Runner platform.Runner
 	Allows []string
+	// TunLocalIPs, when set, adds TUN-egress allow rules (traffic
+	// sourced from these TUN addresses may leave toward any remote).
+	// The helper resolves them from the live adapter at killswitch-on
+	// time; empty means no TUN rules (proxy-only lockdown).
+	TunLocalIPs []string
 	// RestorePolicy overrides the snapshot on Disable (the helper
 	// passes the persisted pre-lockdown value; legacy single-value
 	// state files applied to all profiles).
@@ -62,6 +67,11 @@ func (m *NetshManager) Enable() error {
 	if err != nil {
 		return err
 	}
+	tunRules, err := TunAllowRules(m.TunLocalIPs)
+	if err != nil {
+		return err
+	}
+	rules = append(rules, tunRules...)
 	if err := DeleteOwned(m.runner()); err != nil {
 		return err
 	}
@@ -258,6 +268,9 @@ func addRule(r platform.Runner, rule AllowRule) error {
 		"name=" + OwnedPrefix + rule.Name,
 		"dir=out", "action=allow", "enable=yes",
 		"remoteip=" + rule.Remote}
+	if rule.Local != "" {
+		args = append(args, "localip="+rule.Local)
+	}
 	if rule.Proto != "" {
 		args = append(args, "protocol="+rule.Proto)
 	}

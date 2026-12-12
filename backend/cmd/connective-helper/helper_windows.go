@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -131,8 +132,25 @@ func killswitch(on bool, args []string) error {
 			return fmt.Errorf("killswitch: unknown flag %q", args[i])
 		}
 	}
-	_ = tun // endpoint rules cover the tunnel; kept for CLI parity
 	mgr := &firewall.NetshManager{Runner: winRunner, Allows: allows}
+	if on && tun != "" {
+		// TUN-egress allow: without a localip-scoped allow sourced
+		// from the TUN addresses, blockoutbound stops every tunnel-
+		// bound internet packet (remoteip allows cover only
+		// loopback/LAN/server endpoints). Resolve the live adapter
+		// addresses now (the core has created the device before
+		// killswitch-on runs) and fail closed if none resolve —
+		// silently applying a lockdown that black-holes the tunnel
+		// it protects is worse than refusing to apply it.
+		ips, err := tunLocalIPs(tun)
+		if err != nil {
+			return fmt.Errorf("killswitch-on: %w", err)
+		}
+		if len(ips) == 0 {
+			return fmt.Errorf("killswitch-on: TUN %q has no addresses to allow", tun)
+		}
+		mgr.TunLocalIPs = ips
+	}
 	if !on {
 		return killswitchOff(mgr, state)
 	}
@@ -217,6 +235,31 @@ func killswitchOff(mgr *firewall.NetshManager, state string) error {
 	return nil
 }
 
+// tunLocalIPs resolves the IPv4/IPv6 addresses currently assigned to
+// the named adapter via netsh (the "IP Address:" lines; the label is
+// localized, the value is the last field and parses as an IP).
+func tunLocalIPs(name string) ([]string, error) {
+	out, err := winRunner.Run(context.Background(),
+		"netsh", "interface", "ip", "show", "addresses", "name="+name)
+	if err != nil {
+		return nil, fmt.Errorf("tun %q addresses: %s: %w", name, oneLine(out), err)
+	}
+	var ips []string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, "IP Address") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		if ip := net.ParseIP(f[len(f)-1]); ip != nil {
+			ips = append(ips, ip.String())
+		}
+	}
+	return ips, nil
+}
+
 // tunCleanup verifies Connective's own interface state and removes
 // Connective-owned stale routes. SAFETY: only OurTunName may be named;
 // anything else is refused. wintun interfaces live and die with the
@@ -244,16 +287,17 @@ func tunCleanup(args []string) error {
 		return nil // already gone: success
 	}
 	// Present: remove the interface definition. wintun adapters die
-	// with the core's last handle, but a stale disabled leftover (the
-	// old disable-only cleanup created exactly that) must converge:
-	// either deleted, or re-enabled so the next core can open it by
-	// name instead of instantly "verifying" a dead adapter and then
-	// failing routing forever.
+	// with the core's last handle, but a stale leftover must converge
+	// to a state that cannot swallow traffic: deleted, or DISABLED.
+	// The previous fallback re-ENABLED the stale adapter and reported
+	// cleanup success — an enabled adapter with routes but no core
+	// behind it black-holes (or misroutes) all traffic, and later
+	// existence checks instantly "verify" the dead adapter.
 	if _, err := winRunner.Run(ctx, "netsh", "interface", "delete", "interface", "name="+name); err == nil {
 		return nil
 	}
-	if out2, err := winRunner.Run(ctx, "netsh", "interface", "set", "interface", "name="+name, "admin=enable"); err != nil {
-		return fmt.Errorf("tun-cleanup: delete/enable %q: %s: %w", name, oneLine(out2), err)
+	if out2, err := winRunner.Run(ctx, "netsh", "interface", "set", "interface", "name="+name, "admin=disable"); err != nil {
+		return fmt.Errorf("tun-cleanup: delete/disable %q: %s: %w", name, oneLine(out2), err)
 	}
 	return nil
 }

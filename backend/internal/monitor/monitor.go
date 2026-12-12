@@ -84,6 +84,13 @@ func Probe(ctx context.Context, proxyURL, testURL string, timeout time.Duration)
 			return fmt.Errorf("bad proxy url: %w", err)
 		}
 		transport.Proxy = http.ProxyURL(proxy)
+	} else {
+		// Direct means direct: the cloned transport inherits
+		// ProxyFromEnvironment from DefaultTransport, so an ambient
+		// HTTP_PROXY would silently route a "direct" (TUN data-plane)
+		// probe through the mixed inbound and prove nothing about
+		// the TUN path. Force no proxy for the empty-proxyURL form.
+		transport.Proxy = nil
 	}
 	client := &http.Client{Transport: transport, Timeout: timeout}
 	// The cloned transport is per-probe: without this its idle

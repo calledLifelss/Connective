@@ -57,7 +57,7 @@ func (m *WindowsManager) Up(Config) error {
 }
 
 // Down implements Manager. Removal is the helper's job (elevated
-// netsh delete/enable converges the adapter); this manager only
+// netsh delete/disable converges the adapter); this manager only
 // verifies. Note: the daemon does not currently call into this
 // manager — it verifies via platform.TunExists — but Exists shares
 // the same enabled-aware semantics so the two never disagree.
