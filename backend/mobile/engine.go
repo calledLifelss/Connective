@@ -510,7 +510,10 @@ func (e *Engine) Connect(serverID string) (string, error) {
 			e.settleErrorLocked(err.Error())
 			return "", err
 		}
-		if err := e.runTestsLocked(context.Background(), nil); err != nil {
+		testCtx, testCancel := context.WithTimeout(context.Background(), 60*time.Second)
+		err := e.runTestsLocked(testCtx, nil)
+		testCancel()
+		if err != nil {
 			e.log.Warn("mobile: bulk test: %v", err)
 		}
 		if err := e.machine.Transition(connection.StSelecting, "rank candidates"); err != nil {
@@ -888,7 +891,14 @@ func (e *Engine) Disconnect() (string, error) {
 	_ = e.machine.Transition(connection.StDisconnecting, "user disconnect")
 	t0 := time.Now()
 	if err := e.controller.StopCore(); err != nil {
-		e.log.Warn("mobile: stop core: %v", err)
+		// Never report "disconnected" over a core whose stop FAILED
+		// (Kotlin closeService threw): the TUN/libbox may still be
+		// live. Park in error, keep the session identifiers so a
+		// retry disconnect can finish the job, and surface the real
+		// error to the caller instead of fake success.
+		e.log.Error("mobile: stop core FAILED: %v (staying in error, retry disconnect)", err)
+		_ = e.machine.Transition(connection.StError, "stop core failed")
+		return "", fmt.Errorf("mobile: disconnect incomplete, stop core failed: %w", err)
 	}
 	e.libboxRunning = false
 	e.tunEstablished = false

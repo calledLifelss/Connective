@@ -96,12 +96,21 @@ func (m *Manager) GetStatus() Status {
 // Start launches the core and waits for readiness. A second Start while
 // running is a no-op returning nil (duplicate prevention).
 func (m *Manager) Start() error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
-	return m.startLocked()
+	return m.StartContext(context.Background())
 }
 
-func (m *Manager) startLocked() error {
+// StartContext is Start bounded by ctx: cancellation or deadline during
+// the readiness wait kills the half-started child and returns the
+// context error (previously Start always ran on a background context,
+// so a stuck connect could never be cancelled — Disconnect blocked on
+// connMu behind it for minutes).
+func (m *Manager) StartContext(ctx context.Context) error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	return m.startLocked(ctx)
+}
+
+func (m *Manager) startLocked(ctx context.Context) error {
 	m.mu.Lock()
 	if m.run != nil && m.status == StatusRunning {
 		m.mu.Unlock()
@@ -109,7 +118,7 @@ func (m *Manager) startLocked() error {
 	}
 	m.mu.Unlock()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, m.Config.Binary, m.Config.Args...)
 	if attr := deathSignal(); attr != nil {
 		cmd.SysProcAttr = attr
@@ -158,6 +167,12 @@ func (m *Manager) startLocked() error {
 
 	deadline := time.Now().Add(m.Config.StartupTimeout)
 	for {
+		select {
+		case <-ctx.Done():
+			m.killLocked(run)
+			return fmt.Errorf("core start cancelled: %w", ctx.Err())
+		default:
+		}
 		// Exit check BEFORE the readiness probe: a stale/foreign
 		// listener on the probed port must never mask this process
 		// having already died (false-positive "ready").
@@ -184,11 +199,15 @@ func (m *Manager) startLocked() error {
 	}
 }
 
-// Stop terminates the child gracefully, then forcefully. It succeeds even
-// when nothing is running (idempotent cleanup). It NEVER blocks forever:
-// an elevated core (root, started via the helper) cannot be signaled by
-// the unprivileged daemon, so after a bounded grace the caller proceeds
-// and finishes privileged cleanup via the helper instead of wedging.
+// Stop terminates the child gracefully, then forcefully. It succeeds
+// when nothing is running (idempotent cleanup) and when the child
+// exits. It NEVER blocks forever: an elevated core (root, started via
+// the helper) cannot be signaled by the unprivileged daemon, so after
+// a bounded grace it returns an ERROR (and leaves the run registered
+// as Failed so a retry can signal it again) instead of the previous
+// unconditional nil + "Stopped" over a possibly-live core — callers
+// must not report a clean disconnect on that basis; they finish via
+// the privileged helper and verify the PID is gone.
 func (m *Manager) Stop() error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
@@ -202,13 +221,16 @@ func (m *Manager) stopLocked() error {
 	if run == nil || run.cmd == nil || run.cmd.Process == nil {
 		return nil
 	}
+	exited := false
 	_ = run.cmd.Process.Signal(terminatedSignal())
 	select {
 	case <-run.exited:
+		exited = true
 	case <-time.After(m.Config.ShutdownTimeout):
 		_ = run.cmd.Process.Kill()
 		select {
 		case <-run.exited:
+			exited = true
 		case <-time.After(5 * time.Second):
 			// Unreaped (e.g. EPERM on a root-owned core): the
 			// daemon-level stopCore() follows up via the
@@ -220,6 +242,20 @@ func (m *Manager) stopLocked() error {
 		run.cancel()
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !exited {
+		// Keep the run registered (status Failed): a retry Stop must
+		// still be able to signal this generation, and Running()
+		// already reports false via the Failed status.
+		if m.run == run {
+			m.status = StatusFailed
+		}
+		pid := 0
+		if run.cmd.Process != nil {
+			pid = run.cmd.Process.Pid
+		}
+		return fmt.Errorf("core: process %d did not exit after SIGTERM+SIGKILL", pid)
+	}
 	// Generation guard: only clear state still owned by this run. A
 	// newer generation started in the meantime (possible only via a
 	// direct internal call, since opMu serializes public ops) must
@@ -228,7 +264,6 @@ func (m *Manager) stopLocked() error {
 		m.run = nil
 		m.status = StatusStopped
 	}
-	m.mu.Unlock()
 	return nil
 }
 
@@ -251,7 +286,7 @@ func (m *Manager) Restart() error {
 	if err := m.stopLocked(); err != nil {
 		return err
 	}
-	return m.startLocked()
+	return m.startLocked(context.Background())
 }
 
 // killLocked force-kills one generation (opMu held) and clears state

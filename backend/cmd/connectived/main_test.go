@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -637,11 +638,11 @@ func TestVerifyOutboundRejectsDeadPath(t *testing.T) {
 	d.settings.MixedPort = proxy.Listener.Addr().(*net.TCPAddr).Port
 	d.settings.ConnectionTestURL = "http://probe.invalid/generate_204"
 
-	if err := d.verifyOutbound(); err != nil {
+	if err := d.verifyOutbound(context.Background()); err != nil {
 		t.Fatalf("working path rejected: %v", err)
 	}
 	dead.Store(true)
-	err := d.verifyOutbound()
+	err := d.verifyOutbound(context.Background())
 	if err == nil || !errors.Is(err, errPathDown) {
 		t.Fatalf("dead path error = %v, want errPathDown", err)
 	}
