@@ -65,7 +65,7 @@ type AndroidOptions struct {
 	// URLTestInterval is the urltest re-check cadence ("10m", "" = core
 	// default).
 	URLTestInterval string
-	// MTU for the TUN inbound (0 = 9000).
+	// MTU for the TUN inbound (0 = 1500; see settings.DefaultMTU).
 	MTU int
 	// ExcludeAddrs are IPs kept out of the VPN (route_exclude_address).
 	// The engine fills this with the VPN server endpoints: without it
@@ -248,7 +248,7 @@ func androidBase(opts AndroidOptions) map[string]any {
 func androidInbounds(opts AndroidOptions) []any {
 	mtu := opts.MTU
 	if mtu <= 0 {
-		mtu = 9000
+		mtu = 1500
 	}
 	// Defense in depth: never render an out-of-range MTU verbatim.
 	if mtu < 1280 {

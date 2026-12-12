@@ -52,7 +52,7 @@ type Options struct {
 	URLTestURL string
 	// URLTestInterval is the urltest re-check cadence (0 = core default).
 	URLTestInterval time.Duration
-	// MTU for the TUN inbound (0 = 9000).
+	// MTU for the TUN inbound (0 = 1500; see settings.DefaultMTU).
 	MTU int
 	// ExcludeAddrs are IPs kept out of the TUN (route_exclude_address).
 	// The daemon fills this with the VPN server endpoints: without it
@@ -381,7 +381,7 @@ func inbounds(opts Options) []any {
 	if opts.TunEnabled {
 		mtu := opts.MTU
 		if mtu <= 0 {
-			mtu = 9000
+			mtu = 1500
 		}
 		tun := map[string]any{
 			"type": "tun", "tag": "tun-in",

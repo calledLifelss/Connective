@@ -80,7 +80,7 @@ func TestValidateRangeFixes(t *testing.T) {
 		DNSMode: "nope", MTU: 1, SplitMode: "nope"}
 	s.Validate()
 	if s.MixedPort != 10808 || s.TestTimeoutMs != 5000 || s.RoutingMode != "global" ||
-		s.DNSMode != "proxy-aware" || s.MTU != 9000 || s.SplitMode != SplitOff {
+		s.DNSMode != "proxy-aware" || s.MTU != 1500 || s.SplitMode != SplitOff {
 		t.Fatalf("bad fixes: %+v", s)
 	}
 }

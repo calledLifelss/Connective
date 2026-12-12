@@ -9,7 +9,7 @@ class AppSettings {
   /// anything outside this range and the UI never persists it either.
   static const int mtuMin = 1280;
   static const int mtuMax = 9000;
-  static const int mtuDefault = 9000;
+  static const int mtuDefault = 1500;
 
   final bool autoConnect;
   final bool autoMode;

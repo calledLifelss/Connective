@@ -72,14 +72,17 @@ const (
 	RoutingIranDirect = "iran-direct"
 )
 
-// MTU bounds enforced by the daemon. Android's TUN accepts 1280 (the IPv6
-// minimum) through 9000 (the default); anything outside this range is
-// rejected instead of silently normalized so a value like 1500000 can never
-// reach the tunnel config.
+// MTU bounds enforced by the daemon. The TUN accepts 1280 (the IPv6
+// minimum) through 9000; anything outside this range is rejected instead
+// of silently normalized so a value like 1500000 can never reach the
+// tunnel config. The default is 1500, not 9000: most physical paths
+// (Ethernet/Wi-Fi/cellular) cap at 1500, and a 9000-byte TUN MTU over
+// them silently black-holes large packets where ICMP fragmentation
+// needed is filtered. 1500 is safe everywhere; jumbo remains opt-in.
 const (
 	MinMTU     = 1280
 	MaxMTU     = 9000
-	DefaultMTU = 9000
+	DefaultMTU = 1500
 )
 
 // MaxSplitApps caps the per-app list so a hostile document cannot bloat

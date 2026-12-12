@@ -82,6 +82,15 @@ class NetworkMonitor(private val service: ConnectiveVpnService) {
                 DebugLog.i("Kotlin", "underlying network available")
                 Log.i(TAG, "underlying network available")
                 service.onUnderlyingNetworkChanged(true)
+            } else if (was != network) {
+                // Handover (e.g. Wi-Fi -> cellular) with no gap: the
+                // TUN was pinned to the previous underlying network
+                // at establish() time, so this must be VISIBLE in the
+                // event stream/logs (engine health/recover re-pins by
+                // restarting the core) instead of silently swapping.
+                DebugLog.i("Kotlin", "underlying network HANDOVER (previous default replaced)")
+                Log.i(TAG, "underlying network handover")
+                service.onUnderlyingNetworkChanged(true)
             }
         }
 

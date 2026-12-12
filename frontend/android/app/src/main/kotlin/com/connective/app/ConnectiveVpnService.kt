@@ -501,13 +501,18 @@ class ConnectiveVpnService :
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        // Same as the upstream client: core sockets must not re-enter
-        // the TUN or handshakes loop forever. protect() returns false
-        // when not prepared/revoked — log it, since a refused protect
-        // is a prime suspect in "TUN up but no traffic" failures
-        // (route excludes still shield the server IPs themselves).
+        // Core sockets must not re-enter the TUN or handshakes loop
+        // forever. A refused protect() (not prepared/revoked) must
+        // fail this dial loudly — logging only left a live-looking
+        // tunnel whose every core socket looped into itself ("TUN up
+        // but no traffic"). Mirrors ServiceController.protectFd.
         if (!protect(fd)) {
-            DebugLog.w("Kotlin", "autoDetectInterfaceControl: protect($fd) refused")
+            DebugLog.e("Kotlin", "autoDetectInterfaceControl: protect($fd) refused — failing dial")
+            EngineHolder.emit(
+                "event.log",
+                mapOf("level" to 3, "message" to "VPN socket protection refused (protect($fd)); connection cannot establish"),
+            )
+            throw IllegalStateException("android: protect($fd) refused")
         }
     }
 
@@ -525,11 +530,44 @@ class ConnectiveVpnService :
             error("android: missing vpn permission")
         }
         val t0 = System.currentTimeMillis()
+        // MTU: never pass the raw TunOptions value to the builder.
+        // 0/absent means the safe default (1500, settings.DefaultMTU);
+        // clamp into the supported 1280..9000 range so a bogus value
+        // cannot make establish() fail obscurely or black-hole large
+        // packets over a 1500-byte physical path when left at 9000
+        // by a stale config — the logged effective value is the truth.
+        val effectiveMtu = when {
+            options.mtu <= 0 -> 1500
+            options.mtu < 1280 -> 1280
+            options.mtu > 9000 -> 9000
+            else -> options.mtu
+        }
+        // Pin the TUN to the current underlying (non-VPN) network:
+        // without setUnderlyingNetworks there is no guarantee the
+        // system keeps the tunnel's egress off the VPN itself, and
+        // with no underlying network at all establish() must fail
+        // loudly instead of creating a black hole. Handover to a
+        // replacement network is surfaced by NetworkMonitor and the
+        // engine's health/recover path then restarts the core onto
+        // the new underlying network.
+        val underlying = networkMonitor.defaultNetwork ?: run {
+            DebugLog.e("Kotlin", "openTun FAILED: no underlying network (offline?)")
+            error("android: no underlying network")
+        }
         val builder = Builder()
             .setSession("Connective")
-            .setMtu(options.mtu)
+            .setMtu(effectiveMtu)
+            .setUnderlyingNetworks(arrayOf(underlying))
 
-        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Metered follows the REAL underlying network, not a
+            // hardcoded false: claiming "unmetered" over a cellular
+            // link tricks apps/system updates into burning data.
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val metered = !(cm.getNetworkCapabilities(underlying)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true)
+            builder.setMetered(metered)
+        }
 
         // Builder.addAddress shares the same check() as the route
         // methods ("Bad address" for loopback/any-local). Our TUN
@@ -735,7 +773,7 @@ class ConnectiveVpnService :
         }
         DebugLog.i(
             "Kotlin",
-            "openTun builder mtu=${options.mtu} addrs4=$addrs4 addrs6=$addrs6 " +
+            "openTun builder mtu=$effectiveMtu addrs4=$addrs4 addrs6=$addrs6 " +
                 "dns=$dnsServers routes=${routes4 + routes6} routes4=$routes4 routes6=$routes6 allowed=${allowed.size} disallowed=${disallowed.size}",
         )
 
@@ -744,6 +782,14 @@ class ConnectiveVpnService :
         }
         if (options.autoRoute && routes4 + routes6 == 0) {
             error("android: TUN has no routes")
+        }
+        // A TUN with no DNS servers (empty list, DNS mode disabled is
+        // the only legitimate absence, or every entry filtered as
+        // loopback above) leaves every app on the VPN resolving via
+        // fallbacks that may loop or fail silently. Refuse to
+        // establish instead of reporting a DNS-broken tunnel as up.
+        if (options.autoRoute && options.dnsMode?.value != Libbox.DNSModeDisabled && dnsServers.isEmpty()) {
+            error("android: TUN has no DNS servers")
         }
         // Include mode where every selected package failed (uninstalled
         // or invalid) would silently capture only ourselves while the
