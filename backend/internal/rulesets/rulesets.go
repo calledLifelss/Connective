@@ -70,9 +70,13 @@ func Dir(dataDir string) string {
 	return filepath.Join(dataDir, "rule-sets")
 }
 
-// Path returns the seed path for one source inside dir.
+// Path returns the seed path for one source inside dir. The result is
+// written into the sing-box config as initial_path, so it always uses
+// forward slashes: on Windows filepath.Join would produce backslashes
+// (and would mangle an Android "/data/..." dir in tests), while both
+// sing-box and the Windows filesystem accept forward slashes.
 func Path(dir string, s Source) string {
-	return filepath.Join(dir, s.File)
+	return filepath.ToSlash(filepath.Join(dir, s.File))
 }
 
 // Ensure downloads any missing seed files into dir. Existing
