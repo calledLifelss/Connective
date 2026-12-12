@@ -163,14 +163,14 @@ begin
 end;
 
 { Read the first line of an installed current.txt pointer. }
-function ReadInstalledVersion(): String;
+function ReadInstalledVersion(Dir: String): String;
 var
   Lines: TArrayOfString;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\current.txt')) then
+  if FileExists(Dir + '\current.txt') then
   begin
-    if LoadStringsFromFile(ExpandConstant('{app}\current.txt'), Lines) and
+    if LoadStringsFromFile(Dir + '\current.txt', Lines) and
        (GetArrayLength(Lines) > 0) then
       Result := Trim(Lines[0]);
   end;
@@ -184,26 +184,46 @@ end;
   in-app update) must refuse — [Files] would otherwise overwrite
   current.txt/shortcuts and silently downgrade the install. }
 function InitializeSetup(): Boolean;
-var
-  Installed: String;
 begin
   Result := True;
-  Installed := ReadInstalledVersion();
-  if (Installed <> '') and (CompareVersions(Installed, '{#AppVersion}') > 0) then
-  begin
-    if not WizardSilent() then
-      MsgBox('A newer version (' + Installed + ') is already installed. '
-        + 'This installer (' + '{#AppVersion}' + ') would downgrade it. '
-        + 'Download the latest installer instead.',
-        mbError, MB_OK);
-    Result := False;
-    exit;
-  end;
   if WizardSilent() then
     exit;
   if MsgBox('Installing will stop any running Connective (VPN disconnects). Continue?',
     mbConfirmation, MB_OKCANCEL) = IDCANCEL then
     Result := False;
+end;
+
+{ Downgrade guard: the app constant is not available in InitializeSetup
+  (the wizard has not run yet; expanding it there aborts the
+  installer), so check the chosen dir on the welcome/ready pages
+  where WizardDirValue is known. Silent installs are checked in
+  PrepareToInstall below. }
+function DowngradeBlocked(Dir: String): Boolean;
+var
+  Installed: String;
+begin
+  Installed := ReadInstalledVersion(Dir);
+  Result := (Installed <> '') and
+    (CompareVersions(Installed, '{#AppVersion}') > 0);
+  if Result and not WizardSilent() then
+    MsgBox('A newer version (' + Installed + ') is already installed. '
+      + 'This installer (' + '{#AppVersion}' + ') would downgrade it. '
+      + 'Download the latest installer instead.',
+      mbError, MB_OK);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpWelcome) or (CurPageID = wpReady) then
+    Result := not DowngradeBlocked(WizardDirValue());
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if DowngradeBlocked(ExpandConstant('{app}')) then
+    Result := 'A newer version is already installed; refusing to downgrade.';
 end;
 
 { Delete one candidate data dir only when it really holds
