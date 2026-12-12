@@ -15,6 +15,12 @@ var errUnreachable = errors.New("process alive but not signalable")
 // ErrUnreachable reports whether ProcessGone found a live process.
 func ErrUnreachable(err error) bool { return err == errUnreachable }
 
+// ProcessStartTime is unavailable on Windows stdlib-only (creation
+// time needs CIM/GetProcessTimes plumbing): pid-reuse identity there
+// rests on the helper's cmdline verification before any kill. 0 =
+// unknown, callers skip the starttime check.
+func ProcessStartTime(pid int) int64 { return 0 }
+
 // ProcessGone probes pid via tasklist: nil when reaped. Only stdlib
 // process tools are used (no x/sys dependency); output parsing is
 // structural so it is locale-independent: tasklist's localized

@@ -45,10 +45,13 @@ func (a *SessionAuth) Has() bool {
 	return len(a.pw) > 0
 }
 
-// Clear drops the cached password, zeroing the buffer first.
+// Clear drops the cached password, zeroing the buffer first, AND
+// invalidates the sudo timestamp ticket (`sudo -k`): zeroing memory
+// alone left a minutes-valid ticket any same-uid process could ride
+// after the session credential was supposedly cleared.
 func (a *SessionAuth) Clear() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	had := len(a.pw) > 0
 	// Zero the whole allocation, not just len(pw): a previous, longer
 	// password can still sit in the spare capacity after a safe
 	// overwrite, and Clear must not leave it behind in memory.
@@ -57,6 +60,12 @@ func (a *SessionAuth) Clear() {
 		buf[i] = 0
 	}
 	a.pw = nil
+	a.mu.Unlock()
+	if had {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(ctx, SudoBin(), "-k").Run()
+	}
 }
 
 // stdin returns a fresh reader carrying "password\n" for one sudo -S

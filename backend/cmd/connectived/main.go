@@ -103,8 +103,12 @@ type Daemon struct {
 	// reporting success over a still-running elevated core whose
 	// helper stop failed (e.g. stale session password).
 	lastCorePid int
-	clash       *stats.Client
-	tracker     *stats.Tracker
+	// lastCorePidStart is lastCorePid's start-time identity captured
+	// at stop: a recycled pid (different start time) must not read
+	// as "our core still alive" (pid-reuse guard, bug44).
+	lastCorePidStart int64
+	clash            *stats.Client
+	tracker          *stats.Tracker
 	// Monitors are generational: stopMonitors never blocks the caller
 	// (a health tick may itself trigger the recovery that stops them;
 	// waiting would self-deadlock). Stale loops observe a closed stop
@@ -192,6 +196,9 @@ func run() error {
 	// is replaced by wireLogSink once the IPC server exists; entries
 	// logged before that are persisted here and reach the UI via its
 	// boot-time logs.get pull.
+	// Sudo ticket dies with the daemon (Clear runs `sudo -k` — bug44:
+	// zeroing memory alone left a valid ticket behind).
+	defer d.auth.Clear()
 	d.logFile = newDaemonLogFile(dataDir)
 	log.Seed(d.logFile.load())
 	log.SetSink(d.logFile.appendEntry)
@@ -1026,6 +1033,7 @@ func (d *Daemon) stopCore() {
 	if corePid > 0 {
 		d.lastCorePid = corePid
 	}
+	d.lastCorePidStart = platform.ProcessStartTime(d.lastCorePid)
 	// The tracked pid may be only the sudo/PowerShell wrapper (Linux
 	// sudo forks; the helper execs afterwards): the pidfile PID is
 	// the real core. End the REAL core first — its death makes the
@@ -1045,6 +1053,15 @@ func (d *Daemon) stopCore() {
 func (d *Daemon) coreStillAlive() bool {
 	if d.lastCorePid <= 0 {
 		return false
+	}
+	// PID-reuse guard: same pid + different start time = a NEW
+	// innocent process wearing our dead core's pid. A bare kill(0)
+	// cannot tell them apart (Windows starttime unknown → skipped;
+	// the helper's cmdline check remains the kill-side guard there).
+	if d.lastCorePidStart != 0 {
+		if st := platform.ProcessStartTime(d.lastCorePid); st != 0 && st != d.lastCorePidStart {
+			return false
+		}
 	}
 	return processGone(d.lastCorePid) == errUnreachable
 }

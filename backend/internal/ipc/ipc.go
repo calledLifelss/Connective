@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -179,6 +180,13 @@ func (s *Server) Serve(l net.Listener) {
 			default:
 				continue
 			}
+		}
+		// Peer-uid gate (Linux SO_PEERCRED): only same-uid processes
+		// may speak IPC at all. Other users' processes cannot use the
+		// daemon as a confused deputy even if they reach the socket.
+		if uid, ok := peerUID(c); ok && uid != os.Geteuid() {
+			c.Close()
+			continue
 		}
 		s.wg.Add(1)
 		go s.serveConn(c)
