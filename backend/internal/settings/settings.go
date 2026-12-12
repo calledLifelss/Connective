@@ -133,6 +133,15 @@ func (s Settings) Conflict() error {
 	if s.SplitMode == SplitOnly && len(s.SplitApps) == 0 {
 		return fmt.Errorf("split \"only\" mode needs at least one app; pick an app first or choose another mode")
 	}
+	// Split tunneling without TUN cannot be enforced anywhere:
+	// process rules only see traffic entering the core, and in
+	// proxy-only mode unlisted/non-proxied apps egress direct while
+	// the UI claims per-app control. Reject namedly instead of the
+	// old log-and-render-anyway path. (Android always tunnels when
+	// connected, and its UI never clears TunEnabled.)
+	if s.SplitMode != "" && s.SplitMode != SplitOff && !s.TunEnabled {
+		return fmt.Errorf("split tunneling requires TUN mode; enable TUN or turn split tunneling off")
+	}
 	// Split "only" + Iran Direct silently voided each other: the
 	// per-app process rule ran first and routed listed apps via the
 	// proxy even to Iranian destinations (Iran rules unreachable),
@@ -224,6 +233,12 @@ func (s *Settings) Validate() {
 	// pre-rejection combination must not render either semantics.
 	if s.SplitMode == SplitOnly && s.RoutingMode == RoutingIranDirect {
 		s.RoutingMode = RoutingGlobal
+	}
+	// Legacy split-without-TUN documents heal to off (Conflict
+	// rejects the pair on update; rendering it claimed per-app
+	// control that proxy-only mode cannot enforce).
+	if s.SplitMode != SplitOff && !s.TunEnabled {
+		s.SplitMode = SplitOff
 	}
 	s.SplitApps = apps.NormalizeList(s.SplitApps, MaxSplitApps)
 	// Heal legacy only+empty: it can never connect (configgen refuses

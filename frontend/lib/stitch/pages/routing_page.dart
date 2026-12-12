@@ -89,6 +89,15 @@ class _RoutingPageState extends State<RoutingPage> {
   }
 
   void _setSplit(String v) {
+    if (v != 'off' && !_tunNow) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Split tunneling needs TUN mode — enable TUN first or keep split off.'),
+        ),
+      );
+      return;
+    }
     // Same conflict pairs the backend rejects (kill switch blocks
     // non-tunnel egress; split-only voids Iran Direct): say so
     // here instead of letting the tap silently no-op.
