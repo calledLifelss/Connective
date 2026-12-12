@@ -57,7 +57,12 @@ class ServiceController(appContext: Context) : Controller {
             "vpn service not running (protectFd)",
         )
         if (!s.protect(fd)) {
-            DebugLog.w("Kotlin", "Controller.protectFd($fd) refused by VpnService")
+            // A refused bypass must fail loudly: swallowing it made the
+            // engine believe control-plane sockets bypass the TUN when
+            // they actually traverse it (matching sing-box, whose own
+            // outbound then cannot be told apart and can loop).
+            DebugLog.e("Kotlin", "Controller.protectFd($fd) refused by VpnService")
+            throw IllegalStateException("protectFd($fd) refused")
         } else {
             DebugLog.d("Kotlin", "Controller.protectFd($fd) ok")
         }

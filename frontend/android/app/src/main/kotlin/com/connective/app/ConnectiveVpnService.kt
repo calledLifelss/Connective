@@ -269,21 +269,33 @@ class ConnectiveVpnService :
     fun stopCore() {
         DebugLog.i("Kotlin", "stopCore begin")
         activeConfig = null
+        var failure: Exception? = null
         try {
             commandServer?.closeService()
             DebugLog.i("Kotlin", "libbox closeService ok")
         } catch (e: Exception) {
             DebugLog.e("Kotlin", "closeService FAILED err=${e.message}", e)
             Log.w(TAG, "closeService: ${e.message}")
+            failure = e
         }
         closeTun()
         stopForeground(STOP_FOREGROUND_REMOVE)
         DebugLog.i("Kotlin", "stopCore done (TUN closed, foreground removed)")
+        // Surface a failed closeService to the engine caller instead
+        // of reporting a clean stop over a possibly-live core.
+        // Lifecycle callers go through stopVpn below, which catches.
+        failure?.let { throw it }
     }
 
     private fun stopVpn(reason: String) {
         Log.i(TAG, "stopVpn: $reason")
-        stopCore()
+        try {
+            stopCore()
+        } catch (e: Exception) {
+            // Service lifecycle (onDestroy/onRevoke) must never crash
+            // on a failed core close; the TUN is already closed above.
+            DebugLog.w("Kotlin", "stopVpn($reason) stopCore FAILED err=${e.message} (contained)")
+        }
     }
 
     /** Real clash-API totals over loopback (never routed into the TUN

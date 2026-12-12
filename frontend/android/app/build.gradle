@@ -4,6 +4,23 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+// versionName is parsed from pubspec.yaml so the APK badging can never
+// drift from the app version again (a hardcoded "6.0.0" once overrode
+// pubspec 6.0.4). versionCode stays an explicit per-release integer:
+// it must exceed every previously shipped code, which the pubspec
+// build number (+1) does not guarantee.
+def pubspecVersionName = "6.0.4"
+try {
+    def pubspecFile = file("${rootDir}/../pubspec.yaml")
+    def matcher = pubspecFile.text =~ /(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+[0-9]+)?\s*$/
+    if (matcher.find()) {
+        pubspecVersionName = matcher.group(1)
+    }
+} catch (Exception ignored) {
+    // Fall back to the literal above; the in-app Debug screen always
+    // shows the real versionName from PackageManager.
+}
+
 android {
     namespace "com.connective.app"
     // compileSdk 36 (targetSdk stays 34: no on-device behavior change).
@@ -33,7 +50,8 @@ android {
         // Real app identity (launcher label "Connective", logo icon).
         // The build is still the debuggable prototype build type; the
         // full build id is in the in-app Debug Logs header.
-        versionName "6.0.4"
+        // Parsed from pubspec.yaml above — never hardcode this again.
+        versionName pubspecVersionName
 
         // No ndk.abiFilters: ABIs come from the combined AAR
         // (arm64-v8a + x86_64) and, for split builds, from AGP abi

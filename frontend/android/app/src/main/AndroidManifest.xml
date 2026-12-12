@@ -35,8 +35,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
-        android:allowBackup="true"
-        android:fullBackupContent="@xml/backup_rules"
+        android:allowBackup="false"
         android:supportsRtl="true">
         <!-- Cleartext is required: the traffic-verification probe and
              subscription fetches may target plain-HTTP endpoints

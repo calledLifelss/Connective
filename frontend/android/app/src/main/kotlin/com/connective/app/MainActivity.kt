@@ -40,6 +40,13 @@ class MainActivity : FlutterActivity() {
 
     private val background = Executors.newCachedThreadPool()
 
+    // backend.call must execute in arrival order: on the cached pool a
+    // slow connect could still be running when a fast disconnect
+    // overtook it and the two finished reversed. A single thread
+    // serializes engine calls exactly as the Dart side sent them
+    // (the Go engine itself also assumes one caller at a time).
+    private val backend = Executors.newSingleThreadExecutor()
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DebugLog.init(this)
@@ -84,8 +91,10 @@ class MainActivity : FlutterActivity() {
                         // The engine performs real network I/O (tests,
                         // subscription fetch, traffic verification) — never
                         // on the UI thread. Replies may arrive later; the
-                        // Dart side budgets per-method timeouts.
-                        background.execute {
+                        // Dart side budgets per-method timeouts. Runs on
+                        // the serialized `backend` executor so calls
+                        // cannot overtake each other.
+                        backend.execute {
                             val t0 = System.currentTimeMillis()
                             try {
                                 val engine = EngineHolder.ensure(this)
@@ -364,10 +373,14 @@ class MainActivity : FlutterActivity() {
             DebugLog.i("Kotlin", "debug.export ok -> Download/Connective/$name")
             "Download/Connective/$name"
         } else {
+            // API 26-28: public Downloads needs WRITE_EXTERNAL_STORAGE,
+            // which this app does not hold (and should not request just
+            // to export a log). The app-specific external files dir is
+            // writable without any permission; the returned path is
+            // surfaced to the user verbatim.
             @Suppress("DEPRECATION")
-            val dl = android.os.Environment.getExternalStoragePublicDirectory(
-                android.os.Environment.DIRECTORY_DOWNLOADS,
-            )
+            val dl = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                ?: java.io.File(filesDir, "debug-export")
             val dir = java.io.File(dl, "Connective").apply { mkdirs() }
             val dest = java.io.File(dir, name)
             java.io.File(src).copyTo(dest, overwrite = true)
@@ -450,6 +463,23 @@ class MainActivity : FlutterActivity() {
         if (path.isNullOrEmpty()) return false
         val file = java.io.File(path)
         if (!file.exists()) return false
+        // Only install APKs we staged ourselves under filesDir/updates
+        // (the Dart updater writes there and nowhere else), and only
+        // when the APK is signed with this app's own key — Android
+        // requires the same signature for an update anyway, so a
+        // mismatch can only mean a foreign/tampered package.
+        val updatesDir = java.io.File(filesDir, "updates").canonicalFile
+        val canonical = file.canonicalFile
+        if (canonical.parentFile != updatesDir ||
+            !canonical.name.lowercase().endsWith(".apk")
+        ) {
+            DebugLog.w("Kotlin", "update.installApk refused: path outside updates staging: ${file.name}")
+            return false
+        }
+        if (!apkSignedLikeUs(canonical)) {
+            DebugLog.w("Kotlin", "update.installApk refused: signature mismatch for ${file.name}")
+            return false
+        }
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             DebugLog.w("Kotlin", "update.installApk: install permission missing, opening settings")
             startActivity(
@@ -474,11 +504,59 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
+    /** True when [apk] carries the same signing certificate(s) as the
+     * running app. SHA-256 digests are compared, never raw bytes. */
+    private fun apkSignedLikeUs(apk: java.io.File): Boolean {
+        fun certDigests(info: android.content.pm.PackageInfo): Set<String> {
+            val sigs: Array<android.content.pm.Signature>? = if (Build.VERSION.SDK_INT >= 28) {
+                val si = info.signingInfo
+                if (si == null) {
+                    null
+                } else if (si.hasMultipleSigners()) {
+                    si.apkContentsSigners
+                } else {
+                    si.signingCertificateHistory
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures
+            }
+            if (sigs.isNullOrEmpty()) return emptySet()
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            return sigs.map { s -> md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+        }
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= 28) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES or PackageManager.GET_META_DATA
+            }
+            val theirs = packageManager.getPackageArchiveInfo(apk.absolutePath, flags)
+                ?: return false
+            val ours = if (Build.VERSION.SDK_INT >= 33) {
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.PackageInfoFlags.of(flags.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, flags)
+            }
+            val theirsDigests = certDigests(theirs)
+            theirsDigests.isNotEmpty() && theirsDigests == certDigests(ours)
+        } catch (e: Exception) {
+            DebugLog.w("Kotlin", "update.installApk signature check FAILED err=${e.message}")
+            false
+        }
+    }
+
     /** Explicit full-close path (the ONLY exit that tears down the
      * VPN): engine disconnect (backgrounded — core stop takes seconds),
      * then stop service and remove task on the UI thread. */
     private fun closeApp() {
-        background.execute {
+        // Serialized with backend.call on purpose: a disconnect issued
+        // here must not overtake (or be overtaken by) a queued connect.
+        backend.execute {
             val t0 = System.currentTimeMillis()
             try {
                 val st = EngineHolder.ensure(this).handle("connection.disconnect", "{}")
