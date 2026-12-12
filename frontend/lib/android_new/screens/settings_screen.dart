@@ -164,6 +164,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Kill switch is on — it blocks split-tunneled apps. Turn off "Reconnect on drop" (kill switch) first.');
       return;
     }
+    if (value == 'only' &&
+        store.settings.routingMode == 'iran-direct') {
+      setState(() => _splitError =
+          'Split "only" mode conflicts with Iran Direct — choose bypass/off or another routing mode.');
+      return;
+    }
     if (_splitError != null) setState(() => _splitError = null);
     store.setSplitMode(value);
     if (mode != _SplitMode.off) {
@@ -331,10 +337,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 title: 'Iran Direct',
                                 subtitle: 'Iranian sites direct (Shecan DNS), rest via VPN',
                                 selected: _routing == 'Iran Direct',
-                                onTap: () => store.updateSettings(
-                                    store.settings.copyWith(
-                                        routingMode: 'iran-direct',
-                                        dnsMode: 'proxy-aware')),
+                                onTap: () {
+                                  // Backend rejects kill-switch+Iran
+                                  // and split-only+Iran namedly; say
+                                  // so inline instead of a silent no-op.
+                                  if (store.settings.killSwitch) {
+                                    setState(() => _splitError =
+                                        'Iran Direct conflicts with the kill switch — turn "Reconnect on drop" off first.');
+                                    return;
+                                  }
+                                  if (store.settings.splitMode == 'only') {
+                                    setState(() => _splitError =
+                                        'Split "only" mode conflicts with Iran Direct — choose bypass/off or another routing mode.');
+                                    return;
+                                  }
+                                  if (_splitError != null) {
+                                    setState(() => _splitError = null);
+                                  }
+                                  store.updateSettings(store.settings
+                                      .copyWith(
+                                          routingMode: 'iran-direct',
+                                          dnsMode: 'proxy-aware'));
+                                },
                               ),
                             ],
                           ),
@@ -428,6 +452,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                           store.settings.splitMode != 'off') {
                                         setState(() => _splitError =
                                             'Split tunneling is on — the kill switch would block split-tunneled apps. Turn split tunneling off first.');
+                                        return;
+                                      }
+                                      if (v &&
+                                          store.settings.routingMode ==
+                                              'iran-direct') {
+                                        setState(() => _splitError =
+                                            'Iran Direct is on — the kill switch would block Iranian direct traffic. Turn Iran Direct off first.');
                                         return;
                                       }
                                       store.updateSettings(store.settings

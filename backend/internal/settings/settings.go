@@ -133,6 +133,16 @@ func (s Settings) Conflict() error {
 	if s.SplitMode == SplitOnly && len(s.SplitApps) == 0 {
 		return fmt.Errorf("split \"only\" mode needs at least one app; pick an app first or choose another mode")
 	}
+	// Split "only" + Iran Direct silently voided each other: the
+	// per-app process rule ran first and routed listed apps via the
+	// proxy even to Iranian destinations (Iran rules unreachable),
+	// while mobile applied Iran rules inside the TUN to included
+	// apps — same settings, opposite behavior per platform. Reject
+	// the pair namedly (like the kill-switch conflicts below) so the
+	// user picks a coherent combination; bypass+Iran still composes.
+	if s.SplitMode == SplitOnly && s.RoutingMode == RoutingIranDirect {
+		return fmt.Errorf("split \"only\" mode conflicts with Iran Direct (listed apps would bypass the Iran rules); choose split bypass/off or another routing mode")
+	}
 	if s.KillSwitch && s.SplitMode != "" && s.SplitMode != SplitOff {
 		return fmt.Errorf("kill switch blocks non-tunnel egress and conflicts with split tunneling; turn off split tunneling or the kill switch first")
 	}
@@ -207,6 +217,12 @@ func (s *Settings) Validate() {
 		s.SplitMode = SplitOff
 	}
 	if s.KillSwitch && s.RoutingMode == RoutingIranDirect {
+		s.RoutingMode = RoutingGlobal
+	}
+	// Legacy only+iran documents heal to Global (split list kept):
+	// the pair is rejected on update (Conflict), so a persisted
+	// pre-rejection combination must not render either semantics.
+	if s.SplitMode == SplitOnly && s.RoutingMode == RoutingIranDirect {
 		s.RoutingMode = RoutingGlobal
 	}
 	s.SplitApps = apps.NormalizeList(s.SplitApps, MaxSplitApps)

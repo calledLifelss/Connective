@@ -472,6 +472,12 @@ func (d *Daemon) loadState() {
 	} else if !ok {
 		d.settings = settings.Defaults()
 	}
+	if err := d.settings.Conflict(); err != nil {
+		// Legacy/foreign persisted combinations heal in Validate
+		// below — say so in the log instead of silently changing
+		// the user's routing/split/kill-switch posture.
+		d.log.Warn("persisted settings conflict (%v) — healed on load", err)
+	}
 	d.settings.Validate()
 	if ok, err := d.store.Load(persistence.DocSubscriptions, &d.subs); err != nil {
 		d.log.Warn("subscriptions load failed: %v", err)

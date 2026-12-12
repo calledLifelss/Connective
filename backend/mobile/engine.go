@@ -209,6 +209,9 @@ func Open(dataDir string, controller Controller) (*Engine, error) {
 func (e *Engine) load() {
 	var st settings.Settings
 	if ok, _ := e.store.Load(persistence.DocSettings, &st); ok {
+		if err := st.Conflict(); err != nil {
+			e.log.Warn("mobile: persisted settings conflict (%v) — healed on load", err)
+		}
 		st.Validate()
 		e.settings = st
 	} else {

@@ -113,10 +113,13 @@ the size sanity check in `rulesets.Ensure` refuses to seed it.
   IPs would be dropped. Turn Iran Direct or the kill switch off.
   On desktop the Routing page explains instead of silently
   ignoring the tap.
-- **Split tunneling** composes: per-app rules are evaluated first
-  (a bypassed app goes direct regardless of destination; an
-  "only these apps" app goes via VPN even to Iranian sites), then
-  Iran Direct decides for everything else.
+- **Split tunneling**: "bypass" composes (a bypassed app goes
+  direct regardless of destination; Iran Direct decides for
+  everything else). Split **"only" + Iran Direct is rejected** by
+  `settings.update` (named error, both engines): the per-app rule
+  would route listed apps via the proxy even to Iranian sites,
+  silently voiding Iran Direct for them — pick bypass/off or
+  another routing mode instead.
 - **System DNS** overrides the bundled DNS profile (above).
 
 ## Verify it works

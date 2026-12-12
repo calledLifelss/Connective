@@ -89,6 +89,27 @@ class _RoutingPageState extends State<RoutingPage> {
   }
 
   void _setSplit(String v) {
+    // Same conflict pairs the backend rejects (kill switch blocks
+    // non-tunnel egress; split-only voids Iran Direct): say so
+    // here instead of letting the tap silently no-op.
+    if (v != 'off' && _killNow) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Split tunneling conflicts with the kill switch — turn it off first.'),
+        ),
+      );
+      return;
+    }
+    if (v == 'only' && _routeModeNow == 'iran-direct') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Split "only" mode conflicts with Iran Direct — choose bypass/off or another routing mode.'),
+        ),
+      );
+      return;
+    }
     setState(() => _splitMode = v);
     widget.state.onSplitModeChanged?.call(v);
   }
@@ -310,6 +331,19 @@ class _RoutingPageState extends State<RoutingPage> {
                                       semanticsLabel: 'Toggle kill switch',
                                       onChanged: () {
                                         final v = !_killNow;
+                                        if (v &&
+                                            (_splitModeNow != 'off' ||
+                                                _routeModeNow ==
+                                                    'iran-direct')) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                  'The kill switch conflicts with split tunneling / Iran Direct — turn those off first.'),
+                                            ),
+                                          );
+                                          return;
+                                        }
                                         setState(() => _killswitch = v);
                                         widget.state.onKillSwitchChanged
                                             ?.call(v);
