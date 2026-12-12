@@ -56,7 +56,12 @@ class _LogsPageState extends State<LogsPage> {
   final TextEditingController _search = TextEditingController();
   String _level = 'all';
   bool _cleared = false;
-  int _clearedCount = 0;
+
+  /// Identity key of the newest row at clear time. Post-clear rows
+  /// are those BEFORE it in the newest-first list. (The old
+  /// count-based marker hid every new row until their total
+  /// exceeded the pre-clear count — potentially hundreds of rows.)
+  String? _clearMarkerKey;
 
   bool get _isLive => widget.state.liveLogs != null;
 
@@ -65,14 +70,18 @@ class _LogsPageState extends State<LogsPage> {
           _Log(r.time, r.level, r.message),
       ];
 
-  /// Live rows (newest first) until cleared; after a clear, rows that
-  /// arrive later (length grows past the clear point) show again.
-  /// Demo mode keeps the exact generated rows.
+  static String _rowKey(_Log r) => '${r.time}|${r.level}|${r.message}';
+
+  /// Live rows (newest first) until cleared; after a clear, only
+  /// rows newer than the clear marker show. Demo mode keeps the
+  /// exact generated rows.
   List<_Log> get _rows {
     if (_isLive) {
       final rows = _liveRows;
-      if (_cleared && rows.length <= _clearedCount) return const [];
-      return rows;
+      if (!_cleared || _clearMarkerKey == null) return rows;
+      final idx = rows.indexWhere((r) => _rowKey(r) == _clearMarkerKey);
+      if (idx < 0) return rows; // marker row itself was cleared out
+      return rows.sublist(0, idx);
     }
     return _cleared ? const [] : _logRows;
   }
@@ -80,8 +89,9 @@ class _LogsPageState extends State<LogsPage> {
   void _filterLogs() => setState(() {});
 
   void _clearLogs() {
+    final rows = _isLive ? _liveRows : const <_Log>[];
     setState(() {
-      _clearedCount = _isLive ? _liveRows.length : 0;
+      _clearMarkerKey = rows.isEmpty ? null : _rowKey(rows.first);
       _cleared = true;
     });
     widget.state.onClearLogs?.call();

@@ -410,10 +410,12 @@ func TestUpdateSettingsSplitValidation(t *testing.T) {
 	if err := callErr(t, d, d.hUpdateSettings, base); err == nil {
 		t.Fatal("oversized split list must be rejected")
 	}
-	// Unnormalizable entry.
+	// Unnormalizable entry. (Spaces/non-ASCII are VALID since the
+	// M5 charset widening — real exe names contain them; shell
+	// metachars are the invalid shape.)
 	base = settings.Defaults()
 	base.SplitMode = settings.SplitBypass
-	base.SplitApps = []string{"firefox", "not a valid name"}
+	base.SplitApps = []string{"firefox", "evil;rm -rf"}
 	err := callErr(t, d, d.hUpdateSettings, base)
 	if err == nil || !strings.Contains(err.Error(), "invalid app entry") {
 		t.Fatalf("invalid entry must be rejected, got %v", err)

@@ -81,6 +81,10 @@ class StitchLiveState extends ConnectiveState {
         (v) => store.updateSettings(store.settings.copyWith(tunEnabled: v));
     onKillSwitchChanged =
         (v) => store.updateSettings(store.settings.copyWith(killSwitch: v));
+    onAllowLanChanged =
+        (v) => store.updateSettings(store.settings.copyWith(allowLan: v));
+    onAutoSyncSubsChanged =
+        (v) => store.updateSettings(store.settings.copyWith(autoSyncSubs: v));
     onMtuChanged = (v) {
       if (v >= AppSettings.mtuMin && v <= AppSettings.mtuMax) {
         store.updateSettings(store.settings.copyWith(mtu: v));
@@ -316,6 +320,12 @@ class StitchLiveState extends ConnectiveState {
 
   @override
   bool? get liveKillSwitch => store.settings.killSwitch;
+
+  @override
+  bool? get liveAllowLan => store.settings.allowLan;
+
+  @override
+  bool? get liveAutoSyncSubs => store.settings.autoSyncSubs;
 
   @override
   int? get liveMtu => store.settings.mtu;

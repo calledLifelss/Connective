@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../state.dart';
@@ -34,6 +36,7 @@ class _RoutingPageState extends State<RoutingPage> {
   bool _killswitch = false;
 
   final TextEditingController _mtu = TextEditingController(text: '9000');
+  Timer? _mtuDebounce;
   final TextEditingController _addApp = TextEditingController();
   final TextEditingController _filter = TextEditingController();
   String _filterQ = '';
@@ -127,6 +130,7 @@ class _RoutingPageState extends State<RoutingPage> {
 
   @override
   void dispose() {
+    _mtuDebounce?.cancel();
     _appsScroll.dispose();
     _mtu.dispose();
     _addApp.dispose();
@@ -241,10 +245,16 @@ class _RoutingPageState extends State<RoutingPage> {
                                         keyboardType: TextInputType.number,
                                         opacity: 1,
                                         onChanged: (v) {
-                                          final n = int.tryParse(v.trim());
-                                          if (n != null) {
-                                            widget.state.onMtuChanged?.call(n);
-                                          }
+                                          _mtuDebounce?.cancel();
+                                          _mtuDebounce = Timer(
+                                              const Duration(
+                                                  milliseconds: 600), () {
+                                            final n = int.tryParse(v.trim());
+                                            if (n != null) {
+                                              widget.state.onMtuChanged
+                                                  ?.call(n);
+                                            }
+                                          });
                                         },
                                       ),
                                     ),

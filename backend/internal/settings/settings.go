@@ -12,13 +12,21 @@ import (
 
 // Settings is the full application configuration.
 type Settings struct {
-	AutoConnect   bool   `json:"autoConnect"`
-	AutoMode      bool   `json:"autoMode"` // true = AUTO, false = manual server
-	RoutingMode   string `json:"routingMode"`
-	DNSMode       string `json:"dnsMode"`
-	TunEnabled    bool   `json:"tunEnabled"`
-	KillSwitch    bool   `json:"killSwitch"`
-	MixedPort     int    `json:"mixedPort"`
+	AutoConnect bool   `json:"autoConnect"`
+	AutoMode    bool   `json:"autoMode"` // true = AUTO, false = manual server
+	RoutingMode string `json:"routingMode"`
+	DNSMode     string `json:"dnsMode"`
+	TunEnabled  bool   `json:"tunEnabled"`
+	KillSwitch  bool   `json:"killSwitch"`
+	// AllowLan binds the mixed SOCKS5/HTTP inbound on 0.0.0.0
+	// instead of 127.0.0.1 (devices on the LAN can then use this
+	// machine's local proxy). Off by default.
+	AllowLan  bool `json:"allowLan"`
+	MixedPort int  `json:"mixedPort"`
+	// AutoSyncSubs periodically refreshes due subscriptions
+	// (per-subscription interval, default 24h). Distinct from the
+	// app-update auto-check (UpdateAutoCheck).
+	AutoSyncSubs  bool   `json:"autoSyncSubs"`
 	TestTimeoutMs int    `json:"testTimeoutMs"`
 	UpdateOnStart bool   `json:"updateOnStart"`
 	Theme         string `json:"theme"`
@@ -99,6 +107,7 @@ func Defaults() Settings {
 		HealthIntervalSec:  30,
 		UpdateChannel:      "stable",
 		UpdateAutoCheck:    true,
+		AutoSyncSubs:       true,
 		SplitMode:          SplitOff,
 		SplitApps:          []string{},
 	}

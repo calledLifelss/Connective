@@ -224,6 +224,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _showToast(String msg) {
+    // Callers reach here after long awaits (import/scan/test):
+    // the screen may already be disposed.
+    if (!mounted) return;
     _toastTimer?.cancel();
     setState(() {
       _toast = msg;
@@ -353,7 +356,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _syncSubscriptions() async {
-    await store.updateSubscriptions(_selectedSubId);
+    await store.updateSubscriptions(_effectiveSubId);
     _showToast(store.lastError ?? 'Subscriptions updated');
   }
 
@@ -375,11 +378,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         : 'Tested ${ids.length} servers · best $best ms');
   }
 
+  /// Selected subscription id, or null when it was deleted (or
+  /// never set): filtering by a deleted id left the server list
+  /// permanently empty with no way back except restart.
+  String? get _effectiveSubId {
+    final id = _selectedSubId;
+    if (id == null) return null;
+    return store.subscriptions.any((s) => s.id == id) ? id : null;
+  }
+
   List<_Server> _visibleServers() {
     final q = _searchQuery;
+    final subId = _effectiveSubId;
     return _servers.where((s) {
-      final inSub =
-          _selectedSubId == null || s.subscriptionId == _selectedSubId;
+      final inSub = subId == null || s.subscriptionId == subId;
       final matches =
           q.isEmpty || s.name.toLowerCase().contains(q.toLowerCase());
       return inSub && matches;
@@ -1266,7 +1278,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         child: Column(
                           children: [
                             _subOption(
-                              selected: _selectedSubId == null,
+                              selected: _effectiveSubId == null,
                               name: 'All servers',
                               meta: '${_servers.length} servers',
                               usage: '',

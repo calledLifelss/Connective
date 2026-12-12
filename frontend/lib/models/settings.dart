@@ -19,6 +19,7 @@ class AppSettings {
   final String dnsMode;
   final bool tunEnabled;
   final bool killSwitch;
+  final bool allowLan;
   final int mixedPort;
   final int testTimeoutMs;
   final bool updateOnStart;
@@ -33,6 +34,7 @@ class AppSettings {
   final int healthIntervalSec;
   final String updateChannel;
   final bool updateAutoCheck;
+  final bool autoSyncSubs;
   final String splitMode;
   final List<String> splitApps;
 
@@ -43,6 +45,7 @@ class AppSettings {
     this.dnsMode = 'proxy-aware',
     this.tunEnabled = true,
     this.killSwitch = false,
+    this.allowLan = false,
     this.mixedPort = 10808,
     this.testTimeoutMs = 5000,
     this.updateOnStart = true,
@@ -57,6 +60,7 @@ class AppSettings {
     this.healthIntervalSec = 30,
     this.updateChannel = 'stable',
     this.updateAutoCheck = true,
+    this.autoSyncSubs = true,
     this.splitMode = 'off',
     this.splitApps = const [],
   });
@@ -68,6 +72,7 @@ class AppSettings {
     String? dnsMode,
     bool? tunEnabled,
     bool? killSwitch,
+    bool? allowLan,
     int? mixedPort,
     int? testTimeoutMs,
     bool? updateOnStart,
@@ -82,6 +87,7 @@ class AppSettings {
     int? healthIntervalSec,
     String? updateChannel,
     bool? updateAutoCheck,
+    bool? autoSyncSubs,
     String? splitMode,
     List<String>? splitApps,
   }) =>
@@ -92,6 +98,7 @@ class AppSettings {
         dnsMode: dnsMode ?? this.dnsMode,
         tunEnabled: tunEnabled ?? this.tunEnabled,
         killSwitch: killSwitch ?? this.killSwitch,
+        allowLan: allowLan ?? this.allowLan,
         mixedPort: mixedPort ?? this.mixedPort,
         testTimeoutMs: testTimeoutMs ?? this.testTimeoutMs,
         updateOnStart: updateOnStart ?? this.updateOnStart,
@@ -106,6 +113,7 @@ class AppSettings {
         healthIntervalSec: healthIntervalSec ?? this.healthIntervalSec,
         updateChannel: updateChannel ?? this.updateChannel,
         updateAutoCheck: updateAutoCheck ?? this.updateAutoCheck,
+        autoSyncSubs: autoSyncSubs ?? this.autoSyncSubs,
         splitMode: splitMode ?? this.splitMode,
         splitApps: splitApps ?? this.splitApps,
       );
@@ -117,6 +125,7 @@ class AppSettings {
         dnsMode: j['dnsMode'] as String? ?? 'proxy-aware',
         tunEnabled: j['tunEnabled'] as bool? ?? true,
         killSwitch: j['killSwitch'] as bool? ?? false,
+        allowLan: j['allowLan'] as bool? ?? false,
         mixedPort: (j['mixedPort'] as num?)?.toInt() ?? 10808,
         testTimeoutMs: (j['testTimeoutMs'] as num?)?.toInt() ?? 5000,
         updateOnStart: j['updateOnStart'] as bool? ?? true,
@@ -133,6 +142,7 @@ class AppSettings {
         healthIntervalSec: (j['healthIntervalSec'] as num?)?.toInt() ?? 30,
         updateChannel: j['updateChannel'] as String? ?? 'stable',
         updateAutoCheck: j['updateAutoCheck'] as bool? ?? true,
+        autoSyncSubs: j['autoSyncSubs'] as bool? ?? true,
         splitMode: j['splitMode'] as String? ?? 'off',
         splitApps: [
           for (final e in (j['splitApps'] as List? ?? [])) e.toString()
@@ -146,6 +156,7 @@ class AppSettings {
         'dnsMode': dnsMode,
         'tunEnabled': tunEnabled,
         'killSwitch': killSwitch,
+        'allowLan': allowLan,
         'mixedPort': mixedPort,
         'testTimeoutMs': testTimeoutMs,
         'updateOnStart': updateOnStart,
@@ -160,6 +171,7 @@ class AppSettings {
         'healthIntervalSec': healthIntervalSec,
         'updateChannel': updateChannel,
         'updateAutoCheck': updateAutoCheck,
+        'autoSyncSubs': autoSyncSubs,
         'splitMode': splitMode,
         'splitApps': splitApps,
       };

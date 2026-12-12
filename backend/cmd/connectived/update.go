@@ -149,6 +149,43 @@ func (d *Daemon) updateCheckLoop() {
 		if m := d.updateManager(); m != nil {
 			m.MaybeCheckOnStartup()
 		}
+		d.autoSyncSubscriptionsIfDue()
+	}
+}
+
+// autoSyncSubscriptionsIfDue refreshes subscriptions whose interval
+// (per-subscription, default 24h) has elapsed, when the user enabled
+// subscription auto-sync. This is the behavior the Settings
+// "Auto-sync subscription" switch promises — it previously toggled
+// the unrelated app-update auto-check instead.
+func (d *Daemon) autoSyncSubscriptionsIfDue() {
+	d.mu.Lock()
+	if !d.settings.AutoSyncSubs {
+		d.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	due := false
+	for _, s := range d.subs {
+		if !s.Enabled {
+			continue
+		}
+		interval := s.UpdateInterval
+		if interval <= 0 {
+			interval = 24 * time.Hour
+		}
+		if s.LastUpdate.IsZero() || now.Sub(s.LastUpdate) >= interval {
+			due = true
+			break
+		}
+	}
+	d.mu.Unlock()
+	if !due {
+		return
+	}
+	d.log.Info("auto-sync: subscriptions due, refreshing")
+	if _, err := d.refreshSubscriptions(""); err != nil {
+		d.log.Warn("auto-sync subscription refresh: %v", err)
 	}
 }
 

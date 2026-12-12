@@ -41,6 +41,9 @@ class _FakeClient extends BackendClient {
       authAccepted = true;
       return {'ok': true};
     }
+    if (method == 'settings.update') {
+      return payload; // echo the applied document, like the daemon
+    }
     if (errorFor != null) throw errorFor!;
     return null;
   }
@@ -128,6 +131,26 @@ void main() {
     expect(client.methods, isNot(contains('connection.connect')));
     expect(client.methods, isNot(contains('connection.disconnect')));
     expect(store.consumeAuthRetry(), isNull);
+  });
+
+  test('concurrent settings writes both land (queue + rebase)', () async {
+    // Both writes are built from the SAME base snapshot: without
+    // serialization+rebase the second full-document write would
+    // silently revert the first one's field.
+    final f1 =
+        store.updateSettings(store.settings.copyWith(mixedPort: 1111));
+    final f2 =
+        store.updateSettings(store.settings.copyWith(testConcurrency: 9));
+    await Future.wait([f1, f2]);
+    expect(store.settings.mixedPort, 1111);
+    expect(store.settings.testConcurrency, 9);
+  });
+
+  test('failed testServers clears spinners', () async {
+    client.errorFor = Exception('socket gone');
+    store.testingServers.add('s1');
+    await store.testServers(['s1']);
+    expect(store.testingServers, isEmpty);
   });
 
   test('clearAuthPassword drops the cached flag even if the call fails',

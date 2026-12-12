@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -91,6 +93,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   late final TextEditingController _mtuController =
       TextEditingController(text: '${store.settings.mtu}');
+  Timer? _mtuDebounce;
 
   List<_PickerApp> _apps = const [];
   bool _appsLoaded = false;
@@ -130,6 +133,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    _mtuDebounce?.cancel();
     store.removeListener(_onStore);
     widget.updateService?.removeListener(_onStore);
     _mtuController.dispose();
@@ -221,6 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         apps: _apps,
         onAddPackage: (pkg) {
           store.setSplitAppSelected(pkg, true);
+          if (_apps.any((a) => a.packageId == pkg)) return;
           setState(() {
             _apps = [
               ..._apps,
@@ -615,13 +620,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     child: TextField(
                                       controller: _mtuController,
                                       onChanged: (v) {
-                                        final n = int.tryParse(v.trim());
-                                        if (n != null &&
-                                            n >= AppSettings.mtuMin &&
-                                            n <= AppSettings.mtuMax) {
-                                          store.updateSettings(store.settings
-                                              .copyWith(mtu: n));
-                                        }
+                                        // Debounced: no IPC write per keystroke.
+                                        _mtuDebounce?.cancel();
+                                        _mtuDebounce = Timer(
+                                            const Duration(milliseconds: 600),
+                                            () {
+                                          final n = int.tryParse(v.trim());
+                                          if (n != null &&
+                                              n >= AppSettings.mtuMin &&
+                                              n <= AppSettings.mtuMax) {
+                                            store.updateSettings(store.settings
+                                                .copyWith(mtu: n));
+                                          }
+                                        });
                                       },
                                       onEditingComplete: () {
                                         final n =
@@ -1347,6 +1358,10 @@ class _AppPickerDialogState extends State<_AppPickerDialog> {
                     if (pkg == null) {
                       setState(() => _addError =
                           'Enter an Android package name like "org.mozilla.firefox".');
+                      return;
+                    }
+                    if (_localApps.any((a) => a.packageId == pkg)) {
+                      setState(() => _addError = '"$pkg" is already in the list.');
                       return;
                     }
                     setState(() {

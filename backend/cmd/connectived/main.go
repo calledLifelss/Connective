@@ -770,6 +770,7 @@ func (d *Daemon) renderConfig(targets []*servers.Server, activeID string) ([]byt
 	opts := configgen.Options{
 		LogLevel:        "warn",
 		MixedPort:       st.MixedPort,
+		AllowLan:        st.AllowLan,
 		TunEnabled:      st.TunEnabled,
 		Mode:            mode,
 		ClashPort:       st.ClashAPIPort,

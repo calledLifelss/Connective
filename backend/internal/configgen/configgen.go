@@ -39,6 +39,7 @@ const (
 // Options tunes generation.
 type Options struct {
 	MixedPort  int  // localhost SOCKS5+HTTP inbound; 0 disables
+	AllowLan   bool // bind the mixed inbound on 0.0.0.0 instead of 127.0.0.1
 	TunEnabled bool // include a TUN inbound (requires privilege at runtime)
 	Mode       Mode
 	LogLevel   string
@@ -368,9 +369,13 @@ func transportConfig(s *servers.Server) (map[string]any, error) {
 func inbounds(opts Options) []any {
 	var in []any
 	if opts.MixedPort > 0 {
+		listen := "127.0.0.1"
+		if opts.AllowLan {
+			listen = "0.0.0.0"
+		}
 		in = append(in, map[string]any{
 			"type": "mixed", "tag": "mixed-in",
-			"listen": "127.0.0.1", "listen_port": opts.MixedPort,
+			"listen": listen, "listen_port": opts.MixedPort,
 		})
 	}
 	if opts.TunEnabled {

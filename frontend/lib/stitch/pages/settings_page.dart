@@ -30,12 +30,16 @@ class _SettingsPageState extends State<SettingsPage> {
   String _updateLabel = 'Check Now';
   Timer? _timer1;
   Timer? _timer2;
+  Timer? _portDebounce;
 
   // Live values (adapter) win over demo-local state when present.
   bool get _launchNow => widget.state.launchOnLoginState ?? _launchStartup;
   bool get _autoConnectNow => widget.state.liveAutoConnect ?? _autoConnect;
   bool get _minTrayNow => widget.state.trayMode ?? _minTray;
-  bool get _autoSyncNow => widget.state.updateAutoCheck ?? _autoSync;
+  bool get _allowLanNow => widget.state.liveAllowLan ?? _allowLan;
+  // Subscription auto-sync — NOT the app-update auto-check this
+  // switch previously (wrongly) toggled.
+  bool get _autoSyncNow => widget.state.liveAutoSyncSubs ?? _autoSync;
 
   @override
   void initState() {
@@ -61,6 +65,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     _timer1?.cancel();
     _timer2?.cancel();
+    _portDebounce?.cancel();
     _port.dispose();
     super.dispose();
   }
@@ -193,22 +198,35 @@ class _SettingsPageState extends State<SettingsPage> {
                                             keyboardType: TextInputType.number,
                                             opacity: 1,
                                             onChanged: (v) {
-                                              final n = int.tryParse(v.trim());
-                                              if (n != null) {
-                                                widget.state.onMixedPortChanged
-                                                    ?.call(n);
-                                              }
+                                              // Debounce: per-keystroke
+                                              // IPC writes lost races
+                                              // and spammed the daemon.
+                                              _portDebounce?.cancel();
+                                              _portDebounce = Timer(
+                                                  const Duration(
+                                                      milliseconds: 600),
+                                                  () {
+                                                final n =
+                                                    int.tryParse(v.trim());
+                                                if (n != null &&
+                                                    n > 0 &&
+                                                    n <= 65535) {
+                                                  widget.state
+                                                      .onMixedPortChanged
+                                                      ?.call(n);
+                                                }
+                                              });
                                             })),
                                   ),
                                   SettingRow(
                                     title: 'Allow LAN connections',
                                     subtitle:
                                         'Bind local inbound to 0.0.0.0 for devices on Wi-Fi',
-                                    trailing: _sw(
-                                        _allowLan,
-                                        () => setState(
-                                            () => _allowLan = !_allowLan),
-                                        'Allow LAN connections'),
+                                    trailing: _sw(_allowLanNow, () {
+                                      final v = !_allowLanNow;
+                                      setState(() => _allowLan = v);
+                                      widget.state.onAllowLanChanged?.call(v);
+                                    }, 'Allow LAN connections'),
                                   ),
                                   SettingRow(
                                     title: 'Latency test URL',
@@ -279,7 +297,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     trailing: _sw(_autoSyncNow, () {
                                       final v = !_autoSyncNow;
                                       setState(() => _autoSync = v);
-                                      widget.state.onUpdateAutoCheckChanged
+                                      widget.state.onAutoSyncSubsChanged
                                           ?.call(v);
                                     }, 'Auto-sync subscription'),
                                   ),

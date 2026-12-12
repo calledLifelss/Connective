@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -609,9 +610,16 @@ class AppStore extends ChangeNotifier {
             _appliedRouting = null;
           }
           final srv = m['server'] as String?;
-          if (srv != null && srv.isNotEmpty) {
-            activeServerId = srv;
-            _touchRecent(srv);
+          if (ConnectionStates.isConnected(connectionState) ||
+              ConnectionStates.isBusy(connectionState)) {
+            if (srv != null && srv.isNotEmpty) {
+              activeServerId = srv;
+              _touchRecent(srv);
+            }
+          } else {
+            // Settled disconnected/error: drop the stale active id
+            // instead of keeping the last server forever.
+            activeServerId = '';
           }
           // Clear errors only on a successful connection. Clearing
           // on every settle raced _guarded: the backend's final
@@ -873,7 +881,22 @@ class AppStore extends ChangeNotifier {
     return _reconnectInner();
   }
 
-  Future<void> _reconnectInner() => _guarded(() async {
+  Future<void>? _reconnectInFlight;
+
+  /// Single-flight reconnect: concurrent manual/auto retries used
+  /// to run duplicate attach+refresh sequences against the same
+  /// socket. Everyone shares the in-flight attempt.
+  Future<void> _reconnectInner() {
+    final inFlight = _reconnectInFlight;
+    if (inFlight != null) return inFlight;
+    final f = _reconnectInnerImpl();
+    _reconnectInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_reconnectInFlight, f)) _reconnectInFlight = null;
+    });
+  }
+
+  Future<void> _reconnectInnerImpl() => _guarded(() async {
         final sock = _socketPath;
         if (sock == null) {
           throw StateError('no backend address known');
@@ -923,9 +946,17 @@ class AppStore extends ChangeNotifier {
         final state = rawState is Map
             ? Map<String, dynamic>.from(rawState)
             : <String, dynamic>{};
+        final prevState = connectionState;
         connectionState = state['state'] as String? ?? connectionState;
-        activeServerId = state['server'] as String? ?? activeServerId;
-        if (activeServerId.isNotEmpty) _touchRecent(activeServerId);
+        // Stale active id: the daemon reports its last server even
+        // while disconnected; mirroring it kept a ghost "active"
+        // server (and toggle fallbacks connected to it) forever.
+        if (ConnectionStates.isConnected(connectionState)) {
+          activeServerId = state['server'] as String? ?? activeServerId;
+          if (activeServerId.isNotEmpty) _touchRecent(activeServerId);
+        } else if (!ConnectionStates.isBusy(connectionState)) {
+          activeServerId = '';
+        }
         autoMode = state['auto'] as bool? ?? autoMode;
         // Newer daemons report the manual selection separately from the
         // connected server. Older daemons omit the key: keep the
@@ -944,8 +975,17 @@ class AppStore extends ChangeNotifier {
           settings = AppSettings.fromJson(
               Map<String, dynamic>.from(state['settings'] as Map));
         }
-        _appliedRouting =
-            ConnectionStates.isConnected(connectionState) ? settings : null;
+        // Snapshot the applied routing ONLY on entering connected
+        // (same rule as applyEvent): overwriting it on every
+        // refresh while connected erased routingPendingReconnect
+        // for changes made mid-session.
+        if (ConnectionStates.isConnected(connectionState)) {
+          if (!ConnectionStates.isConnected(prevState)) {
+            _appliedRouting = settings;
+          }
+        } else if (!ConnectionStates.isBusy(connectionState)) {
+          _appliedRouting = null;
+        }
         final list = await client.call('servers.list');
         if (list is List) {
           servers = [
@@ -1182,12 +1222,20 @@ class AppStore extends ChangeNotifier {
     return err == null;
   }
 
-  Future<void> testServers([List<String>? ids]) => _guarded(() async {
-        final targets = ids ?? servers.map((s) => s.id).toList();
-        testingServers.addAll(targets);
-        notifyListeners();
-        await client.call('servers.test', {'serverIds': targets});
-      });
+  Future<void> testServers([List<String>? ids]) async {
+    final targets = ids ?? servers.map((s) => s.id).toList();
+    testingServers.addAll(targets);
+    notifyListeners();
+    final err = await _guardedResult(() async {
+      await client.call('servers.test', {'serverIds': targets});
+    });
+    if (err != null) {
+      // The test never started (transport/app error): clear the
+      // spinners here — no health events will ever arrive to do it.
+      testingServers.removeAll(targets);
+      notifyListeners();
+    }
+  }
 
   // --- subscriptions ---
 
@@ -1443,13 +1491,43 @@ class AppStore extends ChangeNotifier {
 
   // --- settings ---
 
-  Future<void> updateSettings(AppSettings next) => _guarded(() async {
-        final out = await client.call('settings.update', next.toJson());
-        if (out is Map) {
-          settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
-          notifyListeners();
-        }
-      });
+  /// Serialized settings writes. Concurrent full-document writes
+  /// built from the same base snapshot used to lose updates (the
+  /// second toggle overwrote the first); writes now queue, and
+  /// updateSettings REBASES the caller's intended diff (vs the
+  /// snapshot captured at call time) onto the latest settings when
+  /// its turn comes.
+  Future<void> _settingsWriteChain = Future.value();
+
+  Future<void> _enqueueSettingsWrite(Future<void> Function() op) {
+    final run = _settingsWriteChain.then((_) => op());
+    _settingsWriteChain = run.catchError((_) {});
+    return run;
+  }
+
+  AppSettings _rebaseOnto(AppSettings base, AppSettings next, AppSettings cur) {
+    final baseJ = base.toJson();
+    final nextJ = next.toJson();
+    final merged = cur.toJson();
+    nextJ.forEach((key, value) {
+      if (jsonEncode(value) != jsonEncode(baseJ[key])) {
+        merged[key] = value;
+      }
+    });
+    return AppSettings.fromJson(merged);
+  }
+
+  Future<void> updateSettings(AppSettings next) {
+    final base = settings;
+    return _enqueueSettingsWrite(() => _guarded(() async {
+          final merged = _rebaseOnto(base, next, settings);
+          final out = await client.call('settings.update', merged.toJson());
+          if (out is Map) {
+            settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
+            notifyListeners();
+          }
+        }));
+  }
 
   // --- split tunnel (per-app routing; backend-owned settings) ---
   List<RunningApp> runningApps = const [];
@@ -1516,18 +1594,21 @@ class AppStore extends ChangeNotifier {
     return rows;
   }
 
-  Future<void> setSplitMode(String mode) => _guarded(() async {
-        final out = await client.call(
-            'settings.update', settings.copyWith(splitMode: mode).toJson());
-        if (out is Map) {
-          settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
-          notifyListeners();
-        }
-      });
+  Future<void> setSplitMode(String mode) =>
+      _enqueueSettingsWrite(() => _guarded(() async {
+            final out = await client.call('settings.update',
+                settings.copyWith(splitMode: mode).toJson());
+            if (out is Map) {
+              settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
+              notifyListeners();
+            }
+          }));
 
   Future<void> setSplitAppSelected(String id, bool selected) =>
-      _guarded(() async {
-        final trimmed = id.trim();
+      _enqueueSettingsWrite(() => _guarded(() async {
+        // Match the server's NormalizeAppID/NormalizePackageName
+        // lowercasing so manual adds dedupe against stored ids.
+        final trimmed = id.trim().toLowerCase();
         final cur = settings.splitApps.toSet();
         if (selected) {
           if (!cur.contains(trimmed) && cur.length >= kMaxSplitApps) {
@@ -1549,7 +1630,7 @@ class AppStore extends ChangeNotifier {
           settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
           notifyListeners();
         }
-      });
+      }));
 
   Future<void> addSplitApp(String id) => setSplitAppSelected(id.trim(), true);
 
