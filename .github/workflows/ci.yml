@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: load pinned versions
-        run: cat .github/versions.env >> "$GITHUB_ENV"
+        run: grep -v ^# .github/versions.env >> "$GITHUB_ENV"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -49,7 +49,7 @@ jobs:
         with:
           persist-credentials: false
       - name: load pinned versions
-        run: cat .github/versions.env >> "$GITHUB_ENV"
+        run: grep -v ^# .github/versions.env >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
@@ -137,7 +137,7 @@ jobs:
         with:
           persist-credentials: false
       - name: load pinned versions
-        run: cat .github/versions.env >> "$GITHUB_ENV"
+        run: grep -v ^# .github/versions.env >> "$GITHUB_ENV"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}

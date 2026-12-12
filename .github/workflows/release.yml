@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: load pinned versions
-        run: cat .github/versions.env >> "$GITHUB_ENV"
+        run: grep -v ^# .github/versions.env >> "$GITHUB_ENV"
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
