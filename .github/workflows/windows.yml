@@ -294,6 +294,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: |
+          try {
           $setup = Get-ChildItem packaging\windows\installer-out\*-setup.exe | Select-Object -First 1
           if (-not $setup) { Write-Host \"::error::smoke: 'installer output missing'\"; throw 'installer output missing' }
           # Space in the install path ON PURPOSE: default {autopf}
@@ -341,6 +342,10 @@ jobs:
           if (Test-Path "$dir\versions") { Write-Host \"::error::smoke: "uninstall left the tree behind"\"; throw "uninstall left the tree behind" }
           if (-not (Test-Path (Join-Path $dataDir 'sentinel.txt'))) { Write-Host \"::error::smoke: 'uninstall removed user data (default must preserve)'\"; throw 'uninstall removed user data (default must preserve)' }
           Write-Host 'smoke ok: payload, daemon+socket, uninstall preserves user data.'
+          } catch {
+            $_ | Out-File -FilePath smoke-error.txt
+            throw
+          }
 
       - name: upload installer artifact
         if: always()
@@ -350,6 +355,16 @@ jobs:
           path: packaging\windows\installer-out\*-setup.exe
           if-no-files-found: error
           retention-days: 14
+
+      - name: report smoke failure
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path smoke-error.txt) {
+            $msg = (Get-Content smoke-error.txt -Raw) -replace "`n", ' | '
+            Write-Host "::error::smoke detail: $msg"
+          }
+          true
 
       - name: update artifacts (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
