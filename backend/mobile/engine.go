@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"runtime"
@@ -114,18 +115,21 @@ type Engine struct {
 	// statsMu guards the live-session counters below. The health loop
 	// writes them while the foreground UI polls stats.get at 1 Hz, so
 	// they need their own lock (e.mu models config/servers instead).
-	statsMu     sync.Mutex
-	connMu      sync.Mutex
-	activeID    string
-	activeCfg   string
-	connectAt   time.Time
-	lastUp      int64
-	lastDown    int64
-	lastStatsAt time.Time
-	sessionUp   int64
-	sessionDown int64
-	stopHealth  chan struct{}
-	healthGen   atomic.Int64
+	statsMu   sync.Mutex
+	connMu    sync.Mutex
+	activeID  string
+	activeCfg string
+	connectAt time.Time
+	// lastHandover debounces underlying-network handover recoveries.
+	lastHandoverMu sync.Mutex
+	lastHandover   time.Time
+	lastUp         int64
+	lastDown       int64
+	lastStatsAt    time.Time
+	sessionUp      int64
+	sessionDown    int64
+	stopHealth     chan struct{}
+	healthGen      atomic.Int64
 	// Test-run generation + cancel: overlapping bulk runs (manual
 	// test racing connect's auto-test) applied results out of
 	// order; a newer run cancels and invalidates the older one.
@@ -903,12 +907,23 @@ func (e *Engine) verifyOnce(url string, timeout time.Duration) error {
 		return err
 	}
 	defer resp.Body.Close()
-	// Any 2xx/3xx proves request+response traversed the tunnel; a
-	// redirect or odd status from one origin is not a dead tunnel.
-	if resp.StatusCode/100 != 2 && resp.StatusCode/100 != 3 {
-		return fmt.Errorf("probe returned %s", resp.Status)
+	// Desktop Probe semantics (monitor.Probe): 204 proves the path;
+	// other 2xx must carry a body (an empty 2xx is how captive
+	// portals answer — accepting it read "healthy" with no working
+	// tunnel); redirects are followed by the client, so a final
+	// 3xx is a portal/oddity, not proof. Any of these failing on ONE
+	// origin is fine — probeRound tries the diverse set.
+	if resp.StatusCode == http.StatusNoContent {
+		return nil
 	}
-	return nil
+	if resp.StatusCode/100 == 2 {
+		n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		if n == 0 {
+			return fmt.Errorf("probe returned empty %s", resp.Status)
+		}
+		return nil
+	}
+	return fmt.Errorf("probe returned %s", resp.Status)
 }
 
 // cleanupCoreLocked stops a (possibly partially started) core and
@@ -984,14 +999,34 @@ func (e *Engine) OnVpnRevoked() string {
 
 // OnNetworkChanged handles ConnectivityManager callbacks: loss of the
 // underlying network while connected moves to reconnecting and
-// restarts the core once (bounded); regain is observed via the next
-// health tick. No aggressive polling, no boot auto-connect.
+// restarts the core once (bounded). A handover (available=true while
+// already connected on a different underlying network) also recovers
+// — the TUN pin set at establish() still names the OLD network, and
+// recover() now REBUILDS the config (fresh server pins/excludes for
+// the new underlying network) instead of reusing the stale one.
+// Debounced: callback bursts during a single handover must not
+// restart-loop. No aggressive polling, no boot auto-connect.
 func (e *Engine) OnNetworkChanged(available bool) string {
 	e.log.Info("mobile: underlying network changed available=%v state=%s", available, e.machine.State())
 	if !available && e.machine.Connected() {
 		e.log.Warn("mobile: underlying network lost")
 		_ = e.machine.Transition(connection.StReconnecting, "network lost")
 		go e.recover("network lost")
+		return e.stateGet()
+	}
+	if available && e.machine.Connected() {
+		e.lastHandoverMu.Lock()
+		gap := time.Since(e.lastHandover)
+		if gap >= 15*time.Second {
+			e.lastHandover = time.Now()
+			e.lastHandoverMu.Unlock()
+			e.log.Warn("mobile: underlying network handover while connected, recovering onto the new network")
+			_ = e.machine.Transition(connection.StReconnecting, "network handover")
+			go e.recover("network handover")
+			return e.stateGet()
+		}
+		e.lastHandoverMu.Unlock()
+		e.log.Debug("mobile: underlying handover ignored (debounce %s)", gap)
 	}
 	return e.stateGet()
 }
@@ -1011,8 +1046,34 @@ func (e *Engine) recover(reason string) {
 		e.machine.Reset("no session to recover")
 		return
 	}
+	// Rebuild the config for the CURRENT underlying network (fresh
+	// server pins + route exclusions): reusing activeCfg verbatim
+	// kept pins resolved against the previous network after a
+	// handover. Fall back to the stored config if the target
+	// vanished or the rebuild fails.
+	cfg := e.activeCfg
+	e.mu.Lock()
+	var target *servers.Server
+	for _, s := range e.serverList {
+		if s.ID == e.activeID {
+			target = s
+		}
+	}
+	autoSel := e.sel.Auto
+	e.mu.Unlock()
+	if target != nil {
+		defID := ""
+		if !autoSel {
+			defID = target.ID
+		}
+		if rebuilt, berr := e.buildConfig(target, defID); berr == nil {
+			cfg = string(rebuilt)
+		} else {
+			e.log.Warn("mobile: recover config rebuild failed (%v), reusing previous config", berr)
+		}
+	}
 	t0 := time.Now()
-	if err := e.controller.StartCore(e.activeCfg); err != nil {
+	if err := e.controller.StartCore(cfg); err != nil {
 		e.log.Error("mobile: recovery restart failed: %v", err)
 		e.cleanupCoreLocked()
 		e.activeCfg = ""
@@ -1021,6 +1082,7 @@ func (e *Engine) recover(reason string) {
 		return
 	}
 	e.libboxRunning = true
+	e.activeCfg = cfg
 	e.log.Info("mobile: recovery core restarted in %dms", since(t0))
 	e.rebaselineStats()
 	e.tunEstablished = true

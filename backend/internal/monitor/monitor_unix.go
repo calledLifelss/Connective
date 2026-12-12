@@ -6,6 +6,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"connective/backend/internal/platform"
 )
 
 func defaultRoutes() (string, error) {
@@ -16,7 +18,7 @@ func defaultRoutes() (string, error) {
 	var def []string
 	for _, line := range strings.Split(string(raw), "\n")[1:] {
 		f := strings.Fields(line)
-		if len(f) >= 3 && f[1] == "00000000" {
+		if len(f) >= 3 && f[1] == "00000000" && f[0] != platform.OwnTunName {
 			def = append(def, f[0]+"="+f[2])
 		}
 	}
@@ -30,7 +32,8 @@ func defaultRoutes() (string, error) {
 			// metric refcnt use flags iface
 			if len(f) >= 10 &&
 				f[0] == "00000000000000000000000000000000" && f[1] == "00" &&
-				f[4] != "00000000000000000000000000000000" {
+				f[4] != "00000000000000000000000000000000" &&
+				f[len(f)-1] != platform.OwnTunName {
 				def = append(def, "v6:"+f[len(f)-1]+"="+f[4])
 			}
 		}

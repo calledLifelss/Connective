@@ -51,7 +51,11 @@ class NetworkMonitor(private val service: ConnectiveVpnService) {
 
     private fun isVpn(network: Network?): Boolean {
         if (network == null) return false
-        val caps = connectivity.getNetworkCapabilities(network) ?: return false
+        // Unknown capabilities (null) must treat the network as
+        // VPN-suspect, not as a safe underlying network: returning
+        // false let a capability-less VPN network poison the
+        // "default underlying" pick.
+        val caps = connectivity.getNetworkCapabilities(network) ?: return true
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }
 

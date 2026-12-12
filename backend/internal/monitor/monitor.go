@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"connective/backend/internal/platform"
 )
 
 // ProbeURLs fetches each test URL through proxyURL concurrently and
@@ -133,6 +135,14 @@ func Snapshot() (string, error) {
 	var parts []string
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		// Exclude OUR tunnel interface: the watcher baseline is
+		// taken post-connect, so the TUN appearing/flapping (or a
+		// foreign VPN's adapter churning) altered the snapshot and
+		// fired spurious network-change reconnects mid-session.
+		// Underlying-network identity is what matters here.
+		if iface.Name == platform.OwnTunName {
 			continue
 		}
 		addrs, err := iface.Addrs()

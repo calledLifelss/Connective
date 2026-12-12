@@ -1855,6 +1855,23 @@ func (d *Daemon) noteRecovery() {
 	d.mu.Unlock()
 }
 
+// probeVia resolves which transport a health/verify probe must use.
+// With a mixed inbound configured it is the proxy. With NONE
+// configured (MixedPort=0) a probe must NEVER silently go direct in
+// proxy-only mode — that passes while the tunnel is dead (the
+// "probe can pass direct" bug): usable=false then. In TUN mode a
+// direct probe is legitimate: it can only reach the internet
+// through the TUN (and verifyTUNDataPlane proves that path).
+func (d *Daemon) probeVia(st settings.Settings) (string, bool) {
+	if p := d.proxyURL(); p != "" {
+		return p, true
+	}
+	if st.TunEnabled {
+		return "", true
+	}
+	return "", false
+}
+
 func (d *Daemon) proxyURL() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1872,6 +1889,10 @@ func (d *Daemon) proxyURL() string {
 // timeouts are generous because cold-start DNS through the tunnel can
 // legitimately take several seconds (observed live in TUN mode).
 func (d *Daemon) verifyOutbound(ctx context.Context) error {
+	proxy, usable := d.probeVia(d.settingsSnapshot())
+	if !usable {
+		return fmt.Errorf("%w: no mixed inbound configured and TUN disabled — cannot prove a path", errPathDown)
+	}
 	var last error
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -1881,7 +1902,7 @@ func (d *Daemon) verifyOutbound(ctx context.Context) error {
 			time.Sleep(1 * time.Second)
 		}
 		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		last = monitor.ProbeURLs(pctx, d.proxyURL(), d.probeURLs(), 10*time.Second)
+		last = monitor.ProbeURLs(pctx, proxy, d.probeURLs(), 10*time.Second)
 		cancel()
 		if last == nil {
 			return nil
@@ -1923,14 +1944,19 @@ func (d *Daemon) checkHealth(st settings.Settings) {
 	healthy := true
 	if d.coreMgr == nil || !d.coreMgr.Running() {
 		healthy = false
+	} else if proxy, usable := d.probeVia(st); !usable {
+		// No inbound and no TUN: a direct probe would pass around a
+		// dead tunnel. Unhealthy by construction.
+		d.log.Warn("health probe: no mixed inbound and TUN disabled")
+		healthy = false
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		err := monitor.ProbeURLs(ctx, d.proxyURL(), d.probeURLs(), 10*time.Second)
+		err := monitor.ProbeURLs(ctx, proxy, d.probeURLs(), 10*time.Second)
 		cancel()
 		if err != nil {
 			d.log.Warn("health probe failed: %v", err)
 			healthy = false
-		} else if st.TunEnabled {
+		} else if st.TunEnabled && proxy != "" {
 			// The mixed-inbound probe cannot see a dead TUN data
 			// plane (adapter up, core tun stack forwarding nothing).
 			// In TUN mode health additionally requires a direct
@@ -2088,7 +2114,13 @@ func (d *Daemon) failover() {
 		// now. Success → connected; failure → stay degraded so the
 		// next tick keeps recovering instead of lying to the UI.
 		vctx, vcancel := context.WithTimeout(context.Background(), 25*time.Second)
-		verr := monitor.ProbeURLs(vctx, d.proxyURL(), d.probeURLs(), 10*time.Second)
+		proxy, usable := d.probeVia(d.settingsSnapshot())
+		var verr error
+		if !usable {
+			verr = fmt.Errorf("no mixed inbound configured and TUN disabled — cannot prove a path")
+		} else {
+			verr = monitor.ProbeURLs(vctx, proxy, d.probeURLs(), 10*time.Second)
+		}
 		vcancel()
 		if verr == nil {
 			d.flapCount = 0
@@ -2371,10 +2403,16 @@ func (d *Daemon) onNetworkChange() {
 	}
 	// Double probe: a single failure can be transient; reconnect only
 	// on two consecutive failures 5s apart.
+	proxy, usable := d.probeVia(d.settingsSnapshot())
 	bad := 0
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		err := monitor.ProbeURLs(ctx, d.proxyURL(), d.probeURLs(), 10*time.Second)
+		var err error
+		if !usable {
+			err = fmt.Errorf("no mixed inbound configured and TUN disabled — cannot prove a path")
+		} else {
+			err = monitor.ProbeURLs(ctx, proxy, d.probeURLs(), 10*time.Second)
+		}
 		cancel()
 		if err != nil {
 			d.log.Warn("post-change probe %d failed: %v", i+1, err)
