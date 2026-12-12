@@ -100,11 +100,15 @@ type Engine struct {
 	// rule-set seeds live under it (rulesets.Dir).
 	dataDir string
 
-	mu         sync.Mutex
-	settings   settings.Settings
-	subs       []*subscriptions.Subscription
-	serverList []*servers.Server
-	sel        selection
+	mu       sync.Mutex
+	settings settings.Settings
+	// probeOverride, when set (tests), replaces the diverse probe
+	// set so a black-holed endpoint cannot be masked by fallbacks
+	// reaching the real internet outside the tunnel.
+	probeOverride []string
+	subs          []*subscriptions.Subscription
+	serverList    []*servers.Server
+	sel           selection
 
 	// statsMu guards the live-session counters below. The health loop
 	// writes them while the foreground UI polls stats.get at 1 Hz, so
@@ -754,6 +758,13 @@ func (e *Engine) verifyURL() string {
 // declare a working tunnel dead (desktop learned this first; mobile
 // never ported it).
 func (e *Engine) probeURLs() []string {
+	e.mu.Lock()
+	if len(e.probeOverride) > 0 {
+		out := append([]string(nil), e.probeOverride...)
+		e.mu.Unlock()
+		return out
+	}
+	e.mu.Unlock()
 	seen := map[string]bool{}
 	var out []string
 	for _, u := range []string{

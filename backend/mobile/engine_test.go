@@ -68,6 +68,9 @@ func pointProbeAt(t *testing.T, e *Engine, url string) {
 		t.Fatal(err)
 	}
 	st["connectionTestUrl"] = url
+	e.mu.Lock()
+	e.probeOverride = []string{url}
+	e.mu.Unlock()
 	buf, _ := json.Marshal(st)
 	if _, err := e.Handle("settings.update", string(buf)); err != nil {
 		t.Fatal(err)
