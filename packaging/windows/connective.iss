@@ -227,20 +227,17 @@ end;
 procedure DeleteAllConnectiveDataDirs();
 var
   Idx: Integer;
-  SubKeyName, LocalAppData: String;
+  Names: TArrayOfString;
+  LocalAppData: String;
 begin
   DeleteDataDirIfOurs(ExpandConstant('{localappdata}\') + DataDirName);
-  Idx := 0;
-  while RegEnumKeys(HKEY_USERS, Idx, SubKeyName) do
-  begin
-    Idx := Idx + 1;
-    if Pos('_Classes', SubKeyName) > 0 then
-      continue;
-    if RegQueryStringValue(HKEY_USERS,
-        SubKeyName + '\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders',
-        'Local AppData', LocalAppData) then
-      DeleteDataDirIfOurs(LocalAppData + '\' + DataDirName);
-  end;
+  if RegGetSubkeyNames(HKEY_USERS, '', Names) then
+    for Idx := 0 to GetArrayLength(Names) - 1 do
+      if Pos('_Classes', Names[Idx]) = 0 then
+        if RegQueryStringValue(HKEY_USERS,
+            Names[Idx] + '\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders',
+            'Local AppData', LocalAppData) then
+          DeleteDataDirIfOurs(LocalAppData + '\' + DataDirName);
 end;
 
 { Optional user-data wipe on uninstall. Default: preserved. Silent
