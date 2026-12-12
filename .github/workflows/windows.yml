@@ -295,7 +295,7 @@ jobs:
         timeout-minutes: 10
         run: |
           $setup = Get-ChildItem packaging\windows\installer-out\*-setup.exe | Select-Object -First 1
-          if (-not $setup) { throw 'installer output missing' }
+          if (-not $setup) { Write-Host \"::error::smoke: 'installer output missing'\"; throw 'installer output missing' }
           # Space in the install path ON PURPOSE: default {autopf}
           # installs live under "Program Files" — quoting traps must
           # fail here, not for users.
@@ -305,25 +305,25 @@ jobs:
           # bare spaces, so an unquoted spaced path splits into two
           # arguments and Inno installs to the wrong directory.
           $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES","`"/DIR=$dir""" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { Write-Host \"::error::smoke: "installer exit code $($p.ExitCode)"\"; throw "installer exit code $($p.ExitCode)" }
           Write-Host "installed."
           $tree = "$dir\versions\${{ env.VER }}"
           foreach ($f in 'connective.exe','connectived.exe','connective-helper.exe','sing-box.exe','wintun.dll') {
-            if (-not (Test-Path "$tree\$f")) { throw "installed file missing: $f" }
+            if (-not (Test-Path "$tree\$f")) { Write-Host \"::error::smoke: "installed file missing: $f"\"; throw "installed file missing: $f" }
           }
-          if (-not (Test-Path "$dir\updater\connective-updater.exe")) { throw 'installed updater missing' }
+          if (-not (Test-Path "$dir\updater\connective-updater.exe")) { Write-Host \"::error::smoke: 'installed updater missing'\"; throw 'installed updater missing' }
           $cur = (Get-Content "$dir\current.txt" -Raw).Trim()
-          if ($cur -ne "${{ env.VER }}") { throw "current.txt=$cur expected ${{ env.VER }}" }
+          if ($cur -ne "${{ env.VER }}") { Write-Host \"::error::smoke: "current.txt=$cur expected ${{ env.VER }}"\"; throw "current.txt=$cur expected ${{ env.VER }}" }
           Write-Host "launching $tree\connective.exe ..."
           $launched = Start-Process -FilePath "$tree\connective.exe" -PassThru
           Start-Sleep -Seconds 15
-          if ($launched.HasExited) { throw "app exited during smoke launch (code $($launched.ExitCode))" }
+          if ($launched.HasExited) { Write-Host \"::error::smoke: "app exited during smoke launch (code $($launched.ExitCode))"\"; throw "app exited during smoke launch (code $($launched.ExitCode))" }
           Write-Host "app alive."
           # A live window over a dead backend is NOT a pass: the
           # daemon must be spawned and answering on its socket.
-          if (-not (Get-Process -Name 'connectived' -ErrorAction SilentlyContinue)) { throw 'connectived.exe not running after launch' }
+          if (-not (Get-Process -Name 'connectived' -ErrorAction SilentlyContinue)) { Write-Host \"::error::smoke: 'connectived.exe not running after launch'\"; throw 'connectived.exe not running after launch' }
           $sock = Join-Path $env:LOCALAPPDATA 'Connective\connectived.sock'
-          if (-not (Test-Path $sock)) { throw "daemon socket missing: $sock" }
+          if (-not (Test-Path $sock)) { Write-Host \"::error::smoke: "daemon socket missing: $sock"\"; throw "daemon socket missing: $sock" }
           Write-Host "daemon alive, socket present: $sock"
           Get-Process -Name "connective*" | Select-Object Name, Id | Format-Table | Out-String | Write-Host
           # Sentinel user data must survive a default uninstall.
@@ -334,12 +334,12 @@ jobs:
           Start-Sleep -Seconds 3
           Write-Host "uninstalling ..."
           $un = "$dir\unins000.exe"
-          if (-not (Test-Path $un)) { throw "uninstaller missing: $un" }
+          if (-not (Test-Path $un)) { Write-Host \"::error::smoke: "uninstaller missing: $un"\"; throw "uninstaller missing: $un" }
           $up = Start-Process -FilePath $un -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait -PassThru
-          if ($up.ExitCode -ne 0) { throw "uninstall exit code $($up.ExitCode)" }
+          if ($up.ExitCode -ne 0) { Write-Host \"::error::smoke: "uninstall exit code $($up.ExitCode)"\"; throw "uninstall exit code $($up.ExitCode)" }
           Write-Host "uninstalled."
-          if (Test-Path "$dir\versions") { throw "uninstall left the tree behind" }
-          if (-not (Test-Path (Join-Path $dataDir 'sentinel.txt'))) { throw 'uninstall removed user data (default must preserve)' }
+          if (Test-Path "$dir\versions") { Write-Host \"::error::smoke: "uninstall left the tree behind"\"; throw "uninstall left the tree behind" }
+          if (-not (Test-Path (Join-Path $dataDir 'sentinel.txt'))) { Write-Host \"::error::smoke: 'uninstall removed user data (default must preserve)'\"; throw 'uninstall removed user data (default must preserve)' }
           Write-Host 'smoke ok: payload, daemon+socket, uninstall preserves user data.'
 
       - name: upload installer artifact
