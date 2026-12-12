@@ -1078,7 +1078,12 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
       title: 'Connective',
       theme: ConnectiveTheme.buildLightTheme(),
       darkTheme: ConnectiveTheme.buildDarkTheme(),
-      themeMode: ThemeMode.system,
+      // Dark-forced: the android_new palette (AppColors/AppText) is
+      // a fixed dark design; ThemeMode.system rendered Material
+      // widgets (AppBar, dialogs) in light while every screen stayed
+      // dark. A real light palette for android_new is future work —
+      // until then dark is the honest single theme here.
+      themeMode: ThemeMode.dark,
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
         final t = ConnectiveTheme.of(context);

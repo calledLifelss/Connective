@@ -1695,10 +1695,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
-    if (offline) return content;
+    // Offline rows used to be dead (bare content, no gesture):
+    // tapping one now retests that server instead of doing nothing.
     return Pressable(
       scale: 0.985,
-      onTap: () => _selectServer(s),
+      onTap: () {
+        if (offline) {
+          _showToast('Offline — retesting…');
+          if (s.id.isNotEmpty) store.testServers([s.id]);
+          return;
+        }
+        _selectServer(s);
+      },
       child: (context, hovered, pressed) => AnimatedContainer(
         duration: AppMotion.stateChange,
         color: hovered
