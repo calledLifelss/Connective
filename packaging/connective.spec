@@ -3,7 +3,7 @@ Version:        6.0.4
 Release:        1%{?dist}
 Summary:        Modern desktop VPN client (Flutter + Go + sing-box)
 License:        Apache-2.0 AND GPL-3.0-only
-URL:            https://github.com/connective/connective
+URL:            https://github.com/calledLifelss/Connective
 Source0:        %{name}-%{version}.tar.gz
 
 BuildArch:      x86_64
@@ -80,6 +80,8 @@ done
 # it would shadow the approved PNG set in icon lookups.)
 
 install -d %{buildroot}%{_licensedir}/%{name}
+install -m 644 LICENSE \
+  %{buildroot}%{_licensedir}/%{name}/
 install -m 644 packaging/THIRD_PARTY_NOTICES.md \
   %{buildroot}%{_licensedir}/%{name}/
 install -m 644 packaging/LICENSE.sing-box \
@@ -92,11 +94,37 @@ install -m 644 packaging/LICENSE.GPLv3 \
 /usr/bin/connective
 %{_datadir}/applications/dev.connective.connective.desktop
 %{_datadir}/icons/hicolor/*/apps/connective.*
+%license %{_licensedir}/%{name}/LICENSE
 %license %{_licensedir}/%{name}/THIRD_PARTY_NOTICES.md
 %license %{_licensedir}/%{name}/LICENSE.sing-box
 %license %{_licensedir}/%{name}/LICENSE.GPLv3
 
+# Stash the pre-transaction `current` target: the package ships
+# current -> versions/%{version}, and replacing it during an RPM
+# upgrade must not silently downgrade an install the in-app
+# updater already advanced to a NEWER tree.
+%pretrans
+if [ -L /opt/connective/current ]; then
+  readlink /opt/connective/current > /opt/connective/.prev-current 2>/dev/null || :
+fi
+
 %post
+# Restore an updater-advanced newer tree the package install just
+# shadowed (only when it is genuinely newer than the packaged
+# version and its tree still exists).
+if [ -f /opt/connective/.prev-current ]; then
+  prev=$(cat /opt/connective/.prev-current 2>/dev/null)
+  rm -f /opt/connective/.prev-current
+  case "$prev" in
+    versions/*)
+      prevver=${prev#versions/}
+      newest=$(printf '%s\n%s\n' "%{version}" "$prevver" | sort -V | tail -1)
+      if [ "$newest" = "$prevver" ] && [ "$prevver" != "%{version}" ] && [ -d "/opt/connective/$prev" ]; then
+        ln -sfn "$prev" /opt/connective/current
+      fi
+      ;;
+  esac
+fi
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 touch --no-create %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
@@ -105,6 +133,19 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 touch --no-create %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
+# Final erase only ($1 = 0): remove updater-added trees/pointers
+# that are not owned by any package and would otherwise orphan
+# under /opt/connective forever. User data lives outside
+# /opt/connective and is untouched. Upgrades ($1 > 0) skip this.
+if [ "$1" = "0" ]; then
+  rm -rf /opt/connective/versions /opt/connective/staging \
+         /opt/connective/current /opt/connective/previous \
+         /opt/connective/connective /opt/connective/connectived \
+         /opt/connective/connective-helper /opt/connective/connective-updater \
+         /opt/connective/sing-box /opt/connective/.prev-current \
+         /opt/connective/current.txt /opt/connective/previous.txt
+  rmdir /opt/connective 2>/dev/null || :
+fi
 
 %changelog
 * Sat Sep 26 2026 Connective Team - 6.0-1
