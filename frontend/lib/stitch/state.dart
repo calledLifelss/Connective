@@ -100,6 +100,11 @@ class ConnectiveState extends ChangeNotifier {
   set tunOn(bool v) => _tunOn = v;
   String get activeNode => _activeNode;
   set activeNode(String v) => _activeNode = v;
+
+  /// Stable id of the headline/active server ('' in demo mode where
+  /// rows have no ids). Identity comparisons must prefer this over
+  /// the display name (names collide and get renamed).
+  String get activeServerId => '';
   String get activeMs => _activeMs;
   set activeMs(String v) => _activeMs = v;
   String get activeFlag => _activeFlag;

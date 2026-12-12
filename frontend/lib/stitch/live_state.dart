@@ -215,6 +215,9 @@ class StitchLiveState extends ConnectiveState {
   }
 
   @override
+  String get activeServerId => _headlineServer()?.id ?? '';
+
+  @override
   String get activeMs {
     final label = store.headerLatency;
     if (label.isNotEmpty) return label;
@@ -243,20 +246,40 @@ class StitchLiveState extends ConnectiveState {
 
   // --- servers / subscription / logs / apps ---
 
+  // Memoized row/subscription projections: the store REPLACES its
+  // lists on refresh, so identical() is a sound invalidation key —
+  // and the ~1Hz stats rebuilds (which don't touch the lists) reuse
+  // the cached projections instead of re-mapping every row (the
+  // dashboard getter used to mint fresh row objects per call, which
+  // also broke identity-based contains() checks downstream).
+  List<StitchServerRow>? _cachedLiveServers;
+  List<dynamic>? _liveServersSrc;
+  List<StitchSubInfo>? _cachedLiveSubs;
+  List<dynamic>? _liveSubsSrc;
+
   @override
-  List<StitchServerRow>? get liveServers => [
-        for (final s in store.servers.where((s) => !s.isInfoEntry))
-          StitchServerRow(
-            id: s.id,
-            name: rowName(s),
-            ms: s.latencyMs,
-            flag: flagOf(s),
-            offline: s.health == 'unhealthy',
-            fav: s.favorite,
-            protocolLine: s.compactInfo,
-            subscriptionId: s.subscriptionId,
-          ),
-      ];
+  List<StitchServerRow>? get liveServers {
+    final src = store.servers;
+    if (_cachedLiveServers != null && identical(_liveServersSrc, src)) {
+      return _cachedLiveServers;
+    }
+    final built = [
+      for (final s in src.where((s) => !s.isInfoEntry))
+        StitchServerRow(
+          id: s.id,
+          name: rowName(s),
+          ms: s.latencyMs,
+          flag: flagOf(s),
+          offline: s.health == 'unhealthy',
+          fav: s.favorite,
+          protocolLine: s.compactInfo,
+          subscriptionId: s.subscriptionId,
+        ),
+    ];
+    _cachedLiveServers = built;
+    _liveServersSrc = src;
+    return built;
+  }
 
   StitchSubInfo _subInfo(Subscription sub) {
     final t = sub.traffic;
@@ -285,9 +308,16 @@ class StitchLiveState extends ConnectiveState {
   }
 
   @override
-  List<StitchSubInfo>? get liveSubscriptions => [
-        for (final sub in store.subscriptions) _subInfo(sub),
-      ];
+  List<StitchSubInfo>? get liveSubscriptions {
+    final src = store.subscriptions;
+    if (_cachedLiveSubs != null && identical(_liveSubsSrc, src)) {
+      return _cachedLiveSubs;
+    }
+    final built = [for (final sub in src) _subInfo(sub)];
+    _cachedLiveSubs = built;
+    _liveSubsSrc = src;
+    return built;
+  }
 
   @override
   List<StitchLogRow>? get liveLogs => [

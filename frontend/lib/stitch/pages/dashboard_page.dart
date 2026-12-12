@@ -471,6 +471,18 @@ class _DashboardPageState extends State<DashboardPage> {
 
   String _defaultExpandedId(List<_SubSection> sections) {
     if (sections.isEmpty) return '';
+    // Identity by server ID (names collide/rename; the old name
+    // match also compared against a FRESH _servers list instance,
+    // so sec.servers.contains(srv) could never be true and the
+    // active section was never actually expanded by default).
+    final activeId = s.activeServerId;
+    if (activeId.isNotEmpty) {
+      for (final sec in sections) {
+        if (sec.servers.any((srv) => srv.id == activeId)) return sec.id;
+      }
+    }
+    // Demo mode (rows have no ids): name fallback within the same
+    // memoized list instance the sections were built from.
     for (final srv in _servers) {
       if (srv.name == s.activeNode) {
         for (final sec in sections) {
@@ -1405,7 +1417,11 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Widget _quickCard(_QuickNode q) {
-    final selected = s.activeNode == q.name;
+    // Identity by id when rows carry ids (live); name fallback only
+    // for demo rows (id '').
+    final selected = q.id.isNotEmpty
+        ? q.id == s.activeServerId
+        : s.activeNode == q.name;
     return HoverBuilder(
       builder: (context, hovered) {
         return GestureDetector(
@@ -1885,9 +1901,11 @@ class _DashboardPageState extends State<DashboardPage> {
     // Live: the ACTIVE highlight + Connected chip must reflect an
     // actual tunnel, not merely the pinned selection (a failed
     // connect previously left the row claiming "Connected").
-    final selected = srv.name == s.activeNode &&
-        !srv.offline &&
-        (s.isConnected || !s.isLive);
+    final isActive = srv.id.isNotEmpty
+        ? srv.id == s.activeServerId
+        : srv.name == s.activeNode;
+    final selected =
+        isActive && !srv.offline && (s.isConnected || !s.isLive);
     return HoverBuilder(
       builder: (context, hovered) {
         return GestureDetector(
