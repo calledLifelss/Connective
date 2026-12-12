@@ -80,7 +80,15 @@ func runApply(fs *flag.FlagSet, args []string) error {
 	// activation must NOT poison the result: the update HAS
 	// activated — report success and warn, or the next boot
 	// announces failure for a working new version.
+	// Capture the outgoing version BEFORE flipping current.txt:
+	// Activate derives the rollback anchor from the current symlink
+	// or ReadCurrentTxt, but on a symlink-less Windows install the
+	// pointer is already OUR target by the time Activate runs, so
+	// the anchor was silently lost (prev="") and Rollback had
+	// nothing distinct to roll back to.
+	var preFlipPrev string
 	if isWindows() {
+		preFlipPrev = update.ReadCurrentTxt(*root)
 		if err := update.WriteCurrentTxt(*root, *version); err != nil {
 			return fail(err)
 		}
@@ -88,6 +96,12 @@ func runApply(fs *flag.FlagSet, args []string) error {
 	prev, err := in.Activate(*version)
 	if err != nil {
 		return fail(err)
+	}
+	if isWindows() && preFlipPrev != "" && preFlipPrev != *version {
+		_ = update.WritePreviousTxt(*root, preFlipPrev)
+		if prev == "" {
+			prev = preFlipPrev
+		}
 	}
 	if isWindows() {
 		if err := rewriteShortcuts(*root, *version); err != nil {
@@ -107,6 +121,15 @@ func runApply(fs *flag.FlagSet, args []string) error {
 			return fail(fmt.Errorf("health check failed: %v (rollback also failed: %v)", err, rerr))
 		}
 		return fail(fmt.Errorf("health check failed, rolled back: %w", err))
+	}
+	// 4b. Self-update the updater binary: the daemon spawns
+	// <root>/updater/connective-updater(.exe) — without copying the
+	// new tree's updater there, every future update keeps running
+	// the ORIGINAL updater forever (its own copy in versions/<ver>
+	// is never the spawned one). Failure is non-fatal: the update
+	// itself activated and passed health; log loudly.
+	if err := selfUpdateUpdater(*root, *version); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: updater self-update failed (next update will reuse this updater): %v\n", err)
 	}
 	// 5. Optional launch + health (tests/future). Production never
 	// launches the GUI from this privileged process (no elevated GUI,
@@ -143,3 +166,76 @@ func checkTree(root, version string) error {
 }
 
 func isWindows() bool { return runtime.GOOS == "windows" }
+
+// updaterExeName is this platform's updater binary filename.
+func updaterExeName() string {
+	if isWindows() {
+		return "connective-updater.exe"
+	}
+	return "connective-updater"
+}
+
+// selfUpdateUpdater copies the new tree's updater binary into
+// <root>/updater/, where the daemon spawns it from. On Windows the
+// running executable cannot be overwritten, so it is renamed aside
+// first (the OS allows renaming a running exe), the new binary is
+// put in place, and the aside copy is removed; on failure the aside
+// copy is renamed back. On unix a tmp+rename replaces atomically.
+func selfUpdateUpdater(root, version string) error {
+	in := &update.Installer{Root: root}
+	dir, err := in.VersionDir(version)
+	if err != nil {
+		return err
+	}
+	name := updaterExeName()
+	src := filepath.Join(dir, name)
+	dst := filepath.Join(root, "updater", name)
+	if st, err := os.Stat(src); err != nil || st.IsDir() {
+		return fmt.Errorf("new tree updater binary missing: %v", err)
+	}
+	if resolvedSrc, err := filepath.EvalSymlinks(src); err == nil {
+		if resolvedDst, err := filepath.EvalSymlinks(dst); err == nil && resolvedSrc == resolvedDst {
+			return nil // already the spawned binary (same-tree run)
+		}
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp := dst + ".new"
+	if err := os.WriteFile(tmp, data, 0o755); err != nil {
+		return err
+	}
+	cleanupTmp := func() { _ = os.Remove(tmp) }
+	if !isWindows() {
+		if err := os.Rename(tmp, dst); err != nil {
+			cleanupTmp()
+			return err
+		}
+		return nil
+	}
+	old := dst + ".old"
+	_ = os.Remove(old)
+	moved := false
+	if _, err := os.Stat(dst); err == nil {
+		if err := os.Rename(dst, old); err != nil {
+			cleanupTmp()
+			return fmt.Errorf("rename running updater aside: %w", err)
+		}
+		moved = true
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		cleanupTmp()
+		if moved {
+			_ = os.Rename(old, dst) // restore the working updater
+		}
+		return fmt.Errorf("install new updater: %w", err)
+	}
+	if moved {
+		_ = os.Remove(old)
+	}
+	return nil
+}
