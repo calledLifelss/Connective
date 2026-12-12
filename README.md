@@ -90,7 +90,7 @@ Key docs: `docs/ARCHITECTURE.md`, `docs/IPC_CONTRACT.md`,
 and install:
 
 ```bash
-sudo rpm -Uvh connective-6.0.5-*.fc44.x86_64.rpm
+sudo rpm -Uvh connective-6.0.6-*.fc44.x86_64.rpm
 ```
 
 Launch **Connective** from the application menu. The UI never runs as
