@@ -185,8 +185,8 @@ func (in *Installer) Assemble(ctx context.Context, target string, stagedArtifact
 // PromoteStaged copies an assembled versions/<ver> tree from a staging
 // directory (writable by the unprivileged daemon) into the install
 // root (writable by the elevated updater), so activation can proceed.
-// Idempotent: an existing destination tree is kept as-is (assembly
-// only renames complete trees into place, so presence means complete).
+// Idempotent for COMPLETE destination trees; an incomplete leftover
+// is discarded and re-promoted instead of kept forever.
 func PromoteStaged(stagedVerDir, root, ver string) error {
 	if _, err := ParseVersion(ver); err != nil {
 		return err
@@ -207,7 +207,16 @@ func PromoteStaged(stagedVerDir, root, ver string) error {
 		return nil
 	}
 	if _, err := os.Lstat(dest); err == nil {
-		return nil
+		if treeComplete(dest) {
+			return nil
+		}
+		// An incomplete destination (interrupted earlier promote,
+		// truncated copy) must not be kept forever: presence alone
+		// used to short-circuit every retry with a broken tree.
+		// Discard and re-promote from the staged copy below.
+		if err := os.RemoveAll(dest); err != nil {
+			return fmt.Errorf("update: discard incomplete promoted tree: %w", err)
+		}
 	}
 	if err := os.MkdirAll(in.versionsDir(), 0o755); err != nil {
 		return err
@@ -258,6 +267,8 @@ func (in *Installer) Activate(target string) (string, error) {
 			// exists (if any) and report it as the previous version.
 			if anchor, err := os.Readlink(in.prevLink()); err == nil {
 				prev = filepath.Base(anchor)
+			} else if v := ReadPreviousTxt(in.Root); v != "" {
+				prev = v
 			}
 		} else {
 			prev = filepath.Base(cur)
@@ -268,6 +279,13 @@ func (in *Installer) Activate(target string) (string, error) {
 		}
 	} else if v := ReadCurrentTxt(in.Root); v != "" && v != target {
 		prev = v
+	}
+	// Persist the anchor as previous.txt too: on Windows the symlink
+	// above is best-effort (no SeCreateSymbolicLinkPrivilege) and
+	// previous.txt is the only rollback record. Written on unix as
+	// well so both shapes stay in lockstep.
+	if prev != "" {
+		_ = WritePreviousTxt(in.Root, prev)
 	}
 	next := filepath.Join("versions", target)
 	tmp := filepath.Join(in.Root, ".current.tmp")
@@ -339,31 +357,67 @@ func looksLikeFinalVersion(name string) bool {
 	return err == nil
 }
 
-// Rollback re-points `current` at the anchored previous tree.
+// Rollback re-points `current` at the anchored previous tree. The
+// anchor resolves from the `previous` symlink when present, else
+// from previous.txt (the only anchor a privilege-less Windows
+// install ever gets — rollback used to be impossible there). On
+// Windows a failed symlink swap still succeeds by flipping
+// current.txt, the authoritative pointer there.
 func (in *Installer) Rollback() (string, error) {
-	prev, err := os.Readlink(in.prevLink())
-	if err != nil {
+	var prevVer, prevTarget string
+	if prev, err := os.Readlink(in.prevLink()); err == nil {
+		prevVer = filepath.Base(prev)
+		prevTarget = prev
+	} else if v := ReadPreviousTxt(in.Root); v != "" {
+		prevVer = v
+		prevTarget = filepath.Join("versions", v)
+	} else {
 		return "", fmt.Errorf("update: nothing to roll back to: %w", err)
 	}
-	if cur, cerr := os.Readlink(in.currentLink()); cerr == nil && filepath.Clean(cur) == filepath.Clean(prev) {
-		return "", fmt.Errorf("update: rollback anchor is the current version (%s); nothing distinct to roll back to", filepath.Base(prev))
+	// Refuse the anchor==current no-op (via symlink or pointer).
+	curVer := ""
+	if cur, err := os.Readlink(in.currentLink()); err == nil {
+		curVer = filepath.Base(cur)
+	} else if v := ReadCurrentTxt(in.Root); v != "" {
+		curVer = v
 	}
+	if curVer != "" && curVer == prevVer {
+		return "", fmt.Errorf("update: rollback anchor is the current version (%s); nothing distinct to roll back to", prevVer)
+	}
+	if dir, err := in.VersionDir(prevVer); err != nil {
+		return "", err
+	} else if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return "", fmt.Errorf("update: rollback tree %s missing", prevVer)
+	}
+	isWindows := runtime.GOOS == "windows"
 	tmp := filepath.Join(in.Root, ".current.tmp")
 	_ = os.Remove(tmp)
-	if err := os.Symlink(prev, tmp); err != nil {
+	if err := os.Symlink(prevTarget, tmp); err != nil {
+		if isWindows {
+			if werr := WriteCurrentTxt(in.Root, prevVer); werr != nil {
+				return "", fmt.Errorf("update: rollback pointer: %w", werr)
+			}
+			return prevVer, nil
+		}
 		return "", err
 	}
 	if err := replaceLink(tmp, in.currentLink()); err != nil {
 		os.Remove(tmp)
+		if isWindows {
+			if werr := WriteCurrentTxt(in.Root, prevVer); werr != nil {
+				return "", fmt.Errorf("update: rollback pointer: %w", werr)
+			}
+			return prevVer, nil
+		}
 		return "", fmt.Errorf("update: rollback: %w", err)
 	}
 	// Keep the Windows pointer in lockstep: current.txt naming the
 	// rolled-back-from version while the symlink/tree is the old one
 	// is exactly the divergence rollback exists to prevent.
-	if runtime.GOOS == "windows" {
-		_ = WriteCurrentTxt(in.Root, filepath.Base(prev))
+	if isWindows {
+		_ = WriteCurrentTxt(in.Root, prevVer)
 	}
-	return filepath.Base(prev), nil
+	return prevVer, nil
 }
 
 // Current resolves the active version ("" when unset).

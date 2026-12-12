@@ -259,13 +259,17 @@ func CopyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		defer in.Close()
 		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode()&0o777)
 		if err != nil {
+			in.Close()
 			return err
 		}
+		// Explicit closes (no defer): one file is open per Walk
+		// step, so the descriptor budget stays flat regardless of
+		// tree size.
 		_, cerr := io.Copy(out, in)
-		if err := out.Close(); err != nil {
+		in.Close()
+		if err := out.Close(); err != nil && cerr == nil {
 			return err
 		}
 		return cerr

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,8 +12,14 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
+
+// errRestartDownload signals a resume whose Content-Range did not
+// match the staged offset: the temp file has been truncated and the
+// next attempt must start from zero instead of appending garbage.
+var errRestartDownload = errors.New("update: bad content-range, restarting download")
 
 // Download policy.
 const (
@@ -194,14 +201,21 @@ func (d *Downloader) attempt(ctx context.Context, u *url.URL, tmp *os.File, have
 				total = resp.ContentLength
 			}
 		case http.StatusPartialContent:
-			if total <= 0 {
-				if cr := resp.Header.Get("Content-Range"); cr != "" {
-					if i := lastSlash(cr); i >= 0 {
-						if n, err := strconv.ParseInt(cr[i+1:], 10, 64); err == nil {
-							total = n
-						}
-					}
+			// Validate the range actually starts at our offset:
+			// appending a 206 body that begins elsewhere corrupts
+			// the artifact (any 206 was previously accepted).
+			start, _, rangeTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
+			if !ok || start != have {
+				if _, serr := tmp.Seek(0, io.SeekStart); serr != nil {
+					return 0, 0, "", serr
 				}
+				if terr := tmp.Truncate(0); terr != nil {
+					return 0, 0, "", terr
+				}
+				return 0, 0, "", errRestartDownload
+			}
+			if total <= 0 {
+				total = rangeTotal
 			}
 		default:
 			return 0, 0, "", fmt.Errorf("update: server returned %s", resp.Status)
@@ -261,4 +275,37 @@ func lastSlash(s string) int {
 		}
 	}
 	return -1
+}
+
+// parseContentRange parses "bytes <start>-<end>/<total|*>" (RFC 9110
+// §14.4). ok=false for anything malformed; a "*" total yields -1.
+func parseContentRange(cr string) (start, end, total int64, ok bool) {
+	cr = strings.TrimSpace(cr)
+	if !strings.HasPrefix(cr, "bytes ") {
+		return 0, 0, 0, false
+	}
+	rest := strings.TrimSpace(cr[len("bytes "):])
+	slash := lastSlash(rest)
+	if slash < 0 {
+		return 0, 0, 0, false
+	}
+	rangePart, totalPart := rest[:slash], strings.TrimSpace(rest[slash+1:])
+	dash := strings.Index(rangePart, "-")
+	if dash < 0 {
+		return 0, 0, 0, false
+	}
+	start, err1 := strconv.ParseInt(strings.TrimSpace(rangePart[:dash]), 10, 64)
+	end, err2 := strconv.ParseInt(strings.TrimSpace(rangePart[dash+1:]), 10, 64)
+	if err1 != nil || err2 != nil || start < 0 || end < start {
+		return 0, 0, 0, false
+	}
+	total = -1
+	if totalPart != "*" {
+		n, err := strconv.ParseInt(totalPart, 10, 64)
+		if err != nil || n < 0 {
+			return 0, 0, 0, false
+		}
+		total = n
+	}
+	return start, end, total, true
 }

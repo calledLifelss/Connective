@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -213,6 +214,80 @@ func TestUnsafeVersionRejected(t *testing.T) {
 		if _, err := in.VersionDir(v); err == nil {
 			t.Errorf("version %q must be rejected", v)
 		}
+	}
+}
+
+// Windows installs may never get a `previous` symlink (no
+// SeCreateSymbolicLinkPrivilege); previous.txt must carry the
+// rollback anchor alone.
+func TestRollbackViaPreviousTxtOnly(t *testing.T) {
+	root := t.TempDir()
+	in := &Installer{Root: root}
+	for _, v := range []string{"0.2.0", "0.2.1"} {
+		dir, _ := in.VersionDir(v)
+		writeTree(t, dir, map[string]string{"connective": v})
+	}
+	if err := WriteCurrentTxt(root, "0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Activate("0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadPreviousTxt(root); got != "0.2.0" {
+		t.Fatalf("previous.txt = %q, want 0.2.0", got)
+	}
+	// Simulate the privilege-less Windows shape: no symlinks at all,
+	// pointers only.
+	_ = os.Remove(filepath.Join(root, "current"))
+	_ = os.Remove(filepath.Join(root, "previous"))
+	if err := WriteCurrentTxt(root, "0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	back, err := in.Rollback()
+	if err != nil {
+		t.Fatalf("rollback via previous.txt: %v", err)
+	}
+	if back != "0.2.0" {
+		t.Fatalf("rollback = %q, want 0.2.0", back)
+	}
+	if runtime.GOOS == "windows" {
+		if got := ReadCurrentTxt(root); got != "0.2.0" {
+			t.Fatalf("current.txt after rollback = %q, want 0.2.0", got)
+		}
+	} else if got := in.Current(); got != "0.2.0" {
+		t.Fatalf("current after rollback = %q, want 0.2.0", got)
+	}
+}
+
+func TestPromoteStagedReplacesIncompleteDest(t *testing.T) {
+	root := t.TempDir()
+	stageRoot := t.TempDir()
+	ver := "0.2.1"
+	staged := filepath.Join(stageRoot, "versions", ver)
+	files := map[string]string{}
+	for _, name := range RequiredTreeFiles() {
+		files[name] = "bin"
+	}
+	writeTree(t, staged, files)
+	// Incomplete leftover at the destination (e.g. interrupted
+	// earlier promote): must be discarded, not kept forever.
+	in := &Installer{Root: root}
+	dest, _ := in.VersionDir(ver)
+	writeTree(t, dest, map[string]string{"connective": "truncated"})
+	if err := PromoteStaged(staged, root, ver); err != nil {
+		t.Fatal(err)
+	}
+	if !treeComplete(dest) {
+		t.Fatal("promoted tree still incomplete after replacing leftover")
+	}
+	// And a complete destination is left untouched (idempotent).
+	writeTree(t, dest, map[string]string{"connective": "local-marker"})
+	if err := PromoteStaged(staged, root, ver); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dest, "connective"))
+	if string(got) != "local-marker" {
+		t.Fatalf("complete dest must be kept, connective = %q", got)
 	}
 }
 

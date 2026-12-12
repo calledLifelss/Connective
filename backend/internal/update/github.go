@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -112,6 +113,21 @@ func (p GitHubProvider) Check(ctx context.Context, q Query) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Highest version first, not first-created: the API orders by
+	// creation date, so a later-created backport (or an equal
+	// desktop-only release) shadowed a genuinely newer version
+	// further down the list and Check returned the first
+	// applicable release instead of the newest.
+	sort.SliceStable(rels, func(i, j int) bool {
+		vi, ei := tagVersion(rels[i].TagName)
+		vj, ej := tagVersion(rels[j].TagName)
+		if ei != nil || ej != nil {
+			return ei == nil && ej != nil // parseable versions first
+		}
+		pi, _ := ParseVersion(vi)
+		pj, _ := ParseVersion(vj)
+		return pi.Compare(pj) > 0
+	})
 	var skipped []string
 	var hardErrs []error
 	for _, r := range rels {
