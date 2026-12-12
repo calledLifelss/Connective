@@ -13,6 +13,7 @@ package subscriptions
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"connective/backend/internal/logging"
 	"connective/backend/internal/servers"
 )
 
@@ -67,20 +69,53 @@ type Fetcher interface {
 }
 
 // Validate rejects subscriptions that must never be fetched: empty id,
-// empty URL, or non-http(s) schemes (mirrors v2rayN's IsValidSubscription
-// gate; subscription bodies are untrusted input).
+// empty URL, or non-HTTPS schemes (plain http only for loopback
+// dev/test servers). Error messages use the subscription ID, never
+// Name — a defaulted Name IS the URL (query token included), and
+// interpolating it leaked the credential into logs/UI. Subscription
+// bodies are untrusted input; credentials in cleartext are not fetched.
 func Validate(sub *Subscription) error {
 	if strings.TrimSpace(sub.ID) == "" {
 		return fmt.Errorf("subscription has no id")
 	}
-	u := strings.TrimSpace(sub.URL)
-	if u == "" {
-		return fmt.Errorf("subscription %q has no url", sub.Name)
+	raw := strings.TrimSpace(sub.URL)
+	if raw == "" {
+		return fmt.Errorf("subscription %s has no url", sub.ID)
 	}
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		return fmt.Errorf("subscription %q: only http(s) urls allowed", sub.Name)
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("subscription %s: bad url", sub.ID)
 	}
-	return nil
+	if u.Scheme == "https" {
+		return nil
+	}
+	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("subscription %s: only https urls allowed (http leaks the subscription credential in cleartext)", sub.ID)
+}
+
+func isLoopbackHost(h string) bool {
+	h = strings.ToLower(strings.TrimSpace(h))
+	return h == "localhost" || h == "::1" || strings.HasPrefix(h, "127.")
+}
+
+// sanitizeFetchError strips the full URL (path+query token) out of
+// transport errors: *url.Error.Error() embeds the request URL
+// verbatim, and LastError is persisted + broadcast to the UI/logs.
+func sanitizeFetchError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		scheme, host := "", ""
+		if u, perr := url.Parse(ue.URL); perr == nil && u != nil {
+			scheme, host = u.Scheme, u.Host
+		}
+		if scheme == "" {
+			return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+		}
+		return fmt.Errorf("%s %s://%s: %w", ue.Op, scheme, host, ue.Err)
+	}
+	return err
 }
 
 // HTTPFetcher is the production Fetcher.
@@ -113,6 +148,21 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, url string) (string, string, er
 	return f.fetchVia(ctx, url, "")
 }
 
+// noDowngradeRedirect refuses https→http redirect downgrades (the
+// credential would cross the hop in cleartext). Loopback targets
+// follow the same rule as Validate: http allowed only to loopback.
+func noDowngradeRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > 10 {
+		return fmt.Errorf("too many redirects")
+	}
+	for _, prev := range via {
+		if prev.URL.Scheme == "https" && req.URL.Scheme == "http" && !isLoopbackHost(req.URL.Hostname()) {
+			return fmt.Errorf("refusing https→http redirect downgrade")
+		}
+	}
+	return nil
+}
+
 func (f *HTTPFetcher) fetchVia(ctx context.Context, url, proxyURL string) (string, string, error) {
 	client := f.Client
 	if proxyURL != "" {
@@ -122,16 +172,22 @@ func (f *HTTPFetcher) fetchVia(ctx context.Context, url, proxyURL string) (strin
 		}
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyURL(proxy)
-		client = &http.Client{Transport: transport, Timeout: f.Client.Timeout}
+		client = &http.Client{Transport: transport, Timeout: f.Client.Timeout, CheckRedirect: noDowngradeRedirect}
+	} else if client.CheckRedirect == nil {
+		// Shallow-copy so the shared client is never mutated.
+		c2 := *client
+		c2.CheckRedirect = noDowngradeRedirect
+		client = &c2
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", "", fmt.Errorf("bad subscription url: %w", err)
+		// url.Parse errors embed the raw URL (with query token).
+		return "", "", fmt.Errorf("bad subscription url")
 	}
 	req.Header.Set("User-Agent", "connective/0.1")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("subscription download failed: %w", err)
+		return "", "", fmt.Errorf("subscription download failed: %w", sanitizeFetchError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -139,7 +195,7 @@ func (f *HTTPFetcher) fetchVia(ctx context.Context, url, proxyURL string) (strin
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxSubscriptionBytes+1))
 	if err != nil {
-		return "", "", fmt.Errorf("subscription download failed: %w", err)
+		return "", "", fmt.Errorf("subscription download failed: %w", sanitizeFetchError(err))
 	}
 	if len(raw) > MaxSubscriptionBytes {
 		return "", "", fmt.Errorf("subscription body exceeds %d bytes", MaxSubscriptionBytes)
@@ -201,7 +257,7 @@ func UpdateAll(ctx context.Context, f Fetcher, subs []*Subscription) ([]*servers
 		}
 		res, err := UpdateOne(ctx, f, &cp)
 		if err != nil {
-			cp.LastError = err.Error()
+			cp.LastError = logging.Redact(err.Error())
 			out = append(out, &cp)
 			continue
 		}

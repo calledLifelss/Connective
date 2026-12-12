@@ -64,6 +64,29 @@ android {
         ndkVersion = "28.2.13676358"
     }
 
+    // Upload keystore (release signing): key.properties (gitignored,
+    // standard Flutter layout) or CONNECTIVE_UPLOAD_* env vars.
+    // Release builds WITHOUT it fail the task graph below instead of
+    // silently shipping debug-signed APKs (anyone holds the debug
+    // key — a "release" signed with it authenticates nothing).
+    def keyProps = new Properties()
+    def keyPropsFile = rootProject.file("key.properties")
+    if (keyPropsFile.exists()) {
+        keyPropsFile.withInputStream { keyProps.load(it) }
+    }
+    def uploadStore = System.getenv("CONNECTIVE_UPLOAD_KEYSTORE") ?: keyProps.getProperty("storeFile")
+    signingConfigs {
+        release {
+            if (uploadStore) {
+                storeFile file(uploadStore)
+                storePassword System.getenv("CONNECTIVE_UPLOAD_STORE_PASSWORD") ?: keyProps.getProperty("storePassword")
+                keyAlias System.getenv("CONNECTIVE_UPLOAD_KEY_ALIAS") ?: keyProps.getProperty("keyAlias")
+                keyPassword System.getenv("CONNECTIVE_UPLOAD_KEY_PASSWORD") ?: keyProps.getProperty("keyPassword")
+            }
+        }
+    }
+    def hasUploadKey = uploadStore != null
+
     buildTypes {
         release {
             // Required true: the Flutter Gradle plugin enables
@@ -72,12 +95,11 @@ android {
             // prototype's deliverable) are unaffected.
             minifyEnabled true
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
-            // No upload keystore exists yet: sign release builds with
-            // the debug key so stripped-down sideload APKs are
-            // installable today. Replace with a real upload key
-            // before any store submission (signingConfig from
-            // key.properties), never commit a keystore.
-            signingConfig signingConfigs.getByName("debug")
+            // Real upload key when configured; the task-graph guard
+            // below refuses release builds without one. The debug
+            // fallback here only keeps configuration resolvable for
+            // non-release tasks (assembleDebug etc.).
+            signingConfig hasUploadKey ? signingConfigs.getByName("release") : signingConfigs.getByName("debug")
         }
         debug {
             // Keep the VPN service debuggable on dev builds.
@@ -94,6 +116,20 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+}
+
+// Refuse debug-signed RELEASE builds: configuration stays lenient
+// (debug/flutter tooling configures the project constantly), but a
+// task graph containing a release assemble/bundle without an upload
+// keystore fails loudly instead of shipping a debug-signed APK.
+gradle.taskGraph.whenReady { graph ->
+    if (!hasUploadKey && graph.allTasks.any { it.name.toLowerCase().contains("release") }) {
+        throw new GradleException(
+            "Refusing to build release with the debug signing key. " +
+            "Provide an upload keystore via CONNECTIVE_UPLOAD_KEYSTORE (+ " +
+            "CONNECTIVE_UPLOAD_STORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD env) " +
+            "or a gitignored key.properties (storeFile/storePassword/keyAlias/keyPassword).")
     }
 }
 

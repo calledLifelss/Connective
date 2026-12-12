@@ -26,6 +26,8 @@ package mobile
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -775,10 +777,18 @@ func (e *Engine) buildConfig(target *servers.Server, defID string) ([]byte, erro
 	if st.URLTestIntervalMin > 0 {
 		urlTestInterval = fmt.Sprintf("%dm", st.URLTestIntervalMin)
 	}
+	// Fresh clash-API secret per generated config (desktop parity):
+	// the loopback controller must not be callable by any local app
+	// with no credential. Kotlin reads it back from activeConfig.
+	clashSecret, serr := randomHexSecret()
+	if serr != nil {
+		return nil, serr
+	}
 	opts := configgen.AndroidOptions{
 		Mode:            mode,
 		LogLevel:        "info",
 		ClashPort:       st.ClashAPIPort,
+		ClashSecret:     clashSecret,
 		MTU:             st.MTU,
 		ExcludeAddrs:    exclude,
 		ServerPins:      pins,
@@ -792,6 +802,15 @@ func (e *Engine) buildConfig(target *servers.Server, defID string) ([]byte, erro
 		return configgen.GenerateAndroidGroup(list, defID, opts)
 	}
 	return configgen.GenerateAndroid(target, opts)
+}
+
+// randomHexSecret returns a 32-char hex secret for the clash API.
+func randomHexSecret() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("mobile: clash secret: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 func splitModeOrOff(m string) string {
@@ -1874,16 +1893,16 @@ func (e *Engine) updateSubs(id string) (string, error) {
 			if firstErr == nil {
 				firstErr = err
 			}
-			e.log.Warn("mobile: subscription %q update failed: %v", logging.Redact(sub.Name), err)
+			e.log.Warn("mobile: subscription %s update failed: %v", sub.ID, logging.Redact(err.Error()))
 			e.mu.Lock()
 			if cur := e.findSubLocked(sub.ID); cur != nil {
-				cur.LastError = err.Error()
+				cur.LastError = logging.Redact(err.Error())
 			}
 			e.mu.Unlock()
 			continue
 		}
 		if len(res.Servers) == 0 {
-			err := fmt.Errorf("mobile: subscription %q returned no servers", sub.Name)
+			err := fmt.Errorf("mobile: subscription %s returned no servers", sub.ID)
 			if firstErr == nil {
 				firstErr = err
 			}

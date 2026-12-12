@@ -1,0 +1,4 @@
+# Release upload keystore credentials (never commit).
+key.properties
+*.jks
+*.keystore

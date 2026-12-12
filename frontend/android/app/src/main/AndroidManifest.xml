@@ -34,13 +34,14 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:allowBackup="false"
         android:supportsRtl="true">
-        <!-- Cleartext is required: the traffic-verification probe and
-             subscription fetches may target plain-HTTP endpoints
-             (e.g. connectivitycheck generate_204). All proxy
-             credentials stay out of URLs and logs regardless. -->
+        <!-- Cleartext OFF: subscription fetch/validation is
+             HTTPS-only in the Go engine (loopback excepted), and
+             there is no WebView/platform-HTTP surface to serve.
+             The generate_204 probes run over raw Go sockets, which
+             this flag does not govern. -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
