@@ -88,6 +88,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       };
 
   int _mtuPreset = 1500;
+  String? _splitError;
   String _logFilter = 'ALL';
   bool _logCopied = false;
   String _versionLine = 'v6.0.4 · libbox 1.14.1 · singbox 1.14.1';
@@ -154,6 +155,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _SplitMode.bypass => 'bypass',
       _SplitMode.only => 'only',
     };
+    // Kill switch blocks non-tunnel egress, so split tunneling
+    // conflicts with it (backend Conflict()). Pre-check HERE with a
+    // visible error: previously the mode write was silently rejected
+    // and the picker opened over a mode that stayed off.
+    if (value != 'off' && store.settings.killSwitch) {
+      setState(() => _splitError =
+          'Kill switch is on — it blocks split-tunneled apps. Turn off "Reconnect on drop" (kill switch) first.');
+      return;
+    }
+    if (_splitError != null) setState(() => _splitError = null);
     store.setSplitMode(value);
     if (mode != _SplitMode.off) {
       _openAppPicker();
@@ -166,7 +177,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       installed = await widget.bridge.installedApps();
     } catch (_) {}
     if (!mounted) return;
-    final configured = store.settings.splitApps.toSet();
+    // Canonical package ids are lowercased (backend
+    // NormalizePackageName + store writes lowercase): normalize BOTH
+    // sides once at load so configured.contains(pkg) and manual-add
+    // dedupe cannot mismatch on case.
+    final configured = {
+      for (final p in store.settings.splitApps) p.trim().toLowerCase()
+    };
     final seen = <String>{};
     const tileCycle = [
       (AppColors.primaryContainer, 0.2, AppColors.primary),
@@ -175,7 +192,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
     final apps = <_PickerApp>[];
     for (final e in installed) {
-      final pkg = (e['packageName'] as String?) ?? '';
+      final pkg = ((e['packageName'] as String?) ?? '').trim().toLowerCase();
       if (pkg.isEmpty || !seen.add(pkg)) continue;
       final i = apps.length;
       final tile = i < tileCycle.length
@@ -225,14 +242,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : 'Only these apps use VPN',
         apps: _apps,
         onAddPackage: (pkg) {
-          store.setSplitAppSelected(pkg, true);
-          if (_apps.any((a) => a.packageId == pkg)) return;
+          final norm = pkg.trim().toLowerCase();
+          store.setSplitAppSelected(norm, true);
+          if (_apps.any((a) => a.packageId == norm)) return;
           setState(() {
             _apps = [
               ..._apps,
               _PickerApp(
-                name: pkg,
-                packageId: pkg,
+                name: norm,
+                packageId: norm,
                 icon: Icons.apps,
                 tileColor: AppColors.surfaceContainer,
                 tileAlpha: 1,
@@ -399,8 +417,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   const SizedBox(width: AppSpacing.md),
                                   StitchSwitch(
                                     value: _reconnectOn,
-                                    onChanged: (v) => store.updateSettings(
-                                        store.settings.copyWith(killSwitch: v)),
+                                    onChanged: (v) {
+                                      // Reverse direction of the split
+                                      // pre-check: enabling the kill
+                                      // switch while split tunneling is
+                                      // on is rejected by the backend —
+                                      // say so here instead of silently
+                                      // leaving the toggle lying.
+                                      if (v &&
+                                          store.settings.splitMode != 'off') {
+                                        setState(() => _splitError =
+                                            'Split tunneling is on — the kill switch would block split-tunneled apps. Turn split tunneling off first.');
+                                        return;
+                                      }
+                                      store.updateSettings(store.settings
+                                          .copyWith(killSwitch: v));
+                                    },
                                     semanticLabel: 'Reconnect on drop',
                                   ),
                                 ],
@@ -506,6 +538,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ],
                           ),
                         ),
+                        if (_splitError != null) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Text(
+                            _splitError!,
+                            style: AppText.bodySm(AppColors.error),
+                          ),
+                        ],
                         if (splitVisible) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Container(
@@ -1469,8 +1508,9 @@ class _AppPickerDialogState extends State<_AppPickerDialog> {
           if (!app.selected) _poppedNames.add(app.name);
           _localApps = _localApps
               .map(
-                (a) =>
-                    a.name == app.name ? a.copyWith(selected: !a.selected) : a,
+                (a) => a.packageId == app.packageId
+                    ? a.copyWith(selected: !a.selected)
+                    : a,
               )
               .toList();
         });
