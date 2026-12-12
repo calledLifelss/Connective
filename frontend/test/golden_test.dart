@@ -78,7 +78,6 @@ void main() {
     // conditional + backend OtherTunInterfaces unit tests.
     store.foreignTun = [];
     store.lastError = null;
-    store.lastError = null;
     store.stats = const TrafficStats();
     await pumpApp(t);
     await settle(t);

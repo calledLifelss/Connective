@@ -118,6 +118,12 @@ Server _server(
 AppStore _seededStore() {
   final store = AppStore();
   store.client = _FakeClient();
+  // Hermetic seeds (bug48): host-derived state must never leak into
+  // goldens — foreign-TUN banner reflects the dev host, stats chart
+  // reflects wall-clock traffic.
+  store.foreignTun = const [];
+  store.stats = const TrafficStats();
+  store.lastError = null;
   store.settings = store.settings.copyWith(
     routingMode: 'global',
     dnsMode: 'proxy-aware',

@@ -38,7 +38,11 @@ jobs:
         run: go test ./...
 
   frontend:
-    runs-on: ubuntu-latest
+    # Pinned (not -latest): golden PNGs are rasterizer/fontconfig
+    # sensitive; a floating runner image silently drifts the
+    # reference environment (bug48). Bump deliberately with
+    # golden regeneration in the same change.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
