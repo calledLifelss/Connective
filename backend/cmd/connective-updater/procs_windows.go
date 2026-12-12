@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"connective/backend/internal/platform"
 )
 
 // anyNamedAlive asks tasklist per image name (stdlib + OS tools only).
@@ -14,8 +16,10 @@ func anyNamedAlive(names []string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for _, n := range names {
-		out, err := exec.CommandContext(ctx, "tasklist",
-			"/FI", "IMAGENAME eq "+n, "/FO", "CSV", "/NH").CombinedOutput()
+		cmd := exec.CommandContext(ctx, "tasklist",
+			"/FI", "IMAGENAME eq "+n, "/FO", "CSV", "/NH")
+		platform.ApplyHideWindow(cmd)
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return true
 		}

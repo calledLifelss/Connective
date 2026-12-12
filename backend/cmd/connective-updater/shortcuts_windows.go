@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"connective/backend/internal/platform"
 )
 
 // shortcutTargets are the .lnk files the installer may have created.
@@ -59,8 +61,10 @@ func rewriteOneShortcut(lnk, exe string) error {
 		psStr(lnk), psStr(exe), psStr(filepath.Dir(exe)), psStr(exe))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, "powershell",
-		"-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil {
+	cmd := exec.CommandContext(ctx, "powershell",
+		"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
+	platform.ApplyHideWindow(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %w", oneLine(string(out)), err)
 	}
 	return nil

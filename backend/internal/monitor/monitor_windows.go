@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"connective/backend/internal/platform"
 )
 
 // defaultRoutes for Windows: parse `route print -4` structurally —
@@ -17,7 +19,9 @@ import (
 func defaultRoutes() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "route", "print", "-4").Output()
+	cmd := exec.CommandContext(ctx, "route", "print", "-4")
+	platform.ApplyHideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return "", err
 	}

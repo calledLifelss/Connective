@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"connective/backend/internal/platform"
 )
 
 // spawnUpdaterDetached launches the updater elevated (Program Files
@@ -42,7 +44,8 @@ func spawnUpdaterDetached(bin string, args []string, dataDir string, onExit func
 			" $p.WaitForExit(); exit $p.ExitCode",
 		psQuote(bin), psQuote(strings.Join(quoted, " ")))
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive",
-		"-Command", ps)
+		"-WindowStyle", "Hidden", "-Command", ps)
+	platform.ApplyHideWindow(cmd)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

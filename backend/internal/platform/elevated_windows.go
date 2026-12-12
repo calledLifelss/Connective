@@ -101,7 +101,7 @@ func ElevateCommand(helper string, args []string) (string, []string) {
 		ps += fmt.Sprintf(" -ArgumentList %s", psQuote(strings.Join(quoted, " ")))
 	}
 	ps += " -Verb RunAs -PassThru -WindowStyle Hidden; $p.WaitForExit(); exit $p.ExitCode"
-	return "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", ps}
+	return "powershell", []string{"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps}
 }
 
 // HelperExeName is the helper binary filename.

@@ -4,6 +4,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"connective/backend/internal/platform"
 )
 
 // windowsProcesses lists image names via the inbox tasklist utility
@@ -12,7 +14,9 @@ func windowsProcesses() []string {
 	if runtime.GOOS != "windows" {
 		return nil
 	}
-	out, err := exec.Command("tasklist", "/FO", "CSV", "/NH").Output()
+	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
+	platform.ApplyHideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}
