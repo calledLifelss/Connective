@@ -41,13 +41,13 @@ func parseWindowsDefaultRoutes(out string) []string {
 	var def []string
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 5 {
+		if len(f) < 4 {
 			continue
 		}
 		if f[0] == "0.0.0.0" && f[1] == "0.0.0.0" {
 			def = append(def, f[3]+"="+f[2]) // v4 default
-		} else if f[0] == "::/0" && f[1] == "::" {
-			def = append(def, "v6:"+f[3]+"="+f[2]) // v6 default
+		} else if len(f) >= 4 && f[2] == "::/0" {
+			def = append(def, "v6:"+f[0]+"="+f[3]) // v6 default: If Metric ::/0 Gateway
 		}
 	}
 	return def

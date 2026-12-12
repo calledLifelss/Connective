@@ -108,6 +108,7 @@ jobs:
           rm -rf /tmp/rpmsrc && mkdir -p "/tmp/rpmsrc/connective-$RPMVER"
           cp -a frontend/build/linux/x64/release/bundle "/tmp/rpmsrc/connective-$RPMVER/bundle"
           cp -a packaging "/tmp/rpmsrc/connective-$RPMVER/packaging"
+          cp LICENSE "/tmp/rpmsrc/connective-$RPMVER/LICENSE"
           tar -czf "$HOME/rpmbuild/SOURCES/connective-$RPMVER.tar.gz" \
             -C /tmp/rpmsrc "connective-$RPMVER"
           cp packaging/connective.spec ~/rpmbuild/SPECS/
