@@ -214,4 +214,18 @@ void main() {
       d.kill(ProcessSignal.sigterm);
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  // Autostart toggle honesty (bug43): the switch must reflect the OS
+  // outcome — on success the registration exists, on failure the
+  // state stays off AND lastError says why (never silently flipped).
+  test('launch-on-login reflects OS outcome or surfaces failure', () async {
+    final before = store.launchOnLogin;
+    await store.setLaunchOnLogin(!before);
+    if (store.launchOnLogin != before) {
+      expect(store.launchOnLogin, !before);
+    } else {
+      expect(store.lastError, isNotNull,
+          reason: 'failed registration must surface an error, not silence');
+    }
+  });
 }

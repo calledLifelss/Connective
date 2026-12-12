@@ -291,6 +291,26 @@ begin
           DeleteDataDirIfOurs(LocalAppData + '\' + DataDirName);
 end;
 
+{ Delete the launch-on-login Run value ("connective", written by
+  launch_at_startup) from the current hive AND every loaded user
+  hive — the uninstaller runs elevated, so HKCU alone is the ADMIN's
+  hive and the real user's entry (pointing at the just-deleted
+  versions\<ver>\connective.exe) would orphan forever. }
+procedure DeleteAutostartRunValues();
+var
+  Idx: Integer;
+  Names: TArrayOfString;
+begin
+  RegDeleteValue(HKEY_CURRENT_USER,
+    'Software\Microsoft\Windows\CurrentVersion\Run', 'connective');
+  if RegGetSubkeyNames(HKEY_USERS, '', Names) then
+    for Idx := 0 to GetArrayLength(Names) - 1 do
+      if Pos('_Classes', Names[Idx]) = 0 then
+        RegDeleteValue(HKEY_USERS,
+          Names[Idx] + '\Software\Microsoft\Windows\CurrentVersion\Run',
+          'connective');
+end;
+
 { Optional user-data wipe on uninstall. Default: preserved. Silent
   uninstalls never delete (automation owns the decision) — the prompt
   only appears in interactive uninstalls. (WizardIsTaskSelected must
@@ -301,6 +321,7 @@ var
 begin
   if CurUninstallStep = usPostUninstall then
   begin
+    DeleteAutostartRunValues();
     RemoveData := False;
     if not WizardSilent then
       RemoveData := (MsgBox('Also remove your Connective user data?' + #13#10 +

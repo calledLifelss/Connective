@@ -183,6 +183,13 @@ touch --no-create %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
 
 %postun
+# NOTE (bug43): per-user launch-on-login entries
+# (~/.config/autostart/connective.desktop, written by the app's
+# launch_at_startup integration) are NOT removed here — scriptlets
+# cannot enumerate users' homes safely. Users who enabled
+# launch-on-login: turn it off in Settings before uninstalling, or
+# delete ~/.config/autostart/connective.desktop afterwards. The
+# entry is inert once /opt/connective is gone.
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 touch --no-create %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :

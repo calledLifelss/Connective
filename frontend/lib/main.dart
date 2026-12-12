@@ -106,7 +106,10 @@ Future<void> _bootBackend(AppStore store) async {
 }
 
 /// Desktop integration: window behavior and owned-close. Runs only in
-/// the real app, never in widget tests.
+/// the real app, never in widget tests. Each block fails INDEPENDENTLY
+/// and LOUDLY (bug43): previously one catch swallowed everything —
+/// a failed title call skipped setPreventClose (window destroyed on
+/// close, daemon orphaned) and a failed autostart setup was invisible.
 Future<void> _initDesktop(AppStore store) async {
   try {
     await windowManager.ensureInitialized();
@@ -115,10 +118,20 @@ Future<void> _initDesktop(AppStore store) async {
     // fixed dial): 900px wide overflowed its rows. 1180 keeps every
     // panel's designed proportions intact.
     await windowManager.setMinimumSize(const Size(1180, 720));
+  } catch (e) {
+    debugPrint('desktop window setup failed: $e');
+    store.lastError = 'Window setup failed: $e';
+  }
+  try {
     // Own the close gesture so closing the window (X button, Alt+F4 or
     // the taskbar entry's Close) runs the real shutdown path instead of
     // destroying the window and orphaning the daemon.
     await windowManager.setPreventClose(true);
+  } catch (e) {
+    debugPrint('setPreventClose failed: $e');
+    store.lastError = 'Could not own the window close gesture: $e';
+  }
+  try {
     // launch_at_startup writes the Run value verbatim on Windows:
     // the default install root (C:\Program Files\...) contains
     // spaces, so the path must arrive pre-quoted or the entry
@@ -135,9 +148,11 @@ Future<void> _initDesktop(AppStore store) async {
     if (await launchAtStartup.isEnabled()) {
       await launchAtStartup.enable();
     }
-  } catch (_) {
-    // Headless/test environments: desktop integration is optional.
+  } catch (e) {
+    debugPrint('launch-on-login setup failed: $e');
+    store.lastError = 'Launch-on-login registration failed: $e';
   }
+  store.notifyListeners();
 }
 
 /// Whether a window-close gesture should hide to the tray instead of
