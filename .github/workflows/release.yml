@@ -63,6 +63,14 @@ jobs:
           # job. Fail here instead, by name.
           grep -Eq "^Version:[[:space:]]+${RPMVER}$" packaging/connective.spec || \
             { echo "spec Version mismatch for tag $VER (want $RPMVER in packaging/connective.spec)"; exit 1; }
+          # Prerelease identity (bug32): the RPM Release encodes the
+          # suffix (0.beta.1 < final 1) and the versions/ tree is the
+          # FULL tag version, so beta+final never collide on NEVRA
+          # or tree. Verify the templating inputs exist in the spec.
+          grep -Eq "^%global treever" packaging/connective.spec || \
+            { echo "spec missing %global treever (prerelease identity)"; exit 1; }
+          grep -Eq "^Release:" packaging/connective.spec || \
+            { echo "spec missing Release line"; exit 1; }
 
       - name: backend tests
         working-directory: backend
@@ -124,6 +132,16 @@ jobs:
           tar -czf "$HOME/rpmbuild/SOURCES/connective-$RPMVER.tar.gz" \
             -C /tmp/rpmsrc "connective-$RPMVER"
           cp packaging/connective.spec ~/rpmbuild/SPECS/
+          # Template prerelease identity (bug32): Release 0.<suffix>
+          # sorts before the final 1, and the versions/ tree is the
+          # full tag version (beta and final never share a tree).
+          case "$VER" in
+            *-*) REL="0.${VER#*-}" ;;
+            *)   REL="1" ;;
+          esac
+          sed -i "s/^Release:.*/Release:        ${REL}%{?dist}/" ~/rpmbuild/SPECS/connective.spec
+          sed -i "s/^%global treever .*/%global treever ${VER}/" ~/rpmbuild/SPECS/connective.spec
+          grep -E "^Release:|^%global treever" ~/rpmbuild/SPECS/connective.spec
           rpmbuild -bb ~/rpmbuild/SPECS/connective.spec
           ls ~/rpmbuild/RPMS/x86_64/
           # Smoke: the payload must actually contain the app, daemon,

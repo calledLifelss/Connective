@@ -1,5 +1,11 @@
 Name:           connective
 Version:        6.0.5
+# treever is the versions/<treever> directory + the version %post
+# compares against: release.yml templates it (and Release:) per tag
+# so a prerelease (6.0.5-beta.1) gets its OWN tree and NEVRA
+# (Release 0.beta.1 < final 1) instead of colliding with the final
+# 6.0.5 package/tree. Default (direct rpmbuild) = final semantics.
+%global treever %{version}
 Release:        1%{?dist}
 Summary:        Modern desktop VPN client (Flutter + Go + sing-box)
 License:        Apache-2.0 AND GPL-3.0-only
@@ -47,19 +53,19 @@ rm -rf %{buildroot}
 # under versions/<ver>, `current` flipped atomically on update. The
 # top-level names stay as symlinks so /usr/bin/connective and existing
 # launchers keep working across updates.
-install -d %{buildroot}/opt/connective/versions/%{version}
-cp -a bundle/* %{buildroot}/opt/connective/versions/%{version}/
+install -d %{buildroot}/opt/connective/versions/%{treever}
+cp -a bundle/* %{buildroot}/opt/connective/versions/%{treever}/
 # Strip build-tree RPATHs baked into plugin .so files (flutter build
 # artifact); the bundle resolves libs via $ORIGIN-relative layout.
-for so in %{buildroot}/opt/connective/versions/%{version}/lib/*.so; do
+for so in %{buildroot}/opt/connective/versions/%{treever}/lib/*.so; do
   patchelf --remove-rpath "$so" 2>/dev/null || :
 done
-chmod 755 %{buildroot}/opt/connective/versions/%{version}/connective
-chmod 755 %{buildroot}/opt/connective/versions/%{version}/connectived
-chmod 755 %{buildroot}/opt/connective/versions/%{version}/connective-helper
-chmod 755 %{buildroot}/opt/connective/versions/%{version}/connective-updater
-chmod 755 %{buildroot}/opt/connective/versions/%{version}/sing-box
-ln -s versions/%{version} %{buildroot}/opt/connective/current
+chmod 755 %{buildroot}/opt/connective/versions/%{treever}/connective
+chmod 755 %{buildroot}/opt/connective/versions/%{treever}/connectived
+chmod 755 %{buildroot}/opt/connective/versions/%{treever}/connective-helper
+chmod 755 %{buildroot}/opt/connective/versions/%{treever}/connective-updater
+chmod 755 %{buildroot}/opt/connective/versions/%{treever}/sing-box
+ln -s versions/%{treever} %{buildroot}/opt/connective/current
 for b in connective connectived connective-helper connective-updater sing-box; do
   ln -s current/$b %{buildroot}/opt/connective/$b
 done
@@ -99,8 +105,24 @@ install -m 644 packaging/LICENSE.GPLv3 \
 %license %{_licensedir}/%{name}/LICENSE.sing-box
 %license %{_licensedir}/%{name}/LICENSE.GPLv3
 
+# Refuse to replace files under a RUNNING Connective (daemon/core
+# from this install tree): swapping binaries/libraries mid-session
+# corrupts the live tunnel. Disconnect/quit first. Scoped to
+# processes whose exe lives under /opt/connective/versions/ so an
+# unrelated sing-box/connectived elsewhere never blocks the RPM.
+%pre
+for exe in /proc/[0-9]*/exe; do
+  target=$(readlink "$exe" 2>/dev/null || :)
+  case "$target" in
+    /opt/connective/versions/*)
+      echo "connective: refusing to install/upgrade while Connective is running ($target); disconnect and quit first" >&2
+      exit 1
+      ;;
+  esac
+done
+
 # Stash the pre-transaction `current` target: the package ships
-# current -> versions/%{version}, and replacing it during an RPM
+# current -> versions/%{treever}, and replacing it during an RPM
 # upgrade must not silently downgrade an install the in-app
 # updater already advanced to a NEWER tree.
 %pretrans
@@ -109,17 +131,48 @@ if [ -L /opt/connective/current ]; then
 fi
 
 %post
+# vercmp_gt A B: true when A is strictly newer than B, semver-style:
+# numeric core segment-wise, then a bare release outranks any
+# prerelease of the same core, prerelease segments numeric-aware.
+# (GNU sort -V gets this wrong: it sorts 6.0.5-beta.1 AFTER 6.0.5,
+# which made %post restore a beta over a stable final.)
+vercmp_gt() {
+  awk -v A="$1" -v B="$2" 'BEGIN{
+    na = split(A, ap, "-"); nb = split(B, bp, "-");
+    ca = split(ap[1], ac, "."); cb = split(bp[1], bc, ".");
+    n = (ca > cb ? ca : cb);
+    for (i = 1; i <= n; i++) {
+      x = (i <= ca ? ac[i] + 0 : 0); y = (i <= cb ? bc[i] + 0 : 0);
+      if (x != y) exit(x > y ? 0 : 1);
+    }
+    sa = (na > 1 ? ap[2] : ""); sb = (nb > 1 ? bp[2] : "");
+    if (sa == sb) exit 1;
+    if (sa == "") exit 0;
+    if (sb == "") exit 1;
+    pa = split(sa, as, "."); pb = split(sb, bs, ".");
+    m = (pa > pb ? pa : pb);
+    for (i = 1; i <= m; i++) {
+      if (i > pa) exit 1;
+      if (i > pb) exit 0;
+      if (as[i] ~ /^[0-9]+$/ && bs[i] ~ /^[0-9]+$/) {
+        if (as[i] + 0 != bs[i] + 0) exit(as[i] + 0 > bs[i] + 0 ? 0 : 1);
+      } else if (as[i] != bs[i]) {
+        exit(as[i] > bs[i] ? 0 : 1);
+      }
+    }
+    exit 1;
+  }'
+}
 # Restore an updater-advanced newer tree the package install just
 # shadowed (only when it is genuinely newer than the packaged
-# version and its tree still exists).
+# tree version and its tree still exists).
 if [ -f /opt/connective/.prev-current ]; then
   prev=$(cat /opt/connective/.prev-current 2>/dev/null)
   rm -f /opt/connective/.prev-current
   case "$prev" in
     versions/*)
       prevver=${prev#versions/}
-      newest=$(printf '%s\n%s\n' "%{version}" "$prevver" | sort -V | tail -1)
-      if [ "$newest" = "$prevver" ] && [ "$prevver" != "%{version}" ] && [ -d "/opt/connective/$prev" ]; then
+      if vercmp_gt "$prevver" "%{treever}" && [ -d "/opt/connective/$prev" ]; then
         ln -sfn "$prev" /opt/connective/current
       fi
       ;;
