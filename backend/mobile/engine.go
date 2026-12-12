@@ -126,6 +126,12 @@ type Engine struct {
 	sessionDown int64
 	stopHealth  chan struct{}
 	healthGen   atomic.Int64
+	// Test-run generation + cancel: overlapping bulk runs (manual
+	// test racing connect's auto-test) applied results out of
+	// order; a newer run cancels and invalidates the older one.
+	testGen      atomic.Int64
+	testCancelMu sync.Mutex
+	testCancel   context.CancelFunc
 
 	eventsMu sync.Mutex
 	events   []map[string]any
@@ -1349,6 +1355,7 @@ func (e *Engine) failover() {
 // probes measure the real endpoint instead of looping into the TUN.
 // connMu must be held OR the caller guarantees no concurrent connect.
 func (e *Engine) runTestsLocked(ctx context.Context, ids []string) error {
+	gen := e.testGen.Add(1)
 	e.mu.Lock()
 	var list []*servers.Server
 	if len(ids) == 0 {
@@ -1386,17 +1393,22 @@ func (e *Engine) runTestsLocked(ctx context.Context, ids []string) error {
 		len(list), timeout, conc, protected)
 	t0 := time.Now()
 	ok, fail := 0, 0
-	tctx, cancel := context.WithTimeout(ctx, time.Duration(len(list)/conc+2)*opts.Timeout+10*time.Second)
+	// Deadline honours waves × (retries+1): the old formula ignored
+	// Retries entirely and truncated large lists mid-retry.
+	tctx, cancel := context.WithTimeout(ctx, tester.BulkTimeout(len(list), opts))
 	defer cancel()
 	for r := range tester.RunBulk(tctx, list, opts, testFn) {
+		if gen != e.testGen.Load() {
+			continue // superseded by a newer run; drain only
+		}
 		e.mu.Lock()
 		for _, s := range e.serverList {
 			if s.ID == r.ServerID {
-				if errors.Is(r.Err, errProtectUnavailable) {
-					// Never reached the network: inconclusive, do
-					// not mark the server unhealthy or record a
-					// history sample for a socket-layer refusal.
-					e.log.Warn("mobile: test %s inconclusive (protect unavailable), keeping prior health", serverSummary(s))
+				if errors.Is(r.Err, errProtectUnavailable) || errors.Is(r.Err, tester.ErrUnsupportedProtocol) {
+					// Never reached the network / not TCP-testable:
+					// inconclusive, do not mark the server unhealthy
+					// or record a history sample for it.
+					e.log.Warn("mobile: test %s inconclusive (%v), keeping prior health", serverSummary(s), r.Err)
 					break
 				}
 				tester.Outcome(s, r)
@@ -1443,6 +1455,10 @@ var errProtectUnavailable = errors.New("mobile: socket protect unavailable")
 // not the tunnel loop.
 func (e *Engine) protectedTCPTestFunc(opts tester.Options) func(context.Context, *servers.Server) tester.Result {
 	return func(ctx context.Context, s *servers.Server) tester.Result {
+		if tester.UDPOnlyProtocol(s) {
+			return tester.Result{ServerID: s.ID, LatencyMs: -1,
+				Err: fmt.Errorf("%w: %s", tester.ErrUnsupportedProtocol, s.Protocol), At: time.Now()}
+		}
 		var err error
 		var latency int64 = -1
 		retries := opts.Retries
@@ -1490,8 +1506,18 @@ func (e *Engine) testServers(ids []string) (string, error) {
 	if busy(e.machine.State()) && !e.machine.Connected() {
 		return "", fmt.Errorf("mobile: busy: %s", e.machine.State())
 	}
+	// Cancel any in-flight bulk run: the new run's generation
+	// invalidates its remaining results.
+	ctx, cancel := context.WithCancel(context.Background())
+	e.testCancelMu.Lock()
+	if e.testCancel != nil {
+		e.testCancel()
+	}
+	e.testCancel = cancel
+	e.testCancelMu.Unlock()
 	go func() {
-		_ = e.runTestsLocked(context.Background(), ids)
+		defer cancel()
+		_ = e.runTestsLocked(ctx, ids)
 	}()
 	return `{"ok":true}`, nil
 }

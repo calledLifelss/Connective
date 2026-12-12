@@ -81,6 +81,13 @@ type Daemon struct {
 	appliedTun  bool
 
 	connMu sync.Mutex
+	// Test-run generation: overlapping bulk tests (manual hTestServer
+	// goroutines racing quickTest in the connect path) used to apply
+	// results out of order — a slower stale run overwrote fresher
+	// Outcome/health. beginTestRun cancels + invalidates the old run.
+	testRunMu  sync.Mutex
+	testGen    int
+	testCancel context.CancelFunc
 	// sysproxyMgr applies the OS system proxy in proxy-only mode
 	// (TUN off); nil in tests that do not exercise it.
 	sysproxyMgr sysproxy.Manager
@@ -102,9 +109,9 @@ type Daemon struct {
 	// (a health tick may itself trigger the recovery that stops them;
 	// waiting would self-deadlock). Stale loops observe a closed stop
 	// channel or a superseded generation and exit quietly.
-	monMu       sync.Mutex
-	mons        *monSet
-	monGen      int
+	monMu  sync.Mutex
+	mons   *monSet
+	monGen int
 	// statsMu guards sessionUp/sessionDown + the baseline-pending
 	// flag: bringUp (connMu) writes the baseline while the 1s stats
 	// loop and stats.get handler read it concurrently.
@@ -112,10 +119,10 @@ type Daemon struct {
 	sessionUp            int64
 	sessionDown          int64
 	statsBaselinePending bool
-	connectAt   time.Time
-	failCount   int
-	flapCount   int
-	resolvHash  string
+	connectAt            time.Time
+	failCount            int
+	flapCount            int
+	resolvHash           string
 	// lastRecovery gates network-change reconnects (cooldown).
 	lastRecovery time.Time
 	// lastTargets preserves group-config ordering so failover can map a
@@ -2145,16 +2152,48 @@ func (d *Daemon) reviveCheck() bool {
 	return false
 }
 
+// beginTestRun starts a new test generation, cancelling and
+// invalidating any in-flight bulk run.
+func (d *Daemon) beginTestRun() (int, context.Context, context.CancelFunc) {
+	d.testRunMu.Lock()
+	defer d.testRunMu.Unlock()
+	if d.testCancel != nil {
+		d.testCancel()
+	}
+	d.testGen++
+	ctx, cancel := context.WithCancel(context.Background())
+	d.testCancel = cancel
+	return d.testGen, ctx, cancel
+}
+
+func (d *Daemon) testRunCurrent(gen int) bool {
+	d.testRunMu.Lock()
+	defer d.testRunMu.Unlock()
+	return gen == d.testGen
+}
+
 // quickTest runs one fast TCP round over candidates so reconnect and
 // failover decide on fresh data, not stale records.
 func (d *Daemon) quickTest(list []*servers.Server) {
 	if len(list) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	gen, ctx0, cancel0 := d.beginTestRun()
+	defer cancel0()
 	opts := tester.Options{Timeout: 3 * time.Second, Concurrency: 5, Retries: 0}
+	// Deadline honours the candidate count (the old fixed 15s silently
+	// truncated lists past ~25 servers) but stays connect-path
+	// bounded: quickTest runs synchronously inside connect.
+	budget := tester.BulkTimeout(len(list), opts)
+	if budget > 30*time.Second {
+		budget = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx0, budget)
+	defer cancel()
 	for r := range tester.RunBulk(ctx, list, opts, tester.TCPTestFunc(opts)) {
+		if !d.testRunCurrent(gen) {
+			break
+		}
 		d.mu.Lock()
 		for _, s := range d.serverList {
 			if s.ID == r.ServerID {
@@ -3292,9 +3331,14 @@ func (d *Daemon) testServers(ids []string) {
 	d.mu.Unlock()
 
 	opts := tester.Options{Timeout: timeout, Concurrency: concurrency, Retries: 1}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	gen, ctx0, cancel0 := d.beginTestRun()
+	defer cancel0()
+	ctx, cancel := context.WithTimeout(ctx0, tester.BulkTimeout(len(targets), opts))
 	defer cancel()
 	for r := range tester.RunBulk(ctx, targets, opts, tester.TCPTestFunc(opts)) {
+		if !d.testRunCurrent(gen) {
+			return // superseded by a newer run; its results win
+		}
 		d.mu.Lock()
 		for _, s := range d.serverList {
 			if s.ID == r.ServerID {

@@ -15,6 +15,8 @@ package tester
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"sync"
@@ -22,6 +24,45 @@ import (
 
 	"connective/backend/internal/servers"
 )
+
+// ErrUnsupportedProtocol marks a result that TCPing cannot judge:
+// UDP-only protocols (WireGuard, Hysteria2, TUIC) have no TCP
+// handshake to time — dialing them always "failed" and marked
+// perfectly good servers unhealthy. Such results are INCONCLUSIVE:
+// Outcome leaves health/latency untouched (the core's urltest at
+// connect time is the real proof for these).
+var ErrUnsupportedProtocol = errors.New("tester: protocol not testable via TCP")
+
+// UDPOnlyProtocol reports whether s speaks a UDP-only protocol.
+func UDPOnlyProtocol(s *servers.Server) bool {
+	switch s.Protocol {
+	case servers.ProtocolWireGuard, servers.ProtocolHysteria2, servers.ProtocolTUIC:
+		return true
+	}
+	return false
+}
+
+// BulkTimeout computes a context deadline that actually covers a
+// bulk run: ceil(n/concurrency) waves × (retries+1) attempts ×
+// per-attempt timeout, plus slack. Callers previously used fixed
+// deadlines (15s desktop quickTest, a retries-blind formula on
+// mobile) that silently truncated large lists mid-retry.
+func BulkTimeout(n int, opts Options) time.Duration {
+	if opts.Timeout <= 0 {
+		opts.Timeout = Defaults().Timeout
+	}
+	if opts.Concurrency <= 0 {
+		opts.Concurrency = Defaults().Concurrency
+	}
+	if opts.Retries < 0 {
+		opts.Retries = 0
+	}
+	if n < 1 {
+		n = 1
+	}
+	waves := (n + opts.Concurrency - 1) / opts.Concurrency
+	return time.Duration(waves*(opts.Retries+1))*opts.Timeout + 2*opts.Timeout + 5*time.Second
+}
 
 // Result is one finished test.
 type Result struct {
@@ -61,6 +102,11 @@ func TCPing(ctx context.Context, address string, port int, timeout time.Duration
 // Outcome applies a Result to its server record.
 func Outcome(s *servers.Server, r Result) {
 	s.LastTest = r.At
+	if errors.Is(r.Err, ErrUnsupportedProtocol) {
+		// Inconclusive by construction (UDP-only protocol): keep
+		// prior health/latency instead of condemning the server.
+		return
+	}
 	if r.Err != nil || r.LatencyMs < 0 {
 		// LatencyMs < 0 with a nil error is the "never actually
 		// tested" shape (e.g. a negative-Retries zero-attempt run):
@@ -115,6 +161,10 @@ func RunBulk(ctx context.Context, list []*servers.Server, opts Options, test fun
 // TCPTestFunc adapts TCPing to RunBulk's test signature with retries.
 func TCPTestFunc(opts Options) func(context.Context, *servers.Server) Result {
 	return func(ctx context.Context, s *servers.Server) Result {
+		if UDPOnlyProtocol(s) {
+			return Result{ServerID: s.ID, LatencyMs: -1,
+				Err: fmt.Errorf("%w: %s", ErrUnsupportedProtocol, s.Protocol), At: time.Now()}
+		}
 		var err error
 		var latency int64 = -1
 		// Negative Retries would run ZERO attempts and return a
