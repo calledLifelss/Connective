@@ -32,6 +32,7 @@ import connective.libbox.SystemProxyStatus
 import connective.libbox.TunOptions
 import connective.libbox.WIFIState
 import java.net.NetworkInterface
+import java.util.concurrent.Executors
 
 /**
  * Real Android VpnService owning the VPN session.
@@ -143,8 +144,29 @@ class ConnectiveVpnService :
 
     private lateinit var networkMonitor: NetworkMonitor
     private lateinit var localDNS: AndroidLocalDNS
+
+    // Cross-thread service state (main lifecycle thread, Go engine
+    // goroutines via gomobile, libbox TUN thread, Kotlin pollers):
+    // commandServer/tunFd are published volatile and mutated under
+    // tunLock; stats sampling under statsLock; stopCore serialized
+    // by stopLock. Plain vars here previously raced (double-close,
+    // lost fd assignment, torn stats reads).
+    @Volatile
     private var commandServer: CommandServer? = null
+
+    @Volatile
     private var tunFd: ParcelFileDescriptor? = null
+
+    private val tunLock = Any()
+    private val statsLock = Any()
+    private val stopLock = Any()
+
+    // Revoke handling must never block the main thread (onRevoke is
+    // a main-thread lifecycle callback; the Go stop path blocks on
+    // connMu + JNI closeService). Daemon thread, single-flight queue.
+    private val bgExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "vpn-revoke").apply { isDaemon = true }
+    }
 
     @Volatile
     private var myInterfaceName: String? = null
@@ -242,16 +264,23 @@ class ConnectiveVpnService :
         clearReadyFor(this)
         DebugLog.e("Kotlin", "VPN REVOKED by system (unexpected failure, not user action)")
         Log.w(TAG, "VPN revoked by system")
-        try {
-            EngineHolder.peek()?.onVpnRevoked()
-            DebugLog.i("Kotlin", "engine OnVpnRevoked notified")
-        } catch (e: Exception) {
-            DebugLog.e("Kotlin", "engine OnVpnRevoked FAILED err=${e.message}", e)
-            Log.w(TAG, "onVpnRevoked: ${e.message}")
-        }
+        // Event first (cheap, main thread), then ALL blocking work
+        // (Go connMu + StopCore JNI) on the background executor:
+        // previously onRevoke blocked the main thread for the whole
+        // engine stop and then stopped the core a SECOND time via
+        // stopVpn — freeze/ANR risk on every revoke.
         EngineHolder.emit("event.vpnRevoked", mapOf("reason" to "revoked"))
-        stopVpn("revoked")
-        stopSelf()
+        bgExecutor.execute {
+            try {
+                EngineHolder.peek()?.onVpnRevoked()
+                DebugLog.i("Kotlin", "engine OnVpnRevoked notified")
+            } catch (e: Exception) {
+                DebugLog.e("Kotlin", "engine OnVpnRevoked FAILED err=${e.message}", e)
+                Log.w(TAG, "onVpnRevoked: ${e.message}")
+            }
+            stopVpn("revoked")
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
@@ -271,6 +300,7 @@ class ConnectiveVpnService :
             DebugLog.e("Kotlin", "CommandServer.close FAILED err=${e.message}", e)
         }
         commandServer = null
+        bgExecutor.shutdown()
         if (instance === this) instance = null
         DebugLog.flush()
         super.onDestroy()
@@ -286,7 +316,9 @@ class ConnectiveVpnService :
         DebugLog.i("Kotlin", "startCore begin configBytes=${configJSON.length} summary=[${configSummary(configJSON)}]")
         goForeground("Connective VPN is starting…")
         activeConfig = configJSON
-        lastUpTotal = 0; lastDownTotal = 0; lastStatsAt = 0
+        synchronized(statsLock) {
+            lastUpTotal = 0; lastDownTotal = 0; lastStatsAt = 0
+        }
         val override = OverrideOptions()
         // Append-only semantics upstream (daemon appends OverrideOptions
         // to the tun inbound lists): in include mode our own package
@@ -339,24 +371,28 @@ class ConnectiveVpnService :
     }
 
     fun stopCore() {
-        DebugLog.i("Kotlin", "stopCore begin")
-        activeConfig = null
-        var failure: Exception? = null
-        try {
-            commandServer?.closeService()
-            DebugLog.i("Kotlin", "libbox closeService ok")
-        } catch (e: Exception) {
-            DebugLog.e("Kotlin", "closeService FAILED err=${e.message}", e)
-            Log.w(TAG, "closeService: ${e.message}")
-            failure = e
+        // Serialized: Go disconnect, revoke-bg and lifecycle stops
+        // can arrive concurrently; closeService twice raced before.
+        synchronized(stopLock) {
+            DebugLog.i("Kotlin", "stopCore begin")
+            activeConfig = null
+            var failure: Exception? = null
+            try {
+                commandServer?.closeService()
+                DebugLog.i("Kotlin", "libbox closeService ok")
+            } catch (e: Exception) {
+                DebugLog.e("Kotlin", "closeService FAILED err=${e.message}", e)
+                Log.w(TAG, "closeService: ${e.message}")
+                failure = e
+            }
+            closeTun()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            DebugLog.i("Kotlin", "stopCore done (TUN closed, foreground removed)")
+            // Surface a failed closeService to the engine caller instead
+            // of reporting a clean stop over a possibly-live core.
+            // Lifecycle callers go through stopVpn below, which catches.
+            failure?.let { throw it }
         }
-        closeTun()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        DebugLog.i("Kotlin", "stopCore done (TUN closed, foreground removed)")
-        // Surface a failed closeService to the engine caller instead
-        // of reporting a clean stop over a possibly-live core.
-        // Lifecycle callers go through stopVpn below, which catches.
-        failure?.let { throw it }
     }
 
     private fun stopVpn(reason: String) {
@@ -398,14 +434,18 @@ class ConnectiveVpnService :
             val now = System.currentTimeMillis()
             var upRate = 0L
             var downRate = 0L
-            if (lastStatsAt > 0 && now > lastStatsAt) {
-                val dt = (now - lastStatsAt) / 1000.0
-                if (dt > 0) {
-                    upRate = ((up - lastUpTotal) / dt).toLong().coerceAtLeast(0)
-                    downRate = ((down - lastDownTotal) / dt).toLong().coerceAtLeast(0)
+            // Rate state is mutated by the health goroutine AND the
+            // UI stats poll concurrently: compute+store atomically.
+            synchronized(statsLock) {
+                if (lastStatsAt > 0 && now > lastStatsAt) {
+                    val dt = (now - lastStatsAt) / 1000.0
+                    if (dt > 0) {
+                        upRate = ((up - lastUpTotal) / dt).toLong().coerceAtLeast(0)
+                        downRate = ((down - lastDownTotal) / dt).toLong().coerceAtLeast(0)
+                    }
                 }
+                lastUpTotal = up; lastDownTotal = down; lastStatsAt = now
             }
-            lastUpTotal = up; lastDownTotal = down; lastStatsAt = now
             return org.json.JSONObject()
                 .put("up", upRate).put("down", downRate)
                 .put("upTotal", up).put("downTotal", down)
@@ -503,14 +543,16 @@ class ConnectiveVpnService :
     }
 
     private fun closeTun() {
-        if (tunFd == null) return
-        DebugLog.i("Kotlin", "TUN fd closing")
-        try {
-            tunFd?.close()
-        } catch (e: Exception) {
-            DebugLog.w("Kotlin", "TUN fd close FAILED err=${e.message}")
+        synchronized(tunLock) {
+            val fd = tunFd ?: return
+            DebugLog.i("Kotlin", "TUN fd closing")
+            try {
+                fd.close()
+            } catch (e: Exception) {
+                DebugLog.w("Kotlin", "TUN fd close FAILED err=${e.message}")
+            }
+            tunFd = null
         }
-        tunFd = null
     }
 
     // --- libbox PlatformInterface ---
@@ -836,8 +878,10 @@ class ConnectiveVpnService :
             DebugLog.e("Kotlin", "openTun establish() returned null (not prepared or revoked)")
             error("android: the application is not prepared or is revoked")
         }
-        closeTun()
-        tunFd = pfd
+        synchronized(tunLock) {
+            tunFd?.close()
+            tunFd = pfd
+        }
         DebugLog.i("Kotlin", "openTun establish() SUCCEEDED fd=${pfd.fd} in ${System.currentTimeMillis() - t0}ms (fd handed to libbox)")
         return pfd.fd
     }
