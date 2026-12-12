@@ -56,3 +56,19 @@
       switch vs a real VPN, `dnf install → replace → remove`, and the
       manual desktop pass — still deferred: the operator's live
       session must not be disrupted
+
+## 2026-12-12 — v6.0.5 hardening pass (50-bug audit)
+
+- [x] Backend `go test ./...` + `go vet ./...` (+ `GOOS=windows`
+      vet) and frontend `flutter analyze` + targeted widget/store
+      tests green per fix group; see commit history on `main`
+- [x] Generated configs for all DNS/routing combinations validated
+      with `sing-box check` against the pinned core binary
+- [x] Docs brought current: README install line + roadmap,
+      `docs/RELEASE_NOTES_v6.0.5.md`, release table row
+- [ ] Golden PNGs regenerate ONLY in the pinned CI environment
+      (ubuntu-24.04 + versions.env Flutter) — dev-host
+      rasterizers differ; do not bake local pixels
+- [ ] Manual passes still deferred (same list as v6.0 above), plus:
+      Android Kotlin compile/device pass and Windows installer
+      smoke on a real Windows host

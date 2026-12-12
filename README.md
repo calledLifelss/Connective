@@ -65,7 +65,8 @@ sing-box core + connective-helper (privileged TUN/firewall ops)
   persistence, logging, settings, update engine.
 - `frontend/` — Flutter: dashboard home (connect + subscriptions +
   servers on one page), management pages, routing, settings, logs.
-- `packaging/` — Fedora RPM (flat `/opt/connective` layout), icons,
+- `packaging/` — Fedora RPM (versioned `/opt/connective/versions/<ver>`
+  layout with atomic activation), icons,
   desktop entry, license notices.
 - `scripts/` — release automation skeleton (manifest/sign/delta/verify).
 
@@ -89,7 +90,7 @@ Key docs: `docs/ARCHITECTURE.md`, `docs/IPC_CONTRACT.md`,
 and install:
 
 ```bash
-sudo rpm -Uvh connective-0.4.0-*.fc44.x86_64.rpm
+sudo rpm -Uvh connective-6.0.5-*.fc44.x86_64.rpm
 ```
 
 Launch **Connective** from the application menu. The UI never runs as
@@ -164,9 +165,11 @@ A failed or forged update can never replace the working installation.
 
 ## Roadmap
 
-- Versioned `/opt` layout migration for the RPM (updater-ready).
-- Windows release.
-- CI-built release artifacts on every release tag.
+- Signed Android release builds published with each release
+  (today: prototype APK built locally only, see
+  `docs/ANDROID_PROTOTYPE.md`).
+- Complete the localization rollout: en/fa infrastructure and core
+  strings are in place; per-screen string extraction continues.
 
 ## License
 
