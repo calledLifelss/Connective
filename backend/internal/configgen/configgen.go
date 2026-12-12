@@ -130,7 +130,7 @@ func Generate(s *servers.Server, opts Options) ([]byte, error) {
 	}
 	cfg := baseConfig(opts)
 	cfg["outbounds"] = append([]any{outbound}, systemOutbounds()...)
-	cfg["route"] = routeConfig(opts.Mode, "proxy", opts.SplitMode, opts.SplitApps, opts.RuleSetDir)
+	cfg["route"] = routeConfig(opts.Mode, "proxy", opts.SplitMode, opts.SplitApps, opts.RuleSetDir, opts.DNSMode)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -201,7 +201,7 @@ func GenerateGroup(list []*servers.Server, defaultTag string, opts Options) ([]b
 	outbounds = append(outbounds, systemOutbounds()...)
 	cfg := baseConfig(opts)
 	cfg["outbounds"] = outbounds
-	cfg["route"] = routeConfig(opts.Mode, ProxyTag, opts.SplitMode, opts.SplitApps, opts.RuleSetDir)
+	cfg["route"] = routeConfig(opts.Mode, ProxyTag, opts.SplitMode, opts.SplitApps, opts.RuleSetDir, opts.DNSMode)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -424,32 +424,74 @@ func dnsConfigFor(routeMode Mode, dnsMode string) map[string]any {
 //     router IP here; the OS resolver already points at the router
 //     on a normal LAN, and a hardcoded 192.168.1.1 would be wrong on
 //     any other network.
+// evaluatedPairRules renders one corroborated primary/backup DNS
+// failover (sing-box evaluate/respond, verified against 1.14.1):
+//
+//  1. evaluate the primary (bounded timeout);
+//  2. respond with it ONLY on NOERROR carrying at least one address
+//     (ip_accept_any) — an empty NOERROR is the classic poison/NODATA
+//     spoof and must not win over the backup;
+//  3. otherwise evaluate the backup and respond with ITS NOERROR
+//     (including a legitimately empty NODATA both sides agree on);
+//  4. NXDOMAIN is answered only from the backup (step 3 also covers
+//     a spoofed primary NXDOMAIN: the backup's real answer wins).
+//
+// Anything else (timeout/SERVFAIL/REFUSED from both) falls off the
+// end to the section `final`. cond (e.g. a rule_set gate) is merged
+// into both evaluate rules so gated pairs never fire out of class.
+func evaluatedPairRules(cond map[string]any, primary, backup, ptag, btag string) []any {
+	ev := func(server, tag string) map[string]any {
+		m := map[string]any{}
+		for k, v := range cond {
+			m[k] = v
+		}
+		m["action"] = "evaluate"
+		m["server"] = server
+		m["tag"] = tag
+		m["timeout"] = "3s"
+		return m
+	}
+	return []any{
+		ev(primary, ptag),
+		map[string]any{"match_response": ptag, "response_rcode": "NOERROR", "ip_accept_any": true, "action": "respond"},
+		ev(backup, btag),
+		map[string]any{"match_response": btag, "response_rcode": "NOERROR", "action": "respond"},
+		map[string]any{"match_response": btag, "response_rcode": "NXDOMAIN", "action": "respond"},
+	}
+}
+
+// bootstrapServer is the pinned bootstrap resolver: DoH hostnames and
+// outbound server names resolve through it (route.default_domain_resolver),
+// never through the ambient system/local resolver, whose answers may
+// be poisoned, captive, or pointed into the tunnel itself. It is a
+// plain direct UDP resolver by design — it only ever resolves
+// infrastructure names (DoH providers, proxy endpoints), and only
+// pre-/out-of-tunnel; user lookups go through the detoured DoH pair.
+func bootstrapServer() map[string]any {
+	return map[string]any{"tag": "bootstrap-dns", "type": "udp", "server": "1.1.1.1"}
+}
+
 func dnsConfigIran() map[string]any {
+	irCond := map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}}
+	rules := []any{
+		map[string]any{"clash_mode": "direct", "server": "local-dns"},
+	}
+	rules = append(rules, evaluatedPairRules(irCond, "iran-dns", "iran-dns-2", "iran-primary", "iran-backup")...)
+	rules = append(rules, evaluatedPairRules(nil, "remote-dns", "remote-dns-2", "remote-primary", "remote-backup")...)
 	return map[string]any{
 		"servers": []any{
 			map[string]any{"tag": "iran-dns", "type": "udp", "server": "178.22.122.100"},
 			map[string]any{"tag": "iran-dns-2", "type": "udp", "server": "185.51.200.2"},
-			map[string]any{"tag": "remote-dns", "type": "https", "server": "cloudflare-dns.com", "path": "/dns-query", "detour": ProxyTag},
-			map[string]any{"tag": "remote-dns-2", "type": "https", "server": "dns.google", "path": "/dns-query", "detour": ProxyTag},
+			map[string]any{"tag": "remote-dns", "type": "https", "server": "cloudflare-dns.com", "path": "/dns-query", "detour": ProxyTag, "domain_resolver": "bootstrap-dns"},
+			map[string]any{"tag": "remote-dns-2", "type": "https", "server": "dns.google", "path": "/dns-query", "detour": ProxyTag, "domain_resolver": "bootstrap-dns"},
+			bootstrapServer(),
 			map[string]any{"tag": "local-dns", "type": "local"},
 		},
-		// Real failover, not just extra server entries: sing-box
-		// picks one server per query, so a listed-but-unreferenced
-		// backup never answers. Each primary is queried with
-		// `evaluate` (bounded timeout); a usable answer is returned
-		// by `respond`, and a timeout/SERVFAIL/REFUSED falls through
-		// to the backup resolver for the same query class. Never
-		// fall back to local-dns here — that would leak lookups.
-		"rules": []any{
-			map[string]any{"clash_mode": "direct", "server": "local-dns"},
-			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "action": "evaluate", "server": "iran-dns", "tag": "iran-primary", "timeout": "3s"},
-			map[string]any{"match_response": "iran-primary", "response_rcode": "NOERROR", "action": "respond"},
-			map[string]any{"match_response": "iran-primary", "response_rcode": "NXDOMAIN", "action": "respond"},
-			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "server": "iran-dns-2"},
-			map[string]any{"action": "evaluate", "server": "remote-dns", "tag": "remote-primary", "timeout": "3s"},
-			map[string]any{"match_response": "remote-primary", "response_rcode": "NOERROR", "action": "respond"},
-			map[string]any{"match_response": "remote-primary", "response_rcode": "NXDOMAIN", "action": "respond"},
-		},
+		// Corroborated failover (see evaluatedPairRules): primary
+		// answers are trusted only with addresses attached, NXDOMAIN
+		// only when the backup agrees, and neither pair ever falls
+		// back to local-dns — that would leak lookups.
+		"rules":   rules,
 		"final":   "remote-dns-2",
 		"timeout": "5s",
 	}
@@ -477,8 +519,9 @@ func dnsConfig(mode string) map[string]any {
 	}
 	return map[string]any{
 		"servers": []any{
-			map[string]any{"tag": "proxy-dns", "type": "https", "server": "cloudflare-dns.com", "path": "/dns-query", "detour": "proxy"},
-			map[string]any{"tag": "proxy-dns-2", "type": "https", "server": "dns.google", "path": "/dns-query", "detour": "proxy"},
+			map[string]any{"tag": "proxy-dns", "type": "https", "server": "cloudflare-dns.com", "path": "/dns-query", "detour": "proxy", "domain_resolver": "bootstrap-dns"},
+			map[string]any{"tag": "proxy-dns-2", "type": "https", "server": "dns.google", "path": "/dns-query", "detour": "proxy", "domain_resolver": "bootstrap-dns"},
+			bootstrapServer(),
 			// No detour on local-dns: sing-box 1.14 rejects a detour
 			// to a direct outbound ("detour to an empty direct
 			// outbound makes no sense"), which broke EVERY hostname
@@ -488,17 +531,14 @@ func dnsConfig(mode string) map[string]any {
 			// resolver directly.
 			map[string]any{"tag": "local-dns", "type": "local"},
 		},
-		// Same evaluate/respond failover as the Iran profile: the
-		// primary answer is used when it arrives usable within the
-		// timeout; otherwise the query falls through to the second
-		// provider as `final`. Both detour via the proxy, so the
-		// backup cannot leak to the LAN/carrier resolver.
-		"rules": []any{
+		// Same corroborated evaluate/respond failover as the Iran
+		// profile (see evaluatedPairRules): empty/spoofed primary
+		// answers never win, NXDOMAIN needs backup agreement. Both
+		// detour via the proxy, so the backup cannot leak to the
+		// LAN/carrier resolver.
+		"rules": append([]any{
 			map[string]any{"clash_mode": "direct", "server": "local-dns"},
-			map[string]any{"action": "evaluate", "server": "proxy-dns", "tag": "proxy-primary", "timeout": "3s"},
-			map[string]any{"match_response": "proxy-primary", "response_rcode": "NOERROR", "action": "respond"},
-			map[string]any{"match_response": "proxy-primary", "response_rcode": "NXDOMAIN", "action": "respond"},
-		},
+		}, evaluatedPairRules(nil, "proxy-dns", "proxy-dns-2", "proxy-primary", "proxy-backup")...),
 		"final":   "proxy-dns-2",
 		"timeout": "5s",
 	}
@@ -532,7 +572,19 @@ func iranRuleSets(proxyTag string, ruleSetDir string) []any {
 	return out
 }
 
-func routeConfig(mode Mode, final string, splitMode string, splitApps []string, ruleSetDir string) map[string]any {
+// defaultDomainResolver names the bootstrap resolver for
+// infrastructure-name resolution (proxy endpoints, DoH hostnames):
+// the pinned bootstrap-dns in every mode except explicit system DNS,
+// where the OS resolver (local-dns) is precisely what the user asked
+// for — and the only DNS server that mode renders.
+func defaultDomainResolver(dnsMode string) string {
+	if dnsMode == "system" {
+		return "local-dns"
+	}
+	return "bootstrap-dns"
+}
+
+func routeConfig(mode Mode, final string, splitMode string, splitApps []string, ruleSetDir string, dnsMode string) map[string]any {
 	apps := cleanSplitApps(splitApps)
 	rules := []any{}
 	// The proxy outbound tag, kept before split-"only" flips final to
@@ -628,7 +680,7 @@ func routeConfig(mode Mode, final string, splitMode string, splitApps []string, 
 		"rules":                   rules,
 		"final":                   final,
 		"auto_detect_interface":   true,
-		"default_domain_resolver": "local-dns",
+		"default_domain_resolver": defaultDomainResolver(dnsMode),
 	}
 	if mode == ModeIranDirect {
 		route["rule_set"] = iranRuleSets(proxyTag, ruleSetDir)

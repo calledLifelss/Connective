@@ -131,7 +131,7 @@ func GenerateAndroid(s *servers.Server, opts AndroidOptions) ([]byte, error) {
 	applyServerPin(outbound, opts, s)
 	cfg := androidBase(opts)
 	cfg["outbounds"] = append([]any{outbound}, systemOutbounds()...)
-	cfg["route"] = androidRouteConfig(opts.Mode, "proxy", opts.RuleSetDir)
+	cfg["route"] = androidRouteConfig(opts.Mode, "proxy", opts.RuleSetDir, opts.DNSMode)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -185,7 +185,7 @@ func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts Android
 	outbounds = append(outbounds, systemOutbounds()...)
 	cfg := androidBase(opts)
 	cfg["outbounds"] = outbounds
-	cfg["route"] = androidRouteConfig(opts.Mode, ProxyTag, opts.RuleSetDir)
+	cfg["route"] = androidRouteConfig(opts.Mode, ProxyTag, opts.RuleSetDir, opts.DNSMode)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -336,7 +336,7 @@ func cleanAndroidPackages(in []string) []string {
 // desktop posture. Iran Direct adds the geoip-ir/geosite-ir direct
 // rules after the DNS hijack (destination-based, so per-app VPN
 // membership above still decides who enters the TUN at all).
-func androidRouteConfig(mode Mode, final string, ruleSetDir string) map[string]any {
+func androidRouteConfig(mode Mode, final string, ruleSetDir string, dnsMode string) map[string]any {
 	rules := []any{
 		map[string]any{"action": "sniff"},
 		map[string]any{"protocol": "dns", "action": "hijack-dns"},
@@ -364,7 +364,7 @@ func androidRouteConfig(mode Mode, final string, ruleSetDir string) map[string]a
 		"rules":                   rules,
 		"final":                   final,
 		"auto_detect_interface":   true,
-		"default_domain_resolver": "local-dns",
+		"default_domain_resolver": defaultDomainResolver(dnsMode),
 	}
 	if mode == ModeIranDirect {
 		route["rule_set"] = iranRuleSets(final, ruleSetDir)
