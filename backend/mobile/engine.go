@@ -531,20 +531,58 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	}
 
 	e.mu.Lock()
-	target := e.resolveTargetLocked()
 	auto := e.sel.Auto
+	var candidates []*servers.Server
+	if auto {
+		for _, r := range selector.Rank(e.serverList, e.histories, e.activeID, selector.Defaults()) {
+			candidates = append(candidates, r.Server)
+		}
+	} else if t := e.resolveTargetLocked(); t != nil {
+		candidates = []*servers.Server{t}
+	}
 	e.mu.Unlock()
-	if target == nil {
+	if len(candidates) == 0 {
 		err := fmt.Errorf("mobile: no servers available")
 		_ = e.machine.Transition(connection.StError, "no servers available")
 		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("select-target", err, false))
 		return "", err
 	}
-	if auto {
-		e.log.Info("mobile: AUTO selected %s", serverSummary(target))
-	} else {
-		e.log.Info("mobile: manual target %s", serverSummary(target))
+	// AUTO tries more than the top-ranked server (desktop parity):
+	// attempt 0 lets the core-native urltest group pick (selector
+	// default proxy-auto), later attempts pin ranked candidates
+	// deterministically. Bounded to 3 attempts so a dead list fails
+	// in bounded time instead of trying every server.
+	attempts := candidates
+	if auto && len(attempts) > 3 {
+		attempts = attempts[:3]
 	}
+	for i, target := range attempts {
+		defID := ""
+		if !auto || i > 0 {
+			defID = target.ID
+		}
+		if _, err := e.tryConnectCandidate(target, defID); err != nil {
+			if !auto || i == len(attempts)-1 {
+				return "", err
+			}
+			e.log.Warn("mobile: AUTO attempt %d (%s) failed, trying next: %v", i, serverSummary(target), err)
+			if terr := e.machine.Transition(connection.StSelecting, "AUTO retry"); terr != nil {
+				return "", err
+			}
+			continue
+		}
+		return e.stateGet(), nil
+	}
+	return "", fmt.Errorf("mobile: no servers available")
+}
+
+// tryConnectCandidate runs one full connect attempt for target:
+// connecting → starting-core → initializing-tun → applying-routing →
+// connected, with defID pinning the AUTO group selector default
+// ("" = core-native urltest). On failure the machine is parked in
+// error (core cleaned up) so the AUTO loop can re-enter selecting.
+func (e *Engine) tryConnectCandidate(target *servers.Server, defID string) (string, error) {
+	e.log.Info("mobile: connect attempt target %s", serverSummary(target))
 	if err := e.machine.Transition(connection.StConnecting, target.DisplayName()); err != nil {
 		e.settleErrorLocked(err.Error())
 		return "", err
@@ -552,7 +590,7 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	e.machine.SetServer(target.ID)
 	e.activeID = target.ID
 
-	cfg, err := e.buildConfig(target)
+	cfg, err := e.buildConfig(target, defID)
 	if err != nil {
 		_ = e.machine.Transition(connection.StError, err.Error())
 		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("configgen", err, false))
@@ -664,9 +702,11 @@ func (e *Engine) resolveTargetLocked() *servers.Server {
 
 // buildConfig renders the sing-box JSON for the tunnel: group config
 // (core-native urltest+selector failover) in AUTO, single config for a
-// pinned manual server. Server endpoints are excluded from VPN routes
+// pinned manual server. defID pins the AUTO selector default to one
+// rendered server; "" leaves the default at proxy-auto (urltest), the
+// core-native AUTO pick. Server endpoints are excluded from VPN routes
 // so the core's own sockets cannot loop into the TUN.
-func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
+func (e *Engine) buildConfig(target *servers.Server, defID string) ([]byte, error) {
 	e.mu.Lock()
 	st := e.settings
 	auto := e.sel.Auto
@@ -717,22 +757,24 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 		}
 		pkgs = norm
 	}
+	urlTestInterval := ""
+	if st.URLTestIntervalMin > 0 {
+		urlTestInterval = fmt.Sprintf("%dm", st.URLTestIntervalMin)
+	}
 	opts := configgen.AndroidOptions{
-		Mode:         mode,
-		LogLevel:     "info",
-		ClashPort:    st.ClashAPIPort,
-		MTU:          st.MTU,
-		ExcludeAddrs: exclude,
-		ServerPins:   pins,
-		DNSMode:      st.DNSMode,
-		RuleSetDir:   ruleSetDir,
-		Split:        configgen.AndroidSplit{Mode: splitModeOrOff(st.SplitMode), Packages: pkgs},
+		Mode:            mode,
+		LogLevel:        "info",
+		ClashPort:       st.ClashAPIPort,
+		MTU:             st.MTU,
+		ExcludeAddrs:    exclude,
+		ServerPins:      pins,
+		DNSMode:         st.DNSMode,
+		RuleSetDir:      ruleSetDir,
+		URLTestURL:      st.ConnectionTestURL,
+		URLTestInterval: urlTestInterval,
+		Split:           configgen.AndroidSplit{Mode: splitModeOrOff(st.SplitMode), Packages: pkgs},
 	}
 	if auto {
-		defID := ""
-		if target != nil {
-			defID = target.ID
-		}
 		return configgen.GenerateAndroidGroup(list, defID, opts)
 	}
 	return configgen.GenerateAndroid(target, opts)
@@ -1111,6 +1153,28 @@ func (e *Engine) verifyTrafficQuick() error {
 	return e.probeRound(8 * time.Second)
 }
 
+// markServerUnhealthy records a server as unhealthy (persisted +
+// broadcast) after a confirmed path failure, so selection never
+// picks it back until a fresh test proves otherwise.
+func (e *Engine) markServerUnhealthy(id string) {
+	if id == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.serverList {
+		if s.ID == id {
+			s.Health = servers.HealthUnhealthy
+			s.LastTest = time.Now()
+			e.saveServers()
+			e.emit("event.health", map[string]any{
+				"serverId": s.ID, "latencyMs": s.LatencyMs, "health": string(s.Health),
+			})
+			return
+		}
+	}
+}
+
 // failover re-ranks with hysteresis and reconnects to a better server
 // when one exists (ShouldSwitch margin); otherwise it retries the
 // incumbent once. All on the shared state machine. Caller must hold
@@ -1123,6 +1187,15 @@ func (e *Engine) failover() {
 	if e.machine.State() != connection.StReconnecting {
 		return
 	}
+	// Rank on FRESH measurements, not stale persisted latencies
+	// (desktop parity): mark the incumbent — whose health probe just
+	// failed repeatedly — unhealthy, then retest the candidate set
+	// (bounded) before ranking. Without this, failover ping-ponged
+	// back to the server that just died on hour-old scores.
+	e.markServerUnhealthy(e.activeID)
+	testCtx, testCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	_ = e.runTestsLocked(testCtx, nil)
+	testCancel()
 	e.mu.Lock()
 	ranked := selector.Rank(e.serverList, e.histories, e.activeID, selector.Defaults())
 	e.mu.Unlock()
@@ -1165,7 +1238,7 @@ func (e *Engine) failover() {
 		return
 	}
 	e.log.Info("mobile: failover target %s", serverSummary(target))
-	cfg, err := e.buildConfig(target)
+	cfg, err := e.buildConfig(target, target.ID)
 	if err != nil {
 		_ = e.machine.Transition(connection.StError, err.Error())
 		e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-config", err, false))

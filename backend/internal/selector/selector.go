@@ -11,6 +11,7 @@ package selector
 import (
 	"math"
 	"sort"
+	"time"
 
 	"connective/backend/internal/servers"
 )
@@ -32,6 +33,11 @@ type Params struct {
 	// UnhealthyCap is the maximum score of a tested server with
 	// HealthUnhealthy: known-bad always ranks below unknown.
 	UnhealthyCap float64
+	// StaleAfter caps a tested server's score at UntestedScore once
+	// its last test is older than this: a latency measured hours ago
+	// (persisted across restarts) must not outrank a fresh unknown,
+	// let alone a fresh measurement. 0 disables the cap.
+	StaleAfter time.Duration
 }
 
 // Defaults returns sane parameters.
@@ -44,6 +50,7 @@ func Defaults() Params {
 		Hysteresis:      0.15,
 		UntestedScore:   35,
 		UnhealthyCap:    15,
+		StaleAfter:      time.Hour,
 	}
 }
 
@@ -69,6 +76,14 @@ func Score(s *servers.Server, samples []int64, incumbent bool, p Params) float64
 		stab := stabilityComponent(samples)
 		total := p.LatencyWeight + p.HealthWeight + p.StabilityWeight
 		score = (p.LatencyWeight*lat + p.HealthWeight*health + p.StabilityWeight*stab) / total
+		if p.StaleAfter > 0 && !s.LastTest.IsZero() && time.Since(s.LastTest) > p.StaleAfter {
+			// Stale measurement: cap at the untested score so it
+			// cannot outrank fresh results on hour-old evidence.
+			// (Persisted servers restored at boot carry old
+			// LastTest values; zero LastTest = unknown age, left
+			// uncapped for legacy records.)
+			score = math.Min(score, p.UntestedScore)
+		}
 	}
 	if incumbent {
 		score *= 1 + p.Hysteresis
