@@ -87,7 +87,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _ => _SplitMode.off,
       };
 
-  int _mtuPreset = 1500;
   String? _splitError;
   String _logFilter = 'ALL';
   bool _logCopied = false;
@@ -108,7 +107,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) store.refreshLogs();
     });
-    _mtuPreset = store.settings.mtu;
     _loadVersionLine();
   }
 
@@ -1020,14 +1018,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _mtuPresetButton(int value) {
-    final active = _mtuPreset == value;
+    // Highlight derives from the STORE (backend-confirmed) value,
+    // never optimistic local state: a rejected/failed save must not
+    // leave the preset claiming the new MTU is active.
+    final active = store.settings.mtu == value;
     return Pressable(
       scale: 0.95,
       onTap: () {
-        setState(() {
-          _mtuPreset = value;
-          _mtuController.text = '$value';
-        });
+        _mtuController.text = '$value';
         store.updateSettings(store.settings.copyWith(mtu: value));
       },
       child: (context, hovered, pressed) => AnimatedContainer(
