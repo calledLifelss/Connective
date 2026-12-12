@@ -218,7 +218,7 @@ begin
     DelTree(DataDir, True, True, True);
 end;
 
-{ The uninstaller runs ELEVATED: {localappdata} can resolve to the
+{ The uninstaller runs ELEVATED: localappdata can resolve to the
   approving admin's profile instead of the app user's, deleting the
   wrong profile's data (or leaving the real data behind). Enumerate
   every loaded user hive's "Local AppData" (absolute paths from
