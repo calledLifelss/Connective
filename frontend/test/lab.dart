@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 
 /// Shared live-backend harness: loopback sing-box servers + real
@@ -84,6 +85,74 @@ class Lab {
     return '$labBin/$dir/$bin';
   }
 
+  // Pinned sing-box artifacts (keep in sync with .github/versions.env).
+  static const _sbVersion = '1.14.1';
+  static const _sbLinuxSha =
+      '12cb2816b52febb356f6a885b740cc8758c3f30b8ae0ca8edba80f0d2d35343f';
+  static const _sbWindowsSha =
+      '5197f16d492d93202dc623622149a6ed040f8eca263128f91d603f2b901baa89';
+
+  /// Self-contain the harness: build connectived from ../backend and
+  /// download+hash-verify sing-box when the lab-bin staging is
+  /// missing, instead of failing every lab test on a clean checkout
+  /// (CI staging steps remain as a fast path — present files win).
+  Future<void> ensureBinaries() async {
+    final hasDaemon = File(daemonBin).existsSync();
+    final hasSingBox = File(singBox).existsSync();
+    if (hasDaemon && hasSingBox) return;
+    await Directory(labBin).create(recursive: true);
+    if (!hasDaemon) {
+      final backend =
+          Directory('${Directory.current.path}/../backend');
+      if (!backend.existsSync()) {
+        throw StateError(
+            'lab: connectived missing and no backend checkout at ${backend.path} — '
+            'stage lab binaries (see .github/workflows/ci.yml) or run from the repo');
+      }
+      final r = await Process.run(
+          'go', ['build', '-o', daemonBin, './cmd/connectived'],
+          workingDirectory: backend.path);
+      if (r.exitCode != 0) {
+        throw StateError('lab: go build connectived failed: ${r.stderr}');
+      }
+    }
+    if (!hasSingBox) {
+      final isWin = Platform.isWindows;
+      final dirName = 'sing-box-$_sbVersion-${isWin ? 'windows' : 'linux'}-amd64';
+      final archive = isWin ? '$dirName.zip' : '$dirName.tar.gz';
+      final url =
+          'https://github.com/SagerNet/sing-box/releases/download/v$_sbVersion/$archive';
+      final archiveFile = File('$labBin/$archive');
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final resp = await req.close();
+        if (resp.statusCode != 200) {
+          throw StateError('lab: sing-box download HTTP ${resp.statusCode}');
+        }
+        final bytes = await resp.fold<List<int>>(
+            <int>[], (acc, chunk) => acc..addAll(chunk));
+        final digest = crypto.sha256.convert(bytes).toString();
+        final want = isWin ? _sbWindowsSha : _sbLinuxSha;
+        if (digest != want) {
+          throw StateError('lab: sing-box sha256 mismatch: $digest != $want');
+        }
+        await archiveFile.writeAsBytes(bytes, flush: true);
+      } finally {
+        client.close();
+      }
+      final dest = Directory('$labBin/$dirName');
+      await dest.create(recursive: true);
+      final r = isWin
+          ? await Process.run('tar', ['-xf', archiveFile.path, '-C', dest.path])
+          : await Process.run(
+              'tar', ['-xzf', archiveFile.path, '-C', dest.path, '--strip-components=1']);
+      if (r.exitCode != 0) {
+        throw StateError('lab: sing-box extract failed: ${r.stderr}');
+      }
+    }
+  }
+
   /// DNS config for the loopback test servers.
   ///
   /// `type: local` resolves through the OS interface DNS, which is empty in
@@ -121,6 +190,7 @@ class Lab {
   /// environment). Update tests use it to point CONNECTIVE_UPDATE_PROVIDER
   /// at fixture dirs and enable CONNECTIVE_UPDATE_TEST_APPLY.
   Future<void> start({Map<String, String>? extraEnv}) async {
+    await ensureBinaries();
     ss1Port = await _freePort();
     ss2Port = await _freePort();
     subPort = await _freePort();
