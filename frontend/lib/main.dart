@@ -878,7 +878,12 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_updates.loadPrefs());
+    // Auto-check on launch (hourly timer covers the rest): the
+    // dashboard banner can only appear if a check actually runs
+    // without the user opening the Updates screen first.
+    unawaited(_updates.loadPrefs().then((_) {
+      if (_updates.autoCheck) _updates.check();
+    }));
     unawaited(_maybeAutoSyncSubs());
     // Hourly background update checks while the process lives (the
     // service itself enforces the auto-check toggle + stale bound).
@@ -1001,6 +1006,7 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
               builder: (_) => DashboardScreen(
                 store: widget.store,
                 bridge: widget.bridge,
+                updateService: _updates,
               ),
               settings: settings,
             );

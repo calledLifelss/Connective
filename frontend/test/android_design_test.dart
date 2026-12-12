@@ -7,6 +7,7 @@ import 'package:connective/android_new/screens/dashboard_screen.dart';
 import 'package:connective/android_new/screens/settings_screen.dart';
 import 'package:connective/android_new/widgets/vpn_robot.dart';
 import 'package:connective/services/android_bridge.dart';
+import 'package:connective/services/android_update_service.dart';
 import 'package:connective/services/backend_client.dart';
 import 'package:connective/services/debug_log_store.dart';
 import 'package:connective/state/app_store.dart';
@@ -74,6 +75,22 @@ class _FakeBridge extends AndroidBridge {
         {'packageName': 'org.mozilla.firefox', 'label': 'Firefox'},
         {'packageName': 'com.google.android.youtube', 'label': 'YouTube'},
       ];
+}
+
+class _FakeUpdateService extends AndroidUpdateService {
+  _FakeUpdateService({required super.bridge});
+  var installCalls = 0;
+
+  void offer(String version) {
+    available = AndroidRelease(
+        version: version, name: version, body: '', htmlUrl: '');
+    notifyListeners();
+  }
+
+  @override
+  Future<void> install() async {
+    installCalls++;
+  }
 }
 
 Server _server(
@@ -255,6 +272,65 @@ void main() {
     expect(fake.methods, contains('connection.connect'));
 
     await _stopTimers(tester);
+    store.dispose();
+  });
+
+  testWidgets('Dashboard dial RING tap connects; store errors toast',
+      (tester) async {
+    final store = _seededStore();
+    final fake = store.client as _FakeClient;
+    store.autoMode = true;
+    store.connectionState = 'disconnected';
+    await tester.pumpWidget(_pageWrap(
+      DashboardScreen(store: store, bridge: _FakeBridge()),
+    ));
+    await _settle(tester);
+
+    // Tap the dial ring well outside the 128px robot: the whole
+    // 176px dial must be tappable, not only the robot in the center.
+    final robotCenter = tester.getCenter(find.byType(VpnRobot));
+    fake.methods.clear();
+    await tester.tapAt(robotCenter + const Offset(0, -80));
+    await _settle(tester);
+    expect(fake.methods, contains('connection.connect'),
+        reason: 'ring tap must drive connect like the robot tap');
+
+    // A store error (e.g. failed connect) must surface visibly as a
+    // toast instead of failing silently.
+    store.lastError = 'boom-toast-visible';
+    store.applyEvent({'type': 'event.servers', 'payload': const []});
+    await tester.pump();
+    expect(find.text('boom-toast-visible'), findsOneWidget);
+
+    await _stopTimers(tester);
+    store.dispose();
+  });
+
+  testWidgets('Dashboard shows update banner with direct Install',
+      (tester) async {
+    final store = _seededStore();
+    final svc = _FakeUpdateService(bridge: _FakeBridge());
+    store.autoMode = true;
+    store.connectionState = 'disconnected';
+    await tester.pumpWidget(_pageWrap(
+      DashboardScreen(store: store, bridge: _FakeBridge(), updateService: svc),
+    ));
+    await _settle(tester);
+    expect(find.textContaining('Update available'), findsNothing);
+
+    // Auto-check found a release: banner appears on the dashboard
+    // itself (not only inside the Updates screen).
+    svc.offer('6.1.0');
+    await tester.pump();
+    expect(find.textContaining('Update available'), findsOneWidget);
+    expect(find.textContaining('6.1.0'), findsWidgets);
+
+    await tester.tap(find.text('Install'));
+    await _settle(tester);
+    expect(svc.installCalls, 1);
+
+    await _stopTimers(tester);
+    svc.dispose();
     store.dispose();
   });
 

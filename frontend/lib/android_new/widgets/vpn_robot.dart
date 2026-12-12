@@ -295,7 +295,11 @@ class _VpnRobotState extends State<VpnRobot>
   @override
   void initState() {
     super.initState();
-    _snap(VpnRobotVisualState.connected);
+    // Start from the widget's actual state: hardcoding "connected"
+    // here made a fresh (disconnected) dashboard render the
+    // connected robot until the first rebuild happened to sync it.
+    _visualState = widget.state;
+    _snap(widget.state);
     _pointerGlobal = widget.pointer.value;
     widget.pointer.addListener(_onPointer);
     _ticker = createTicker(_tick)..start();

@@ -1,6 +1,33 @@
+import 'dart:async';
+
 import 'package:connective/services/android_bridge.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// Consent fake: prepare says "required", requestConsent emits the
+/// verdict on the events stream like the Kotlin side does.
+class _ConsentBridge extends AndroidBridge {
+  _ConsentBridge(this.grant);
+  final bool grant;
+  final _events = StreamController<Map<String, dynamic>>.broadcast();
+  var consentRequested = false;
+
+  @override
+  Stream<Map<String, dynamic>> get events => _events.stream;
+
+  @override
+  Future<Map<String, dynamic>> vpnPrepare() async =>
+      {'granted': false, 'consentRequired': true};
+
+  @override
+  Future<void> requestVpnConsent() async {
+    consentRequested = true;
+    scheduleMicrotask(() => _events.add({
+          'type': 'event.vpnConsent',
+          'payload': {'granted': grant},
+        }));
+  }
+}
 
 /// Android transport tests: framing, timeouts, error mapping.
 /// The native side is mocked at the channel level; no device needed.
@@ -70,6 +97,42 @@ void main() {
   test('call before connect fails loudly', () async {
     final bridge = AndroidBridge();
     expect(() => bridge.call('state.get'), throwsStateError);
+  });
+
+  test('connection.connect checks consent first (already granted)',
+      () async {
+    final bridge = AndroidBridge();
+    await bridge.connect('android');
+    calls.clear();
+    await bridge.call('connection.connect', {'serverId': 'auto'});
+    final methods = calls.map((c) => c.method).toList();
+    expect(methods, contains('vpn.prepare'));
+    expect(methods, contains('backend.call'));
+    expect(methods.indexOf('vpn.prepare'),
+        lessThan(methods.indexOf('backend.call')));
+    await bridge.dispose();
+  });
+
+  test('connection.connect requests consent when required', () async {
+    final bridge = _ConsentBridge(true);
+    await bridge.connect('android');
+    calls.clear();
+    await bridge.call('connection.connect', {'serverId': 'auto'});
+    expect(bridge.consentRequested, isTrue);
+    expect(calls.map((c) => c.method), contains('backend.call'));
+    await bridge.dispose();
+  });
+
+  test('denied consent aborts connect before backend.call', () async {
+    final bridge = _ConsentBridge(false);
+    await bridge.connect('android');
+    calls.clear();
+    expect(
+      () => bridge.call('connection.connect', {'serverId': 'auto'}),
+      throwsException,
+    );
+    expect(calls.map((c) => c.method), isNot(contains('backend.call')));
+    await bridge.dispose();
   });
 
   test('vpn.prepare returns consent state', () async {

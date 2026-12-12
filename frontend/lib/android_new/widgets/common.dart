@@ -794,7 +794,11 @@ class StitchScaffold extends StatelessWidget {
       body: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth),
-          child: Stack(
+          // Edge-to-edge on modern Android: without SafeArea the
+          // dashboard header row draws under the status bar/cutout
+          // and its buttons lose taps to the system bar.
+          child: SafeArea(
+            child: Stack(
             children: [
               Positioned.fill(
                 child: DecoratedBox(
@@ -829,6 +833,7 @@ class StitchScaffold extends StatelessWidget {
                 ),
               child,
             ],
+          ),
           ),
         ),
       ),

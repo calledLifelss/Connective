@@ -17,6 +17,7 @@ dependencies:
   google_fonts: ^9.0.0
   http: ^1.7.0
   mobile_scanner: ^7.5.1
+  crypto: ^3.0.3
 
 dev_dependencies:
   flutter_test:

@@ -10,6 +10,7 @@ import '../../models/connection_state.dart';
 import '../../models/server.dart';
 import '../../models/subscription.dart';
 import '../../services/android_bridge.dart';
+import '../../services/android_update_service.dart';
 import '../../state/app_store.dart';
 import '../../utils/country.dart';
 import '../../widgets/common.dart' as core_widgets;
@@ -45,10 +46,16 @@ class _Server {
 /// Live-wired: every value reads from [AppStore], every control calls
 /// the store; the port's shapes/copy stay verbatim.
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key, required this.store, this.bridge});
+  const DashboardScreen(
+      {super.key, required this.store, this.bridge, this.updateService});
 
   final AppStore store;
   final AndroidBridge? bridge;
+
+  /// When set, an available update (found by the auto-check) shows
+  /// an install banner directly on the dashboard instead of being
+  /// discoverable only on the Updates screen.
+  final AndroidUpdateService? updateService;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -178,8 +185,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadVersion();
   }
 
+  String? _lastToastError;
+
   void _onStore() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // Surface store failures (e.g. a refused/failed connect) as a
+    // toast: previously lastError was only written to the log
+    // pipeline, so a dial tap that failed looked exactly like a
+    // tap that did nothing ("fake puppet UI" report 2026-12-12).
+    final err = store.lastError;
+    if (err != null && err.isNotEmpty && err != _lastToastError) {
+      _lastToastError = err;
+      _showToast(err);
+      return;
+    }
+    if (err == null) _lastToastError = null;
+    setState(() {});
   }
 
   Future<void> _loadVersion() async {
@@ -817,6 +838,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Column(
         children: [
+          _buildUpdateBanner(),
           Semantics(
             container: true,
             label: 'Connection control',
@@ -830,6 +852,65 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Visible update banner: when the (auto-)check found a newer
+  /// release the user must see it HERE with a direct Install
+  /// action, not only after hunt­ing through the Updates screen.
+  Widget _buildUpdateBanner() {
+    final svc = widget.updateService;
+    if (svc == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: svc,
+      builder: (context, _) {
+        final rel = svc.available;
+        if (rel == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(
+            left: AppSpacing.lg,
+            right: AppSpacing.lg,
+            bottom: AppSpacing.sm,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            decoration: BoxDecoration(
+              color: AppColors.primaryContainer.withValues(alpha: 0.2),
+              borderRadius: AppRadius.mdAll,
+              border: Border.all(
+                color: AppColors.primary.withValues(alpha: 0.4),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.system_update,
+                    size: 18, color: AppColors.primary),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    'Update available · v${rel.version}',
+                    style: AppText.bodyMd(AppColors.onSurface),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  label: 'Install update ${rel.version}',
+                  child: TextButton(
+                    onPressed:
+                        svc.downloading ? null : () => svc.install(),
+                    child: Text(svc.downloading ? 'Installing…' : 'Install'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

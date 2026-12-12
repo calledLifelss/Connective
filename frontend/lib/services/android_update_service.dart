@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +17,9 @@ class AndroidRelease {
   final String htmlUrl;
   final String? apkUrl;
   final String? apkName;
+  // GitHub asset digest ("sha256:<hex>") when the API provides one;
+  // verified against the downloaded bytes before install.
+  final String? apkDigest;
 
   const AndroidRelease({
     required this.version,
@@ -24,6 +28,7 @@ class AndroidRelease {
     required this.htmlUrl,
     this.apkUrl,
     this.apkName,
+    this.apkDigest,
   });
 }
 
@@ -147,39 +152,60 @@ class AndroidUpdateService extends ChangeNotifier {
       final v = info['versionName']?.toString();
       if (v != null && v.isNotEmpty) _currentVersion = v;
     } catch (_) {}
-    return _currentVersion ?? '0.0.0';
+    // Unknown stays unknown (''): callers must NOT treat it as
+    // 0.0.0 — that made every check "offer" an update, including
+    // downgrades, whenever debugInfo failed.
+    return _currentVersion ?? '';
   }
 
-  /// Compare dotted versions with an optional `-pre.release` suffix:
-  /// numeric core first, then a bare release outranks its prereleases
-  /// (`6.1.0-beta.1 < 6.1.0`), suffixes compare segment-wise.
+  /// Compare dotted versions with an optional `-pre.release` suffix,
+  /// segment-wise (numeric segments compare numerically, so
+  /// `beta.10 > beta.2`). A bare release outranks its prereleases
+  /// (`6.1.0-beta.1 < 6.1.0`) EXCEPT Android platform builds:
+  /// `6.0.4-android.1` is a newer Android build OF 6.0.4 and must
+  /// outrank the bare `6.0.4` an installed APK reports, or the beta
+  /// channel could never offer it to 6.0.4 installs.
   static int compareVersions(String a, String b) {
-    List<Object> parse(String v) {
-      final s = v.trim().replaceFirst(RegExp(r'^v'), '');
+    ({List<int> core, List<String> pre}) parse(String v) {
+      final s = v.trim().replaceFirst(RegExp(r'^[vV]'), '');
       final dash = s.indexOf('-');
-      final core = dash < 0 ? s : s.substring(0, dash);
-      final pre = dash < 0 ? null : s.substring(dash + 1);
-      return [
-        for (final part in core.split('.'))
-          int.tryParse(part) ?? 0,
-        if (pre == null) '\u{10FFFF}' else pre,
-      ];
+      final core =
+          dash < 0 ? s : s.substring(0, dash);
+      final pre = dash < 0 ? '' : s.substring(dash + 1);
+      return (
+        core: [
+          for (final part in core.split('.')) int.tryParse(part) ?? 0
+        ],
+        pre: pre.isEmpty ? const [] : pre.split('.'),
+      );
     }
 
     final pa = parse(a);
     final pb = parse(b);
-    final n = pa.length > pb.length ? pa.length : pb.length;
-    for (var i = 0; i < n; i++) {
-      final x = i < pa.length ? pa[i] : 0;
-      final y = i < pb.length ? pb[i] : 0;
-      if (x is int && y is int) {
-        if (x != y) return x.compareTo(y);
-      } else {
-        final c = x.toString().compareTo(y.toString());
-        if (c != 0) return c;
-      }
+    final coreN =
+        pa.core.length > pb.core.length ? pa.core.length : pb.core.length;
+    for (var i = 0; i < coreN; i++) {
+      final x = i < pa.core.length ? pa.core[i] : 0;
+      final y = i < pb.core.length ? pb.core[i] : 0;
+      if (x != y) return x.compareTo(y);
     }
-    return 0;
+    if (pa.pre.isEmpty && pb.pre.isEmpty) return 0;
+    if (pa.pre.isEmpty) {
+      return pb.pre.first == 'android' ? -1 : 1;
+    }
+    if (pb.pre.isEmpty) {
+      return pa.pre.first == 'android' ? 1 : -1;
+    }
+    final preN = pa.pre.length < pb.pre.length ? pa.pre.length : pb.pre.length;
+    for (var i = 0; i < preN; i++) {
+      final x = pa.pre[i];
+      final y = pb.pre[i];
+      final xi = int.tryParse(x);
+      final yi = int.tryParse(y);
+      final c = (xi != null && yi != null) ? xi.compareTo(yi) : x.compareTo(y);
+      if (c != 0) return c;
+    }
+    return pa.pre.length.compareTo(pb.pre.length);
   }
 
   AndroidRelease? _parseRelease(Map<String, dynamic> j) {
@@ -187,6 +213,7 @@ class AndroidUpdateService extends ChangeNotifier {
     if (tag == null || tag.isEmpty || j['draft'] == true) return null;
     String? apkUrl;
     String? apkName;
+    String? apkDigest;
     final assets = j['assets'];
     if (assets is List) {
       for (final a in assets) {
@@ -195,6 +222,7 @@ class AndroidUpdateService extends ChangeNotifier {
           if (name.toLowerCase().endsWith('.apk')) {
             apkName = name;
             apkUrl = a['browser_download_url']?.toString();
+            apkDigest = a['digest']?.toString();
             break;
           }
         }
@@ -209,6 +237,7 @@ class AndroidUpdateService extends ChangeNotifier {
       htmlUrl: (j['html_url'] as String?) ?? '',
       apkUrl: apkUrl,
       apkName: apkName,
+      apkDigest: apkDigest,
     );
   }
 
@@ -221,6 +250,12 @@ class AndroidUpdateService extends ChangeNotifier {
     notifyListeners();
     try {
       final current = await currentVersion();
+      if (current.isEmpty) {
+        // Never guess: an unknown installed version must not turn
+        // into a fake 0.0.0 that "offers" a downgrade.
+        error = 'Could not determine the installed version.';
+        return false;
+      }
       final ch = channel ?? this.channel;
       final uri = ch == 'beta'
           ? Uri.parse(
@@ -250,10 +285,19 @@ class AndroidUpdateService extends ChangeNotifier {
       if (decoded is Map<String, dynamic>) {
         rel = _parseRelease(decoded);
       } else if (decoded is List) {
+        // Highest applicable version wins — NOT the first list
+        // entry. GitHub orders by creation date, so a later-created
+        // backport (or an equal-version desktop release) used to
+        // shadow a newer Android build further down the list (the
+        // beta channel never offered v6.0.4-android.1 to 6.0.4).
         for (final e in decoded) {
           if (e is Map<String, dynamic>) {
-            rel = _parseRelease(e);
-            if (rel != null) break;
+            final cand = _parseRelease(e);
+            if (cand != null &&
+                (rel == null ||
+                    compareVersions(cand.version, rel.version) > 0)) {
+              rel = cand;
+            }
           }
         }
       }
@@ -309,9 +353,16 @@ class AndroidUpdateService extends ChangeNotifier {
       }
       final total = streamed.contentLength;
       var received = 0;
+      // Overall deadline for the BODY, not just headers: the send()
+      // timeout above bounds time-to-headers only, and a stalled
+      // body previously hung the install forever.
+      final deadline = DateTime.now().add(const Duration(minutes: 10));
       final sink = file.openWrite();
       try {
         await for (final chunk in streamed.stream) {
+          if (DateTime.now().isAfter(deadline)) {
+            throw TimeoutException('download timed out');
+          }
           sink.add(chunk);
           received += chunk.length;
           if (total != null && total > 0) {
@@ -321,6 +372,25 @@ class AndroidUpdateService extends ChangeNotifier {
         }
       } finally {
         await sink.close();
+      }
+      if (total != null && total > 0 && received != total) {
+        error = 'Download was incomplete — not installing.';
+        try {
+          await file.delete();
+        } catch (_) {}
+        return;
+      }
+      final digest = rel.apkDigest;
+      if (digest != null && digest.startsWith('sha256:')) {
+        final actual =
+            crypto.sha256.convert(await file.readAsBytes()).toString();
+        if ('sha256:$actual' != digest) {
+          error = 'Downloaded update failed verification — not installing.';
+          try {
+            await file.delete();
+          } catch (_) {}
+          return;
+        }
       }
       final opened = await bridge.installApk(file.path);
       _installSettingsOpened = !opened;

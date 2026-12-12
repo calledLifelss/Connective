@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- NoTitleBar: without an explicit theme the platform default
+         shows the native action bar with the app label ("Connective")
+         as a solid strip over Flutter's own dashboard header row,
+         hiding/blocking the in-app Settings button (user report
+         2026-12-12). The Flutter UI draws its own headers. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+</resources>

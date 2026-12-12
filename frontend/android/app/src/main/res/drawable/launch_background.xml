@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Matches AppColors.background (0xFF0F0F12) so the window behind
+     Flutter's first frame is the app background, not black/white. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <color android:color="#0F0F12" />
+    </item>
+</layer-list>

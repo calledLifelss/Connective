@@ -44,10 +44,46 @@ class AndroidBridge extends BackendClient {
     _attached = true;
   }
 
+  /// Ensure the system VPN consent is granted before a connect.
+  ///
+  /// Without prior consent libbox's openTun establish() returns null
+  /// and the engine connect fails ("application is not prepared") —
+  /// previously NO caller in the new UI ever invoked
+  /// vpnPrepare/requestVpnConsent, so on a fresh install the dial
+  /// tap always failed (invisibly: the dashboard never surfaced
+  /// store.lastError). Returns true when consent is (now) granted.
+  Future<bool> ensureVpnConsent() async {
+    Map<String, dynamic> prep;
+    try {
+      prep = await vpnPrepare();
+    } catch (_) {
+      return false;
+    }
+    if (prep['granted'] == true || prep['consentRequired'] == false) {
+      return true;
+    }
+    // Consent required: subscribe BEFORE launching the system
+    // dialog so a fast result cannot be missed, then wait for the
+    // Kotlin side's event.vpnConsent verdict.
+    final verdict = events
+        .firstWhere((f) => f['type'] == 'event.vpnConsent')
+        .then((f) {
+      final p = f['payload'];
+      return p is Map && p['granted'] == true;
+    }).onError((_, __) => false);
+    try {
+      await requestVpnConsent();
+    } catch (_) {
+      return false;
+    }
+    return verdict.timeout(const Duration(minutes: 2),
+        onTimeout: () => false);
+  }
+
   @override
-  Future<dynamic> call(String method, [Map<String, dynamic>? payload]) {
+  Future<dynamic> call(String method, [Map<String, dynamic>? payload]) async {
     if (!_attached) {
-      return Future.error(StateError('not connected to backend'));
+      throw StateError('not connected to backend');
     }
     final t0 = DateTime.now();
     void observe(Object? error) {
@@ -62,10 +98,19 @@ class AndroidBridge extends BackendClient {
       );
     }
 
-    return _methods.invokeMethod('backend.call', {
-      'method': method,
-      if (payload != null) 'payload': payload,
-    }).then((resp) {
+    if (method == 'connection.connect') {
+      if (!await ensureVpnConsent()) {
+        final err = Exception(
+            'VPN permission was not granted. Tap Connect and allow the VPN prompt.');
+        observe(err);
+        throw err;
+      }
+    }
+    try {
+      final resp = await _methods.invokeMethod('backend.call', {
+        'method': method,
+        if (payload != null) 'payload': payload,
+      }).timeout(_timeoutFor(method));
       if (resp is Map) {
         final m = Map<String, dynamic>.from(resp);
         if (m['error'] is String && (m['error'] as String).isNotEmpty) {
@@ -78,14 +123,14 @@ class AndroidBridge extends BackendClient {
       }
       observe(null);
       return resp;
-    }).timeout(
-      _timeoutFor(method),
-      onTimeout: () {
-        final err = TimeoutException('ipc $method timed out');
-        observe(err);
-        throw err;
-      },
-    );
+    } on TimeoutException {
+      final err = TimeoutException('ipc $method timed out');
+      observe(err);
+      throw err;
+    } catch (e) {
+      observe(e);
+      rethrow;
+    }
   }
 
   static Duration _timeoutFor(String method) {
