@@ -1841,7 +1841,12 @@ func protectedHTTPClient(timeout time.Duration, protect func(fd int32) error) *h
 // --- settings ---
 
 func (e *Engine) updateSettings(payloadJSON string) (string, error) {
-	var next settings.Settings
+	// Partial updates merge onto CURRENT settings (desktop parity):
+	// unmarshaling into a zero Settings reset every absent field to
+	// zero/defaults, silently discarding untouched values.
+	e.mu.Lock()
+	next := e.settings
+	e.mu.Unlock()
 	if err := json.Unmarshal([]byte(payloadJSON), &next); err != nil {
 		return "", err
 	}
@@ -1853,6 +1858,19 @@ func (e *Engine) updateSettings(payloadJSON string) (string, error) {
 	next.HelperPath = ""
 	next.UpdateChannel = "stable"
 	next.UpdateAutoCheck = false
+	// Normalize split entries to Android package names BEFORE
+	// Conflict/Validate (validate-order bug): desktop exe basenames
+	// are dropped (loudly) instead of corrupting the tun inbound,
+	// and an all-invalid list must hit the only+empty Conflict
+	// rejection below rather than persisting a bricked only+empty
+	// that Validate (already ran) would no longer heal.
+	if next.SplitMode == settings.SplitBypass || next.SplitMode == settings.SplitOnly {
+		norm := apps.NormalizePackageList(next.SplitApps, settings.MaxSplitApps)
+		if len(norm) != len(next.SplitApps) {
+			e.log.Warn("mobile: dropping %d non-package split entries", len(next.SplitApps)-len(norm))
+		}
+		next.SplitApps = norm
+	}
 	if err := next.Conflict(); err != nil {
 		return "", err
 	}
@@ -1862,21 +1880,17 @@ func (e *Engine) updateSettings(payloadJSON string) (string, error) {
 		return "", err
 	}
 	next.Validate()
-	// Normalize split entries to Android package names; desktop exe
-	// basenames are dropped (loudly) instead of corrupting the tun
-	// inbound or the VPN builder call.
-	if next.SplitMode == settings.SplitBypass || next.SplitMode == settings.SplitOnly {
-		norm := apps.NormalizePackageList(next.SplitApps, settings.MaxSplitApps)
-		if len(norm) != len(next.SplitApps) {
-			e.log.Warn("mobile: dropping %d non-package split entries", len(next.SplitApps)-len(norm))
-		}
-		next.SplitApps = norm
+	// Persist BEFORE applying (desktop parity): a failed save must
+	// leave live settings untouched and be REPORTED — the UI applies
+	// the returned settings, so a swallowed failure showed a success
+	// state a restart would silently revert (bug29 mobile half).
+	if err := e.store.Save(persistence.DocSettings, &next); err != nil {
+		return "", err
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.settings = next
-	_ = e.store.Save(persistence.DocSettings, &e.settings)
-	return mustJSON(e.settings), nil
+	e.mu.Unlock()
+	return mustJSON(next), nil
 }
 
 // --- stats / lockdown ---

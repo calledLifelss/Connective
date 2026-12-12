@@ -1682,15 +1682,32 @@ class AppStore extends ChangeNotifier {
     return rows;
   }
 
-  Future<void> setSplitMode(String mode) =>
-      _enqueueSettingsWrite(() => _guarded(() async {
-            final out = await client.call('settings.update',
-                settings.copyWith(splitMode: mode).toJson());
-            if (out is Map) {
-              settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
-              notifyListeners();
-            }
-          }));
+  /// "Only" mode chosen while no apps are picked yet: the mode is
+  /// HELD locally and sent atomically with the first picked app.
+  /// Sending only+empty first made the backend downgrade it to off,
+  /// so the user's first pick (sent with mode=off) never stuck.
+  bool _pendingSplitOnly = false;
+
+  /// Drop a held split-only intent (picker closed with no pick).
+  void clearPendingSplitOnly() {
+    _pendingSplitOnly = false;
+  }
+
+  Future<void> setSplitMode(String mode) {
+    if (mode == 'only' && settings.splitApps.isEmpty) {
+      _pendingSplitOnly = true;
+      return Future<void>.value();
+    }
+    _pendingSplitOnly = false;
+    return _enqueueSettingsWrite(() => _guarded(() async {
+          final out = await client.call('settings.update',
+              settings.copyWith(splitMode: mode).toJson());
+          if (out is Map) {
+            settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
+            notifyListeners();
+          }
+        }));
+  }
 
   Future<void> setSplitAppSelected(String id, bool selected) =>
       _enqueueSettingsWrite(() => _guarded(() async {
@@ -1712,10 +1729,25 @@ class AppStore extends ChangeNotifier {
           cur.remove(trimmed);
         }
         final next = cur.where((e) => e.trim().isNotEmpty).toList();
+        // Atomic mode+apps send: a held "only" intent fires with the
+        // first pick; removing the last app in only mode downgrades
+        // to off in the same update (only+empty is rejected by the
+        // backend and meaningless to the core).
+        var effectiveMode = settings.splitMode;
+        if (_pendingSplitOnly && next.isNotEmpty) {
+          effectiveMode = 'only';
+        }
+        if (effectiveMode == 'only' && next.isEmpty) {
+          effectiveMode = 'off';
+        }
         final out = await client.call(
-            'settings.update', settings.copyWith(splitApps: next).toJson());
+            'settings.update',
+            settings
+                .copyWith(splitMode: effectiveMode, splitApps: next)
+                .toJson());
         if (out is Map) {
           settings = AppSettings.fromJson(Map<String, dynamic>.from(out));
+          if (effectiveMode == 'only') _pendingSplitOnly = false;
           notifyListeners();
         }
       }));

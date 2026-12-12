@@ -389,7 +389,7 @@ void main() {
     // Out-of-range typing never reaches the store.
     await tester.enterText(field, '9001');
     await _settle(tester);
-    expect(store.settings.mtu, 9000);
+    expect(store.settings.mtu, 1500); // current default (was 9000)
 
     // Valid typing saves (preset highlight does not move, by design).
     await tester.enterText(field, '1420');

@@ -87,7 +87,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _ => _SplitMode.off,
       };
 
-  int _mtuPreset = 9000;
+  int _mtuPreset = 1500;
   String _logFilter = 'ALL';
   bool _logCopied = false;
   String _versionLine = 'v6.0.4 · libbox 1.14.1 · singbox 1.14.1';
@@ -255,6 +255,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         onClose: () => Navigator.of(dialogContext).pop(),
       ),
     );
+    // Picker closed: a held split-only intent with still no apps
+    // picked must not fire on some later unrelated add.
+    store.clearPendingSplitOnly();
     if (mounted) setState(() {});
   }
 

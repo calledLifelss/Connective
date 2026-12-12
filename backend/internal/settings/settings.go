@@ -124,6 +124,15 @@ func Defaults() Settings {
 // settings.update handler checks this BEFORE Validate (which resolves
 // legacy combinations on load).
 func (s Settings) Conflict() error {
+	// Split "only" with an empty list is the exact opposite of its
+	// meaning in the core config (empty include_package captures
+	// EVERYTHING) and configgen refuses it — reject it namedly on
+	// every update path instead of letting Validate silently
+	// downgrade the mode the user just picked (first-pick-doesn't-
+	// stick bug). Load-time Validate still heals legacy documents.
+	if s.SplitMode == SplitOnly && len(s.SplitApps) == 0 {
+		return fmt.Errorf("split \"only\" mode needs at least one app; pick an app first or choose another mode")
+	}
 	if s.KillSwitch && s.SplitMode != "" && s.SplitMode != SplitOff {
 		return fmt.Errorf("kill switch blocks non-tunnel egress and conflicts with split tunneling; turn off split tunneling or the kill switch first")
 	}
