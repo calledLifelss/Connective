@@ -382,6 +382,8 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Explicit repo: never depend on git-remote inference.
+          GH_REPO: ${{ github.repository }}
         run: |
           # Mirror of the Linux job: prereleases delta against the
           # latest stable's same-platform full artifact. No stable
@@ -509,12 +511,20 @@ jobs:
           name: release-assets
           path: release-assets
 
+      # GH_REPO is REQUIRED here: this job has no checkout, and
+      # without it (or --repo) gh cannot determine the repository in
+      # the empty workspace — every gh call failed "not a git
+      # repository", the poll below burned 60x30s=30m, and the upload
+      # was never reached.
       - name: upload to release (tags only)
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: pwsh
         run: |
-          # The Linux job creates the release; wait for it (bounded).
+          # The Linux job creates the release as a DRAFT; wait for it
+          # (bounded). Nothing is public until the publish step below
+          # verifies the full asset set from BOTH jobs.
           # NB: a failed native command does NOT throw in pwsh — the
           # previous try/catch loop broke on iteration 1 regardless.
           $ready = $false
@@ -528,3 +538,34 @@ jobs:
           if ($files.Count -eq 0) { throw 'release-assets artifact empty' }
           gh release upload "${{ github.ref_name }}" $files --clobber
           if ($LASTEXITCODE -ne 0) { throw 'release upload failed' }
+
+      # Completeness gate: the release stays a draft until BOTH the
+      # Linux and Windows asset sets are present — a failed or
+      # half-uploaded job can no longer publish a partial release
+      # (previously the Linux job published immediately and a dead
+      # Windows job shipped a Linux-only release).
+      - name: verify completeness and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}" -replace '^v', ''
+          $names = gh release view "${{ github.ref_name }}" --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE -ne 0) { throw 'could not list release assets' }
+          $required = @(
+            "full-$ver.zip",
+            "update-manifest.json",
+            "update-manifest.json.sig",
+            "Connective-$ver-windows-x64-setup.exe",
+            "full-$ver-windows-x64.zip",
+            "update-manifest-windows.json",
+            "update-manifest-windows.json.sig"
+          )
+          foreach ($r in $required) {
+            if ($names -notcontains $r) { throw "release asset $r missing — refusing to publish partial release" }
+          }
+          if (-not ($names | Where-Object { $_ -like '*.rpm' })) { throw 'no .rpm asset — refusing to publish partial release' }
+          gh release edit "${{ github.ref_name }}" --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'failed to publish release' }
+          Write-Host "published ${{ github.ref_name }} (completeness gate passed)"

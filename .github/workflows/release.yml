@@ -2,6 +2,13 @@ name: release
 
 # Intentional release tags only (e.g. v0.4.0 stable, v0.5.0 stable,
 # v0.5.1-beta.1 prerelease). Normal pushes never publish: see ci.yml.
+# Android tags (v*-android*) are deliberately excluded: Android is a
+# prototype with no release-APK pipeline yet (debug-signed locally
+# built APKs only — docs/ANDROID_PROTOTYPE.md). The release is
+# created as a DRAFT and only published by windows.yml's
+# release-upload job after its completeness gate sees BOTH jobs'
+# asset sets, so a failed Windows job can no longer ship a
+# Linux-only partial release.
 on:
   push:
     tags: ['v*', '!v*-android*']
@@ -132,6 +139,7 @@ jobs:
         if: contains(github.ref_name, '-')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
           STABLE="$(gh release list --limit 50 --json tagName,isPrerelease \
@@ -211,6 +219,7 @@ jobs:
       - name: publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           PRE=""; case "${GITHUB_REF_NAME}" in *-*) PRE="--prerelease";; esac
           NOTES="$(python3 -c "
@@ -223,11 +232,13 @@ jobs:
           lines += ['', 'Install: download the .rpm below, or update from inside the app (Settings → UPDATES).']
           print('\n'.join(lines))")"
           # Idempotent: re-runs upload over the existing release instead
-          # of failing on duplicate creation.
+          # of failing on duplicate creation. Created as DRAFT: the
+          # windows.yml release-upload job publishes it (--draft=false)
+          # only after verifying the complete asset set from both jobs.
           if ! gh release view "${GITHUB_REF_NAME}" --json tagName > /dev/null 2>&1; then
             # shellcheck disable=SC2086
             gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" \
-              --notes "$NOTES" $PRE
+              --notes "$NOTES" $PRE --draft
           fi
           # shellcheck disable=SC2086
           FILES=( ~/rpmbuild/RPMS/x86_64/*.rpm
