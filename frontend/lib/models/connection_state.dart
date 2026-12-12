@@ -1,6 +1,10 @@
 /// Backend connection states (mirrors backend/internal/connection).
 /// The UI renders these verbatim and never invents its own.
 class ConnectionStates {
+  /// Pre-first-refresh sentinel: the UI has not yet heard from the
+  /// backend, so it must not claim "Disconnected" (the previous
+  /// default invented a disconnected state before any sync).
+  static const unknown = 'unknown';
   static const disconnected = 'disconnected';
   static const testing = 'testing';
   static const selecting = 'selecting';
@@ -30,6 +34,8 @@ class ConnectionStates {
   /// Human label for the connect button / status header.
   static String label(String state) {
     switch (state) {
+      case unknown:
+        return 'Loading…';
       case disconnected:
         return 'Disconnected';
       case testing:

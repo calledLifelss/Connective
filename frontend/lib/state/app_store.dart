@@ -150,7 +150,7 @@ class AppStore extends ChangeNotifier {
   }
 
   // --- connection ---
-  String connectionState = ConnectionStates.disconnected;
+  String connectionState = ConnectionStates.unknown;
 
   /// Connected (or last-connected) server reported by the daemon state
   /// machine (`state.get` → `server`, `event.state` → `server`).
@@ -1101,8 +1101,17 @@ class AppStore extends ChangeNotifier {
   Future<void> toggleConnection() async {
     // Single-flight: a second tap (or a server-row connect racing
     // the robot) must not queue a duplicate connect whose busy
-    // error then flips the UI to disconnected mid-connect.
-    if (_toggleInFlight) return;
+    // error then flips the UI to disconnected mid-connect. A tap
+    // DURING an in-flight toggle is a cancel request instead: issue
+    // disconnect (the desktop daemon cancels the in-flight connect
+    // context; mobile queues it behind the connect call) rather
+    // than silently ignoring the user.
+    if (_toggleInFlight) {
+      await _guarded(() async {
+        await client.call('connection.disconnect');
+      });
+      return;
+    }
     _toggleInFlight = true;
     try {
       await _toggleConnection();
@@ -1117,7 +1126,11 @@ class AppStore extends ChangeNotifier {
     // Armed now, disarmed below unless elevation actually fired
     // (authRequired) — a stale retry must never outlive success.
     final token = _armAuthRetry(toggleConnection);
-    if (ConnectionStates.isConnected(connectionState)) {
+    if (ConnectionStates.isConnected(connectionState) ||
+        ConnectionStates.isBusy(connectionState)) {
+      // Connected: disconnect. Busy (connecting/reconnecting from
+      // any source): cancel via disconnect instead of piling a
+      // doomed second connect onto a busy state machine.
       await _guarded(() async {
         await client.call('connection.disconnect');
       });
@@ -1139,9 +1152,13 @@ class AppStore extends ChangeNotifier {
     if (!authRequired) _clearAuthRetry(token);
   }
 
-  /// Mirror a failed connect into the Logs tab and settle on Disconnected.
-  /// Message text is the already-redacted user-facing summary; share links
-  /// and payloads never enter this path.
+  /// Mirror a failed connect into the Logs tab and re-sync state
+  /// from the backend. Message text is the already-redacted
+  /// user-facing summary; share links and payloads never enter this
+  /// path. The previous version FORCED "disconnected" locally —
+  /// inventing state the backend may not share (a connect can fail
+  /// while an earlier tunnel is still up). refreshAll (now
+  /// single-flight) re-reads the truth instead.
   void _logConnectFailure(String message) {
     logs = [
       ...logs,
@@ -1151,10 +1168,7 @@ class AppStore extends ChangeNotifier {
         message: 'connect failed: $message',
       ),
     ];
-    if (!ConnectionStates.isConnected(connectionState) &&
-        !ConnectionStates.isBusy(connectionState)) {
-      connectionState = ConnectionStates.disconnected;
-    }
+    unawaited(refreshAll());
   }
 
   /// Surface a non-IPC connect failure (for example Android VPN setup) in

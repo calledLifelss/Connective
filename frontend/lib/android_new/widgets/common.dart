@@ -167,21 +167,31 @@ class CircleIconButton extends StatelessWidget {
   }
 }
 
-/// `badge-success`: dot + "Protected".
+/// `badge-success`: dot + "Protected" — ONLY when actually
+/// connected. Disconnected renders the honest neutral variant
+/// ("Not protected"); the previous unconditional badge claimed
+/// protection with no tunnel up.
 class ProtectedBadge extends StatelessWidget {
-  const ProtectedBadge({super.key});
+  const ProtectedBadge({super.key, required this.connected});
+
+  final bool connected;
 
   @override
   Widget build(BuildContext context) {
+    final color = connected
+        ? AppColors.tertiary
+        : AppColors.onSurfaceVariant;
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
         vertical: 4,
       ),
       decoration: BoxDecoration(
-        color: AppColors.tertiaryContainer.withValues(alpha: 0.2),
+        color: connected
+            ? AppColors.tertiaryContainer.withValues(alpha: 0.2)
+            : AppColors.surfaceVariant.withValues(alpha: 0.5),
         borderRadius: AppRadius.fullAll,
-        border: Border.all(color: AppColors.tertiary.withValues(alpha: 0.35)),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -189,13 +199,16 @@ class ProtectedBadge extends StatelessWidget {
           Container(
             width: 6,
             height: 6,
-            decoration: const BoxDecoration(
-              color: AppColors.tertiary,
+            decoration: BoxDecoration(
+              color: color,
               shape: BoxShape.circle,
             ),
           ),
           const SizedBox(width: AppSpacing.xs),
-          Text('Protected', style: AppText.monoSm(AppColors.tertiary)),
+          Text(
+            connected ? 'Protected' : 'Not protected',
+            style: AppText.monoSm(color),
+          ),
         ],
       ),
     );
@@ -210,12 +223,17 @@ class StitchTopHeader extends StatelessWidget {
     super.key,
     required this.title,
     required this.onBack,
+    required this.connected,
     this.backLabel = 'Back',
   });
 
   final String title;
   final VoidCallback onBack;
   final String backLabel;
+
+  /// Live tunnel state for the Protected badge (from the store at
+  /// the call site; screens rebuild on store notifications).
+  final bool connected;
 
   @override
   Widget build(BuildContext context) {
@@ -260,7 +278,7 @@ class StitchTopHeader extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
-              const ProtectedBadge(),
+              ProtectedBadge(connected: connected),
             ],
           ),
         ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../models/connection_state.dart';
 import '../../models/settings.dart';
 import '../../models/stats.dart' show LogEntry;
 import '../../services/android_bridge.dart';
@@ -933,6 +934,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             right: 0,
             child: StitchTopHeader(
               title: 'Settings',
+              connected: ConnectionStates.isConnected(
+                store.connectionState,
+              ),
               backLabel: 'Back to dashboard',
               onBack: () => backToNamed(context, '/', popIfPossible: true),
             ),

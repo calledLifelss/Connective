@@ -246,7 +246,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     _lastToggleTap = now;
     if (_toggling) {
-      _showToast('Working…');
+      // Tap during an in-flight connect = cancel (store issues a
+      // disconnect; the daemon aborts the connect context). A bare
+      // "Working…" toast left the user with no way to stop it.
+      _showToast('Cancelling…');
+      store.toggleConnection();
       return;
     }
     _lastToastError = null;
@@ -450,7 +454,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final hintText = _toggling
+    final hintText = store.connectionState == ConnectionStates.unknown
+        ? 'Loading…'
+        : _toggling
         ? (_isConnected ? 'Disconnecting...' : 'Connecting...')
         : _isConnected
         ? 'Connected · tap dial to disconnect'
@@ -639,7 +645,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 Text(
-                  _isConnected ? 'Protected · $_activeMs' : 'Disconnected',
+                  store.connectionState == ConnectionStates.unknown
+                      ? 'Loading…'
+                      : _isConnected
+                      ? 'Protected · $_activeMs'
+                      : 'Disconnected',
                   style: AppText.monoSm(
                     _isConnected
                         ? AppColors.tertiary
