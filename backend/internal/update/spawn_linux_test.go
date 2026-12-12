@@ -12,14 +12,16 @@ import (
 // restarting with no result ever written.
 func TestElevateCommandKeepsBinary(t *testing.T) {
 	bin := "/opt/connective/versions/0.4.0/connective-updater"
-	args := spawnArgs(bin, "/opt/connective", "0.5.0", "/data/stage", "/data/result.json")
+	args := spawnArgs(bin, "/opt/connective", "0.5.0", "/data/stage", "/data/result.json", "/data/pending.json", "/data/full.zip", "ab12", "full")
 	prog, progArgs := elevateCommand(bin, args, []string{"pkexec"})
 	if prog != "pkexec" {
 		t.Fatalf("prog = %q", prog)
 	}
 	want := []string{bin, "apply", "--install-root", "/opt/connective",
 		"--version", "0.5.0", "--result-file", "/data/result.json",
-		"--wait-timeout", updaterWaitTimeout.String(), "--staged-dir", "/data/stage"}
+		"--wait-timeout", updaterWaitTimeout.String(), "--staged-dir", "/data/stage",
+		"--pending-file", "/data/pending.json", "--artifact", "/data/full.zip",
+		"--artifact-sha256", "ab12", "--artifact-kind", "full"}
 	if !reflect.DeepEqual(progArgs, want) {
 		t.Fatalf("progArgs = %q, want %q", progArgs, want)
 	}

@@ -55,6 +55,11 @@ class AndroidUpdateService extends ChangeNotifier {
   static const _kAutoCheck = 'android_update_autocheck';
   static const _kAutoSync = 'android_update_autosync';
   static const _kAutoSyncAt = 'android_update_autosync_ms';
+  // Last release this app handed to the system installer. Android
+  // hotfix builds (6.0.4-android.1) ship a BARE versionName (6.0.4),
+  // so without this stamp the hourly check re-offers the installed
+  // hotfix forever.
+  static const _kInstalledRelease = 'android_installed_release';
 
   bool checking = false;
   bool downloading = false;
@@ -66,6 +71,7 @@ class AndroidUpdateService extends ChangeNotifier {
   bool autoCheck = true;
 
   String? _currentVersion;
+  String? _installedRelease;
   bool _installSettingsOpened = false;
 
   bool get updateAvailable => available != null;
@@ -76,6 +82,7 @@ class AndroidUpdateService extends ChangeNotifier {
       final p = await SharedPreferences.getInstance();
       channel = p.getString(_kChannel) ?? 'stable';
       autoCheck = p.getBool(_kAutoCheck) ?? true;
+      _installedRelease = p.getString(_kInstalledRelease);
       final ms = p.getInt(_kLastCheck);
       if (ms != null) lastChecked = DateTime.fromMillisecondsSinceEpoch(ms);
     } catch (_) {
@@ -141,6 +148,15 @@ class AndroidUpdateService extends ChangeNotifier {
           const Duration(hours: 12);
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<String?> _readInstalledRelease() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      return p.getString(_kInstalledRelease);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -305,7 +321,16 @@ class AndroidUpdateService extends ChangeNotifier {
         error = 'No releases found.';
         return false;
       }
-      if (compareVersions(rel.version, current) > 0) {
+      // Floor = max(reported versionName, last release handed to the
+      // installer): an installed 6.0.4-android.1 reports bare 6.0.4,
+      // and comparing against the bare name re-offered it forever.
+      var floor = current;
+      _installedRelease ??= await _readInstalledRelease();
+      final installed = _installedRelease;
+      if (installed != null && compareVersions(installed, floor) > 0) {
+        floor = installed;
+      }
+      if (compareVersions(rel.version, floor) > 0) {
         available = rel;
         return true;
       }
@@ -394,6 +419,16 @@ class AndroidUpdateService extends ChangeNotifier {
       }
       final opened = await bridge.installApk(file.path);
       _installSettingsOpened = !opened;
+      if (opened) {
+        // Stamp BEFORE the system installer replaces us: next launch
+        // (still bare versionName) must not re-offer this release.
+        _installedRelease = rel.version;
+        available = null;
+        try {
+          final p = await SharedPreferences.getInstance();
+          await p.setString(_kInstalledRelease, rel.version);
+        } catch (_) {}
+      }
       if (!opened) {
         error =
             'Allow installs for Connective in system settings, then tap Update again.';

@@ -1,15 +1,25 @@
 package main
 
 import (
+	"archive/zip"
+	"crypto/sha256"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"connective/backend/internal/update"
 )
+
+// errUpdaterCancelled: the user withdrew the pending contract
+// (daemon Cancel removes pending.json). Returned WITHOUT writing a
+// result.json: a cancel must not announce as an install failure at
+// next boot, and the daemon already knows it cancelled.
+var errUpdaterCancelled = fmt.Errorf("update cancelled by user")
 
 // appNames are the processes that must be gone before activation
 // (the updater itself is connective-updater and never matches).
@@ -35,6 +45,10 @@ func runApply(fs *flag.FlagSet, args []string) error {
 	health := fs.Duration("health-timeout", 60*time.Second, "new-version health deadline")
 	resultFile := fs.String("result-file", "", "report path (JSON) for the next app boot")
 	waitTO := fs.Duration("wait-timeout", 15*time.Minute, "how long to wait for the app to close")
+	pendingFile := fs.String("pending-file", "", "daemon pending contract; its disappearance = user cancel")
+	artifact := fs.String("artifact", "", "download-verified artifact zip to re-verify the staged tree against")
+	artifactSHA := fs.String("artifact-sha256", "", "expected SHA256 of the artifact zip")
+	artifactKind := fs.String("artifact-kind", "", "artifact kind: full|delta")
 	// Defined BEFORE parsing: a flag parse failure must still report
 	// through result.json, otherwise the boot sees "pending with no
 	// result" and silently clears it — the failure vanishes.
@@ -52,15 +66,61 @@ func runApply(fs *flag.FlagSet, args []string) error {
 	}
 	in := &update.Installer{Root: *root, HealthTimeout: *health}
 
+	// cancelled reports the user withdrew the contract (daemon
+	// Cancel removes pending.json). Checked during the app-close
+	// wait and at every phase boundary: previously Cancel only
+	// removed the file and the detached updater activated anyway.
+	cancelled := func() bool {
+		if *pendingFile == "" {
+			return false
+		}
+		_, err := os.Stat(*pendingFile)
+		return os.IsNotExist(err)
+	}
+	if cancelled() {
+		return errUpdaterCancelled
+	}
+
 	// 1. The app must be closed: locked files (Windows) and the live
-	// tree cannot be replaced underneath it.
-	if err := waitExit(appNames(), *waitTO); err != nil {
-		return fail(fmt.Errorf("app did not close for install: %w", err))
+	// tree cannot be replaced underneath it. The wait runs in a
+	// goroutine so a cancel landing mid-wait (up to 15 minutes)
+	// aborts promptly instead of only after the app closes.
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- waitExit(appNames(), *waitTO) }()
+waitLoop:
+	for {
+		select {
+		case err := <-waitDone:
+			if err != nil {
+				return fail(fmt.Errorf("app did not close for install: %w", err))
+			}
+			break waitLoop
+		case <-time.After(2 * time.Second):
+			if cancelled() {
+				return errUpdaterCancelled
+			}
+		}
+	}
+	if cancelled() {
+		return errUpdaterCancelled
 	}
 	// 2. Promote the daemon-staged tree into the install root (the
 	// daemon cannot write here itself). Already-in-place trees and
 	// older contracts without a staged dir skip straight through.
 	if *staged != "" {
+		// Re-verify BEFORE promoting as the elevated user: the
+		// staged tree sat in a user-writable data dir across the
+		// app-close window; promote only content cryptographically
+		// tied to the download-verified artifact.
+		if *artifact == "" || *artifactSHA == "" {
+			return fail(fmt.Errorf("refusing to promote staged tree without artifact verification inputs"))
+		}
+		if err := verifyStagedTree(*staged, *artifact, *artifactSHA, *artifactKind); err != nil {
+			return fail(fmt.Errorf("staged tree verification: %w", err))
+		}
+		if cancelled() {
+			return errUpdaterCancelled
+		}
 		if err := update.PromoteStaged(*staged, *root, *version); err != nil {
 			return fail(err)
 		}
@@ -166,6 +226,102 @@ func checkTree(root, version string) error {
 }
 
 func isWindows() bool { return runtime.GOOS == "windows" }
+
+// verifyStagedTree re-verifies the daemon-assembled staged tree
+// against the download-verified artifact zip: the zip hash must
+// match wantSHA, and every zip file entry must exist in the staged
+// tree as a REGULAR file (never a symlink) with identical content.
+// For full artifacts the staged tree must contain NOTHING beyond
+// the zip's files (extra files = tampering); for deltas only the
+// entries the delta carries are checked (the rest of the tree is
+// the already-installed base).
+func verifyStagedTree(stagedDir, artifactPath, wantSHA, kind string) error {
+	if err := update.VerifySHA256(artifactPath, wantSHA); err != nil {
+		return err
+	}
+	zr, err := zip.OpenReader(artifactPath)
+	if err != nil {
+		return fmt.Errorf("open artifact: %w", err)
+	}
+	defer zr.Close()
+	zipFiles := map[string]bool{}
+	for _, f := range zr.File {
+		rel := filepath.Clean(f.Name)
+		if rel == "." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+			return fmt.Errorf("unsafe artifact entry %q", f.Name)
+		}
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		zipFiles[rel] = true
+		target := filepath.Join(stagedDir, rel)
+		st, err := os.Lstat(target)
+		if err != nil {
+			return fmt.Errorf("staged tree missing %s: %w", rel, err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			return fmt.Errorf("staged %s is not a regular file", rel)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		want, err := hashStream(rc)
+		_ = rc.Close()
+		if err != nil {
+			return err
+		}
+		got, err := hashFile(target)
+		if err != nil {
+			return err
+		}
+		if want != got {
+			return fmt.Errorf("staged %s content does not match artifact", rel)
+		}
+	}
+	if kind == update.ArtifactFull {
+		err := filepath.WalkDir(stagedDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(stagedDir, p)
+			if err != nil {
+				return err
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("staged %s is a symlink", rel)
+			}
+			if !zipFiles[rel] {
+				return fmt.Errorf("staged %s not present in artifact (possible tampering)", rel)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hashStream(r io.Reader) (string, error) {
+	h := sha256.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	return hashStream(f)
+}
 
 // updaterExeName is this platform's updater binary filename.
 func updaterExeName() string {

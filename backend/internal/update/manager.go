@@ -752,7 +752,21 @@ func (m *Manager) handoff(dir, ver string) error {
 	if bin == "" {
 		return fmt.Errorf("update: installer binary not found")
 	}
-	pend := PendingUpdate{Version: ver, Root: root, Updater: bin, Staged: dir, AtUnix: m.now().Unix()}
+	// Re-verify the artifact hash at handoff time (it was verified at
+	// download, but the file sat in the user-writable data dir since):
+	// the updater re-verifies the assembled tree against this hash,
+	// so a mismatch here must fail the handoff, not propagate.
+	artifactSHA, artifactKind := "", ""
+	if m.staged != "" && m.artifact != nil {
+		if err := verifyHash(m.staged, m.artifact.SHA256); err != nil {
+			return fmt.Errorf("update: artifact re-verification at handoff: %w", err)
+		}
+		artifactSHA = m.artifact.SHA256
+		artifactKind = m.artifact.Type
+	}
+	pend := PendingUpdate{Version: ver, Root: root, Updater: bin, Staged: dir,
+		Artifact: m.staged, ArtifactSHA256: artifactSHA, ArtifactKind: artifactKind,
+		AtUnix: m.now().Unix()}
 	if err := writeJSON(pendingPath(m.DataDir), pend); err != nil {
 		return err
 	}
@@ -760,7 +774,7 @@ func (m *Manager) handoff(dir, ver string) error {
 	if spawn == nil {
 		spawn = spawnUpdaterDetached
 	}
-	return spawn(bin, spawnArgs(bin, root, ver, dir, resultPath(m.DataDir)), m.DataDir, m.onUpdaterExit)
+	return spawn(bin, spawnArgs(bin, root, ver, dir, resultPath(m.DataDir), pendingPath(m.DataDir), m.staged, artifactSHA, artifactKind), m.DataDir, m.onUpdaterExit)
 }
 
 // onUpdaterExit reports an updater process that died on its own. Only

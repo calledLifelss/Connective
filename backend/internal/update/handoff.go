@@ -38,7 +38,17 @@ type PendingUpdate struct {
 	// dir, where the unprivileged daemon could write it). Empty means
 	// the tree is already in place under Root (older daemons, tests).
 	Staged string `json:"staged,omitempty"`
-	AtUnix int64  `json:"atUnix"`
+	// Artifact is the downloaded zip the daemon hash-verified at
+	// download time, and its expected SHA256 + kind. The ELEVATED
+	// updater re-verifies the staged tree against this artifact
+	// before promoting it: the staged tree sits in a user-writable
+	// data dir across a window that can be minutes long (the user
+	// closing the app), and same-UID tampering there must not become
+	// root execution via promotion.
+	Artifact       string `json:"artifact,omitempty"`
+	ArtifactSHA256 string `json:"artifactSHA256,omitempty"`
+	ArtifactKind   string `json:"artifactKind,omitempty"`
+	AtUnix         int64  `json:"atUnix"`
 }
 
 // ResultUpdate is the updater's report, consumed once at daemon boot.
@@ -170,7 +180,11 @@ func lookPath(name string) (string, error) { return exec.LookPath(name) }
 
 // spawnArgs builds the updater command line. Everything travels in
 // argv so the (possibly elevated) updater never reads user env.
-func spawnArgs(updaterBin, root, version, staged, resultFile string) []string {
+// pendingFile lets the updater notice a user cancel (daemon removes
+// pending.json) and abort instead of activating anyway; artifact/
+// artifactSHA/artifactKind let it re-verify the staged tree against
+// the download-verified zip before promoting it as root.
+func spawnArgs(updaterBin, root, version, staged, resultFile, pendingFile, artifact, artifactSHA, artifactKind string) []string {
 	args := []string{
 		updaterBin, "apply",
 		"--install-root", root,
@@ -180,6 +194,18 @@ func spawnArgs(updaterBin, root, version, staged, resultFile string) []string {
 	}
 	if staged != "" {
 		args = append(args, "--staged-dir", staged)
+	}
+	if pendingFile != "" {
+		args = append(args, "--pending-file", pendingFile)
+	}
+	if artifact != "" {
+		args = append(args, "--artifact", artifact)
+	}
+	if artifactSHA != "" {
+		args = append(args, "--artifact-sha256", artifactSHA)
+	}
+	if artifactKind != "" {
+		args = append(args, "--artifact-kind", artifactKind)
 	}
 	return args
 }

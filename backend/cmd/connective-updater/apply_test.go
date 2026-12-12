@@ -1,8 +1,11 @@
 package main
 
 import (
+	"archive/zip"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +13,52 @@ import (
 
 	"connective/backend/internal/update"
 )
+
+// zipTreeFiles zips the files under dir (relative paths) into a temp
+// artifact and returns (zipPath, sha256hex).
+func zipTreeFiles(t *testing.T, dir string) (string, string) {
+	t.Helper()
+	zipPath := filepath.Join(t.TempDir(), "full.zip")
+	fh, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(fh)
+	err = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		w, err := zw.Create(rel)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fh.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return zipPath, fmt.Sprintf("%x", sum)
+}
 
 // applyTree builds a fake assembled tree for version v.
 func applyTree(t *testing.T, root, v string) {
@@ -84,10 +133,12 @@ func TestApplyPromotesStaged(t *testing.T) {
 	defer func() { waitExit = oldWait }()
 	staged := filepath.Join(t.TempDir(), "versions", "9.9.9")
 	applyTree(t, filepath.Dir(filepath.Dir(staged)), "9.9.9")
+	zipPath, zipSHA := zipTreeFiles(t, staged)
 	root := t.TempDir()
 	res := filepath.Join(t.TempDir(), "result.json")
 	err := run([]string{"apply", "--install-root", root, "--version", "9.9.9",
-		"--staged-dir", staged, "--result-file", res, "--wait-timeout", "5s"})
+		"--staged-dir", staged, "--result-file", res, "--wait-timeout", "5s",
+		"--artifact", zipPath, "--artifact-sha256", zipSHA, "--artifact-kind", "full"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +159,58 @@ func TestApplyPromotesStaged(t *testing.T) {
 	}
 	if !r.OK || r.Version != "9.9.9" {
 		t.Fatalf("result = %s", string(raw))
+	}
+}
+
+// A staged tree tampered with after download (content swapped
+// during the app-close window) must be refused before promotion.
+func TestApplyRejectsTamperedStagedTree(t *testing.T) {
+	stubSmoke(t, nil)
+	oldWait := waitExit
+	waitExit = func([]string, time.Duration) error { return nil }
+	defer func() { waitExit = oldWait }()
+	staged := filepath.Join(t.TempDir(), "versions", "9.9.9")
+	applyTree(t, filepath.Dir(filepath.Dir(staged)), "9.9.9")
+	zipPath, zipSHA := zipTreeFiles(t, staged)
+	// Tamper AFTER the artifact was verified/zipped.
+	if err := os.WriteFile(filepath.Join(staged, "connectived"), []byte("evil"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	res := filepath.Join(t.TempDir(), "result.json")
+	err := run([]string{"apply", "--install-root", root, "--version", "9.9.9",
+		"--staged-dir", staged, "--result-file", res, "--wait-timeout", "5s",
+		"--artifact", zipPath, "--artifact-sha256", zipSHA, "--artifact-kind", "full"})
+	if err == nil {
+		t.Fatal("tampered staged tree must be refused")
+	}
+	if _, serr := os.Stat(filepath.Join(root, "versions", "9.9.9")); !os.IsNotExist(serr) {
+		t.Fatalf("tampered tree must not be promoted (stat err=%v)", serr)
+	}
+}
+
+// A withdrawn pending contract (user pressed Cancel while the
+// updater waits) must abort the apply without writing a result.
+func TestApplyAbortsOnCancelledPending(t *testing.T) {
+	stubSmoke(t, nil)
+	oldWait := waitExit
+	waitExit = func([]string, time.Duration) error { return nil }
+	defer func() { waitExit = oldWait }()
+	root := t.TempDir()
+	applyTree(t, root, "9.9.9")
+	pending := filepath.Join(t.TempDir(), "pending.json") // never created = cancelled
+	res := filepath.Join(t.TempDir(), "result.json")
+	err := run([]string{"apply", "--install-root", root, "--version", "9.9.9",
+		"--result-file", res, "--wait-timeout", "5s", "--pending-file", pending})
+	if !errors.Is(err, errUpdaterCancelled) {
+		t.Fatalf("cancelled apply err = %v, want errUpdaterCancelled", err)
+	}
+	if _, serr := os.Stat(res); !os.IsNotExist(serr) {
+		t.Fatal("cancelled apply must not write a result")
+	}
+	in := &update.Installer{Root: root}
+	if got := in.Current(); got != "" {
+		t.Fatalf("cancelled apply must not activate, current=%q", got)
 	}
 }
 
