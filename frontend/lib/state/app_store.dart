@@ -536,9 +536,32 @@ class AppStore extends ChangeNotifier {
   /// while connected into a disconnect. Set by the connect paths.
   Future<void> Function()? _pendingAuthRetry;
 
+  /// Generation token for [_pendingAuthRetry]: the retry is armed at
+  /// operation entry and MUST be disarmed when that operation
+  /// completes without needing elevation. Without the token check a
+  /// stale retry survived successful operations and the next
+  /// unrelated unlock replayed it — e.g. toggling (and thus
+  /// disconnecting) a tunnel the user had since connected.
+  Object? _pendingAuthRetryToken;
+
+  Object _armAuthRetry(Future<void> Function() retry) {
+    final token = Object();
+    _pendingAuthRetryToken = token;
+    _pendingAuthRetry = retry;
+    return token;
+  }
+
+  void _clearAuthRetry(Object token) {
+    if (identical(_pendingAuthRetryToken, token)) {
+      _pendingAuthRetryToken = null;
+      _pendingAuthRetry = null;
+    }
+  }
+
   Future<void> Function()? consumeAuthRetry() {
     final retry = _pendingAuthRetry;
     _pendingAuthRetry = null;
+    _pendingAuthRetryToken = null;
     return retry;
   }
 
@@ -806,6 +829,7 @@ class AppStore extends ChangeNotifier {
   /// Cancel the elevation prompt (user dismissed the popup).
   void dismissAuthPrompt() {
     _pendingAuthRetry = null;
+    _pendingAuthRetryToken = null;
     authRequired = false;
     lastError = 'Administrator permission is required to manage the VPN.';
     notifyListeners();
@@ -1015,11 +1039,14 @@ class AppStore extends ChangeNotifier {
   Future<void> toggleConnection() async {
     // If elevation interrupts this call, the auth dialog retries this
     // exact operation (re-evaluated against the state at retry time).
-    _pendingAuthRetry = toggleConnection;
+    // Armed now, disarmed below unless elevation actually fired
+    // (authRequired) — a stale retry must never outlive success.
+    final token = _armAuthRetry(toggleConnection);
     if (ConnectionStates.isConnected(connectionState)) {
       await _guarded(() async {
         await client.call('connection.disconnect');
       });
+      if (!authRequired) _clearAuthRetry(token);
       return;
     }
     _connectCommand = true;
@@ -1034,6 +1061,7 @@ class AppStore extends ChangeNotifier {
     } finally {
       _connectCommand = false;
     }
+    if (!authRequired) _clearAuthRetry(token);
   }
 
   /// Mirror a failed connect into the Logs tab and settle on Disconnected.
@@ -1075,21 +1103,24 @@ class AppStore extends ChangeNotifier {
   /// up — drop and rebuild it against that server. A plain
   /// [toggleConnection] here would only disconnect, which is exactly
   /// what the server row's Connect/Reconnect button must not do.
-  Future<void> connectToServer(String id) {
-    _pendingAuthRetry = () => connectToServer(id);
-    return _guarded(() async {
-      await selectServer(id);
+  Future<void> connectToServer(String id) async {
+    final token = _armAuthRetry(() => connectToServer(id));
+    await _guarded(() async {
+      // A failed select (unknown server, transport, elevation)
+      // must abort: proceeding connected the PREVIOUS selection.
+      if (!await selectServer(id)) return;
       if (ConnectionStates.isConnected(connectionState)) {
         await reconnectToApply();
       } else {
         await toggleConnection();
       }
     });
+    if (!authRequired) _clearAuthRetry(token);
   }
 
-  Future<void> reconnectToApply() {
-    _pendingAuthRetry = reconnectToApply;
-    return _guarded(() async {
+  Future<void> reconnectToApply() async {
+    final token = _armAuthRetry(reconnectToApply);
+    await _guarded(() async {
       if (_reconnectingToApply ||
           !ConnectionStates.isConnected(connectionState)) {
         return;
@@ -1118,9 +1149,15 @@ class AppStore extends ChangeNotifier {
         _reconnectingToApply = false;
       }
     });
+    if (!authRequired) _clearAuthRetry(token);
   }
 
-  Future<void> selectServer(String id) => _guarded(() async {
+  /// Select a server; true only when the backend accepted the
+  /// selection. Callers that go on to connect must check this —
+  /// the old void/_guarded version swallowed select failures and
+  /// connectToServer then connected the previously selected server.
+  Future<bool> selectServer(String id) async {
+    final err = await _guardedResult(() async {
         final out = await client.call('servers.select', {'serverId': id});
         // The daemon echoes {auto, serverId}; older daemons return the
         // selection too (same shape since introduction), but stay
@@ -1142,6 +1179,8 @@ class AppStore extends ChangeNotifier {
         if (autoMode) selectedServerId = '';
         notifyListeners();
       });
+    return err == null;
+  }
 
   Future<void> testServers([List<String>? ids]) => _guarded(() async {
         final targets = ids ?? servers.map((s) => s.id).toList();

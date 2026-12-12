@@ -14,7 +14,9 @@ class _FakeClient extends BackendClient {
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   Object? errorFor; // thrown by the next guarded call
   Object? authSetError; // thrown by auth.set
+  Object? selectError; // thrown by servers.select only
   bool authAccepted = false;
+  final methods = <String>[];
 
   @override
   Stream<Map<String, dynamic>> get events => _events.stream;
@@ -30,6 +32,10 @@ class _FakeClient extends BackendClient {
   @override
   Future<dynamic> call(String method,
       [Map<String, dynamic>? payload]) async {
+    methods.add(method);
+    if (method == 'servers.select' && selectError != null) {
+      throw selectError!;
+    }
     if (method == 'auth.set') {
       if (authSetError != null) throw authSetError!;
       authAccepted = true;
@@ -87,6 +93,41 @@ void main() {
     store.dismissAuthPrompt();
     expect(store.authRequired, isFalse);
     expect(store.lastError, contains('Administrator permission'));
+  });
+
+  test('successful toggle leaves NO stale auth retry behind', () async {
+    await store.toggleConnection();
+    expect(client.methods, contains('connection.connect'));
+    // The old code armed _pendingAuthRetry at entry and never
+    // cleared it on success: the next unrelated unlock replayed a
+    // toggle against the then-live tunnel.
+    expect(store.consumeAuthRetry(), isNull);
+  });
+
+  test('elevation-interrupted toggle keeps a retry that re-runs it',
+      () async {
+    client.errorFor = Exception('elevation password required');
+    await store.toggleConnection();
+    expect(store.authRequired, isTrue);
+    final retry = store.consumeAuthRetry();
+    expect(retry, isNotNull);
+    client.errorFor = null;
+    client.methods.clear();
+    store.authRequired = false;
+    await retry!();
+    expect(client.methods, contains('connection.connect'));
+    expect(store.consumeAuthRetry(), isNull);
+  });
+
+  test('failed select aborts connectToServer (no previous-server connect)',
+      () async {
+    client.selectError = Exception('server "new-id" not found');
+    store.autoMode = false;
+    store.selectedServerId = 'prev-id';
+    await store.connectToServer('new-id');
+    expect(client.methods, isNot(contains('connection.connect')));
+    expect(client.methods, isNot(contains('connection.disconnect')));
+    expect(store.consumeAuthRetry(), isNull);
   });
 
   test('clearAuthPassword drops the cached flag even if the call fails',

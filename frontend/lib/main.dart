@@ -301,9 +301,13 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     if (ok == true) {
       // Password accepted and cached for the session: retry the exact
       // operation that asked for elevation (toggles re-evaluate state;
-      // a server switch retries the switch, not a disconnect).
-      final retry = store.consumeAuthRetry() ?? store.toggleConnection;
-      await retry();
+      // a server switch retries the switch, not a disconnect). With
+      // NO pending retry there is nothing to redo — the old
+      // `?? store.toggleConnection` fallback turned an unrelated
+      // unlock (e.g. a settings save) into a connect/disconnect
+      // toggle against the live tunnel.
+      final retry = store.consumeAuthRetry();
+      if (retry != null) await retry();
     } else {
       store.dismissAuthPrompt();
     }
@@ -363,8 +367,13 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     // users expect X / taskbar Close to exit; there the tray (when
     // enabled) catches *minimize* instead, and the tray menu's Exit
     // is the explicit quit path from the background.
-    if (shouldHideToTrayOnClose(
-        isWindows: Platform.isWindows, trayMode: _stitchState.trayMode == true)) {
+    // _trayActive guard: trayMode is the persisted preference, but
+    // tray INIT can fail (headless/no panel) leaving no tray icon
+    // to restore from — hiding then strands the window invisibly.
+    if (_trayActive &&
+        shouldHideToTrayOnClose(
+            isWindows: Platform.isWindows,
+            trayMode: _stitchState.trayMode == true)) {
       await _hideToTray();
       return;
     }
@@ -373,7 +382,7 @@ class _ConnectiveAppState extends State<ConnectiveApp>
 
   @override
   void onWindowMinimize() async {
-    if (_stitchState.trayMode == true) {
+    if (_trayActive && _stitchState.trayMode == true) {
       await _hideToTray();
     }
   }
