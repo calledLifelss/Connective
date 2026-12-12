@@ -37,9 +37,12 @@ PrivilegesRequiredOverridesAllowed=commandline
 ; Without this, Inno builds a 32-bit installer and {autopf} resolves
 ; to C:\Program Files (x86) even on 64-bit Windows (observed on a
 ; real dual-boot install: shortcut pointed into Program Files (x86)).
-; The app is x64-only (Flutter windows x64 runner), so force 64-bit.
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+; The app is x64-only (Flutter windows x64 runner + amd64 sing-box/
+; wintun payloads), so force 64-bit AND refuse ARM64: x64compatible
+; would happily install on ARM64 (x64 emulation) where the amd64
+; wintun driver cannot load and TUN is dead.
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
 OutputDir=installer-out
 OutputBaseFilename=Connective-{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
@@ -52,7 +55,11 @@ DirExistsWarning=no
 ; Restart Manager closes processes holding files being replaced (our
 ; image names only); the pre-install warning below sets expectations.
 CloseApplications=yes
-CloseApplicationsFilter=connective.exe,connectived.exe,connective-helper.exe,sing-box.exe
+; connective-updater.exe included: a detached updater waiting for
+; the app to close (up to 15 min) locks {app}\updater\*.exe, which
+; [Files] overwrites — omitting it wedged install/uninstall on a
+; file-in-use error instead of closing the waiter first.
+CloseApplicationsFilter=connective.exe,connectived.exe,connective-helper.exe,sing-box.exe,connective-updater.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -84,11 +91,21 @@ Filename: "{app}\versions\{#AppVersion}\connective.exe"; Description: "{cm:Launc
 [UninstallDelete]
 ; Trees/pointers the in-app updater adds are not in Inno's install
 ; records: without these, uninstall orphaned every updater-installed
-; version (and the current.txt pointing into them).
+; version (and the current.txt pointing into them). Also covered:
+; the current/previous symlink pair (best-effort on Windows), the
+; updater's own tree under {app}\updater, and the atomic-pointer
+; temp files (.current.tmp from symlink activation, .*.txt.tmp
+; from pointer rewrites).
 Type: filesandordirs; Name: "{app}\versions"
 Type: filesandordirs; Name: "{app}\staging"
+Type: filesandordirs; Name: "{app}\updater"
+Type: filesandordirs; Name: "{app}\current"
+Type: filesandordirs; Name: "{app}\previous"
 Type: files; Name: "{app}\current.txt"
 Type: files; Name: "{app}\previous.txt"
+Type: files; Name: "{app}\.current.tmp"
+Type: files; Name: "{app}\.current.txt.tmp"
+Type: files; Name: "{app}\.previous.txt.tmp"
 
 [Code]
 const
@@ -220,10 +237,24 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Installed: String;
 begin
   Result := '';
   if DowngradeBlocked(ExpandConstant('{app}')) then
+  begin
     Result := 'A newer version is already installed; refusing to downgrade.';
+    exit;
+  end;
+  { Capture the rollback anchor BEFORE [Files] overwrites
+    current.txt: the version being replaced becomes previous.txt,
+    so the updater's Rollback (and a failed health smoke) can
+    return to it. Without this, installer upgrades left the anchor
+    absent/stale and rollback was impossible. Fresh installs have
+    no current.txt and write nothing. }
+  Installed := ReadInstalledVersion(ExpandConstant('{app}'));
+  if (Installed <> '') and (Installed <> '{#AppVersion}') then
+    SaveStringToFile(ExpandConstant('{app}') + '\previous.txt', Installed, False);
 end;
 
 { Delete one candidate data dir only when it really holds
