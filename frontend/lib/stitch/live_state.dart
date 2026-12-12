@@ -38,6 +38,21 @@ class StitchLiveState extends ConnectiveState {
     onToggleFavorite = (id) => store.toggleFavorite(id);
     onPingAll = () => store.testServers();
     onSyncSubscription = () => store.updateSubscriptions(_liveSub()?.id);
+    onSubscriptionUpdate = (id) => store.updateSubscriptions(id);
+    onSubscriptionTestAll = (id) {
+      final ids = store.serversOf(id).map((srv) => srv.id).toList();
+      if (ids.isNotEmpty) store.testServers(ids);
+    };
+    onSubscriptionDelete = (ctx, id) {
+      Subscription? sub;
+      for (final s2 in store.subscriptions) {
+        if (s2.id == id) {
+          sub = s2;
+          break;
+        }
+      }
+      if (sub != null) subscriptionMenu(ctx, store, sub, 'delete');
+    };
     onAutoModeChanged = (auto) {
       if (auto) {
         store.selectServer('auto');
@@ -227,19 +242,18 @@ class StitchLiveState extends ConnectiveState {
             offline: s.health == 'unhealthy',
             fav: s.favorite,
             protocolLine: s.compactInfo,
+            subscriptionId: s.subscriptionId,
           ),
       ];
 
-  @override
-  StitchSubInfo? get liveSubscription {
-    final sub = _liveSub();
-    if (sub == null) return null;
+  StitchSubInfo _subInfo(Subscription sub) {
     final t = sub.traffic;
     final detailParts = <String>[
       '${sub.serverCount} servers',
       if (t.expiryLong().isNotEmpty) t.expiryLong(),
     ];
     return StitchSubInfo(
+      subId: sub.id,
       name: sub.name,
       detail: detailParts.join(' · '),
       usedText: t.hasLimit || sub.traffic.usedBytes > 0
@@ -251,6 +265,17 @@ class StitchLiveState extends ConnectiveState {
           sub.name.isEmpty ? 'C' : String.fromCharCode(sub.name.runes.first),
     );
   }
+
+  @override
+  StitchSubInfo? get liveSubscription {
+    final sub = _liveSub();
+    return sub == null ? null : _subInfo(sub);
+  }
+
+  @override
+  List<StitchSubInfo>? get liveSubscriptions => [
+        for (final sub in store.subscriptions) _subInfo(sub),
+      ];
 
   @override
   List<StitchLogRow>? get liveLogs => [

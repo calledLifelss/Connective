@@ -956,6 +956,14 @@ class ConnectivePageShell extends StatelessWidget {
                       title: title,
                       state: state,
                       leadingActions: headerActions),
+                  // Update sign on every tab (dashboard/routing/
+                  // settings/logs share this shell). The builder
+                  // returns zero-footprint when quiet, so this slot
+                  // costs nothing until an update is available —
+                  // including right after a manual "Check Now" on
+                  // the Settings tab.
+                  state.updateBannerBuilder?.call() ??
+                      const SizedBox.shrink(),
                   Expanded(child: child),
                 ],
               ),

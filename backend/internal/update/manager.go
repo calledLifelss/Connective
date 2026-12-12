@@ -16,9 +16,12 @@ import (
 	"connective/backend/internal/persistence"
 )
 
-// Check policy.
+// Check policy. Automatic checks run at most hourly: the daemon
+// ticks on this interval and MaybeCheckOnStartup/StartCheck(manual=
+// false) enforce the same bound against the persisted last-check
+// stamp (plus failure backoff), so a boot + tick can never double up.
 const (
-	CheckInterval   = 6 * time.Hour
+	CheckInterval   = time.Hour
 	backoffBase     = 5 * time.Minute
 	backoffMax      = 24 * time.Hour
 	minCheckSpacing = 60 * time.Second

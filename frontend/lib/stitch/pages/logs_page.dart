@@ -46,6 +46,13 @@ class LogsPage extends StatefulWidget {
 }
 
 class _LogsPageState extends State<LogsPage> {
+  // Explicit controller for the inner log list: without one, both the
+  // list and this page's outer scroll view claim the primary
+  // controller and the Scrollbar thumb binds to the outer (page)
+  // position — decoration that drags nothing. Sharing one controller
+  // between Scrollbar and ListView keeps thumb, wheel and drag in
+  // agreement (same pattern on dashboard/routing inner lists).
+  final ScrollController _logScroll = ScrollController();
   final TextEditingController _search = TextEditingController();
   String _level = 'all';
   bool _cleared = false;
@@ -95,6 +102,7 @@ class _LogsPageState extends State<LogsPage> {
 
   @override
   void dispose() {
+    _logScroll.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -211,7 +219,9 @@ class _LogsPageState extends State<LogsPage> {
                                     radius: const Radius.circular(6),
                                   ),
                                   child: Scrollbar(
+                                    controller: _logScroll,
                                     child: ListView.separated(
+                                      controller: _logScroll,
                                       itemCount: visibleLogs.length,
                                       separatorBuilder: (_, __) => Container(
                                           height: 1, color: C.onSurfaceA(0.10)),

@@ -24,11 +24,16 @@ class _Server {
   /// Live wiring: daemon server id ('' in demo) + protocol line.
   final String id;
   final String protocol;
+
+  /// Owning subscription id for the merged panel's sections (''
+  /// = manual/demo bucket).
+  final String subscriptionId;
   _Server(this.name, this.ms, this.flag,
       {required this.offline,
       required this.fav,
       this.id = '',
-      this.protocol = 'VLESS / REALITY'});
+      this.protocol = 'VLESS / REALITY',
+      this.subscriptionId = ''});
   String get msText => offline || ms < 0 ? '---' : '$ms ms';
 }
 
@@ -40,6 +45,24 @@ class _QuickNode {
   final String protocol;
   const _QuickNode(this.name, this.ms, this.flag,
       {this.id = '', this.protocol = 'VLESS / REALITY'});
+}
+
+/// One collapsible subscription section in the merged Servers panel.
+class _SubSection {
+  final String id; // subscription id; '__manual__' / '__demo__' buckets
+  final String name;
+  final String detail;
+  final String badge;
+  final bool manual;
+  final List<_Server> servers;
+  const _SubSection({
+    required this.id,
+    required this.name,
+    required this.detail,
+    required this.badge,
+    required this.servers,
+    this.manual = false,
+  });
 }
 
 const _quickNodes = [
@@ -61,6 +84,10 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
+  // Own controller for the server list (see logs_page): a bare
+  // Scrollbar here binds to the page's outer scroll position, so
+  // its thumb drags the page instead of this list.
+  final ScrollController _serverScroll = ScrollController();
   final ValueNotifier<Offset?> _pointer = ValueNotifier<Offset?>(null);
   final GlobalKey<VpnRobotState> _robotKey = GlobalKey();
   final GlobalKey<RoamingRobotOverlayState> _roamingKey = GlobalKey();
@@ -139,7 +166,11 @@ class _DashboardPageState extends State<DashboardPage> {
     return [
       for (final r in live)
         _Server(r.name, r.ms, r.flag,
-            offline: r.offline, fav: r.fav, id: r.id, protocol: r.protocolLine),
+            offline: r.offline,
+            fav: r.fav,
+            id: r.id,
+            protocol: r.protocolLine,
+            subscriptionId: r.subscriptionId),
     ];
   }
 
@@ -170,6 +201,12 @@ class _DashboardPageState extends State<DashboardPage> {
   String get _upText => s.isLive ? s.statUpText : _statUp;
   final TextEditingController _search = TextEditingController();
   String _filter = 'all';
+
+  /// Merged-panel expansion, materialized on first toggle from the
+  /// default (active server's section, else first section). Null =
+  /// nothing toggled yet.
+  Set<String>? _expandedSubs;
+  bool _demoSubDeleted = false;
 
   // dial extras driven by roaming robot
   bool _dialHidden = false;
@@ -209,6 +246,7 @@ class _DashboardPageState extends State<DashboardPage> {
     _pingTimer2?.cancel();
     _syncTimer?.cancel();
     _toggleTimer?.cancel();
+    _serverScroll.dispose();
     _search.dispose();
     _pointer.dispose();
     super.dispose();
@@ -377,6 +415,86 @@ class _DashboardPageState extends State<DashboardPage> {
     });
   }
 
+  // ---------------------------------------------------------- merged sections
+
+  /// Subscription sections for the merged Servers panel: one per
+  /// subscription (live), plus a manual bucket for servers with no
+  /// (known) subscription. Demo synthesizes a single section.
+  List<_SubSection> _sections() {
+    final all = _servers;
+    final liveSubs = s.liveSubscriptions;
+    if (liveSubs == null) {
+      if (_demoSubDeleted) return const [];
+      return [
+        _SubSection(
+          id: '__demo__',
+          name: s.liveSubscription?.name ?? 'شلنگگ',
+          detail: s.liveSubscription?.detail ??
+              '18 servers · Expires Jan 9, 2027',
+          badge: s.liveSubscription?.badgeLetter ?? 'ش',
+          servers: all,
+        ),
+      ];
+    }
+    final sections = <_SubSection>[];
+    final known = <String>{};
+    for (final sub in liveSubs) {
+      known.add(sub.subId);
+      sections.add(_SubSection(
+        id: sub.subId,
+        name: sub.name,
+        detail: sub.detail,
+        badge: sub.badgeLetter,
+        servers: [
+          for (final srv in all)
+            if (srv.subscriptionId == sub.subId) srv,
+        ],
+      ));
+    }
+    final manual = [
+      for (final srv in all)
+        if (!known.contains(srv.subscriptionId)) srv,
+    ];
+    if (manual.isNotEmpty) {
+      sections.add(_SubSection(
+        id: '__manual__',
+        name: 'Manual servers',
+        detail: '${manual.length} servers',
+        badge: 'M',
+        servers: manual,
+        manual: true,
+      ));
+    }
+    return sections;
+  }
+
+  String _defaultExpandedId(List<_SubSection> sections) {
+    if (sections.isEmpty) return '';
+    for (final srv in _servers) {
+      if (srv.name == s.activeNode) {
+        for (final sec in sections) {
+          if (sec.servers.contains(srv)) return sec.id;
+        }
+      }
+    }
+    return sections.first.id;
+  }
+
+  bool _sectionExpanded(_SubSection sec, List<_SubSection> sections) {
+    // Searching/filtering forces matches open so results are visible.
+    if (_search.text.trim().isNotEmpty || _filter != 'all') return true;
+    final set = _expandedSubs ?? {_defaultExpandedId(sections)};
+    return set.contains(sec.id);
+  }
+
+  void _toggleSection(_SubSection sec, List<_SubSection> sections) {
+    setState(() {
+      final set = {...(_expandedSubs ?? {_defaultExpandedId(sections)})};
+      if (!set.remove(sec.id)) set.add(sec.id);
+      _expandedSubs = set;
+    });
+  }
+
   bool _serverVisible(_Server srv) {
     var matchesFilter = true;
     if (_filter == 'healthy') matchesFilter = !srv.offline;
@@ -468,9 +586,10 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  /// Live-only notices above the grid (update banner, backend down,
-  /// foreign TUN, pending reconnect, last error). Zero footprint in
-  /// demo and in the quiet connected state.
+  /// Live-only notices above the grid (backend down, foreign TUN,
+  /// pending reconnect, last error). Zero footprint in demo and in
+  /// the quiet connected state. The update sign is NOT here: the
+  /// shared shell (ConnectivePageShell) hangs it on every tab.
   Widget _notices() {
     if (!s.isLive) return const SizedBox.shrink();
     final out = <Widget>[];
@@ -479,8 +598,6 @@ class _DashboardPageState extends State<DashboardPage> {
       out.add(w);
     }
 
-    final banner = s.updateBannerBuilder?.call();
-    if (banner != null) add(banner);
     if (s.errorText != null) {
       add(_notice(
         icon: Icons.error_outline,
@@ -1217,6 +1334,9 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   // -------------------------------------------------------------- subscription
+  // Quick Switch only now: subscription management (collapsible
+  // sections with per-sub Update/Test/Delete) lives in the merged
+  // Servers panel; this cell keeps the one-click fastest servers.
   Widget _subscriptionPanel() {
     return _panelWithKey(
       'subscription',
@@ -1225,167 +1345,9 @@ class _DashboardPageState extends State<DashboardPage> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: const EdgeInsets.all(C.md),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    C.surfaceContainer.withValues(alpha: 0.80),
-                    C.surfaceDim.withValues(alpha: 0.80)
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(C.rDefault),
-                border: Border.all(color: C.onSurfaceA(0.10)),
-                boxShadow: const [
-                  BoxShadow(
-                      color: Color(0x99000000),
-                      blurRadius: 20,
-                      offset: Offset(0, 8),
-                      spreadRadius: -8)
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: C.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(C.rDefault),
-                          border: Border.all(color: C.onSurfaceA(0.15)),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(s.liveSubscription?.badgeLetter ?? 'ش',
-                            style: T.headlineMd(color: C.primary)),
-                      ),
-                      const SizedBox(width: C.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(s.liveSubscription?.name ?? 'شلنگگ',
-                                style: T.titleMd(color: C.onSurface)),
-                            Text(
-                                s.liveSubscription?.detail ??
-                                    '18 servers · Expires Jan 9, 2027',
-                                style: T.monoSm(color: C.onSurfaceVariant)),
-                          ],
-                        ),
-                      ),
-                      HoverBuilder(
-                        builder: (context, hovered) => GestureDetector(
-                          onTap: _syncSubscription,
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: C.surfaceContainerHigh
-                                    .withValues(alpha: 0.85),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                    color: hovered
-                                        ? C.primary.withValues(alpha: 0.6)
-                                        : C.onSurfaceA(0.15)),
-                              ),
-                              alignment: Alignment.center,
-                              child: _SpinningIcon(
-                                  icon: Icons.sync,
-                                  spinning: s.isLive
-                                      ? s.syncingSubscription
-                                      : _syncSpinning,
-                                  size: 15,
-                                  color: hovered
-                                      ? C.onSurface
-                                      : C.onSurfaceVariant),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: C.xs),
-                      HoverBuilder(
-                        builder: (context, hovered) => GestureDetector(
-                          key: const Key('dash-add-subscription'),
-                          onTap: () => s.onAddSubscription?.call(context),
-                          // Right-click menu (secondary tap can't steal
-                          // the primary tap arena the way long-press can).
-                          onSecondaryTapDown: (d) => s.onSubscriptionMenu
-                              ?.call(context, d.globalPosition),
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: C.surfaceContainerHigh
-                                    .withValues(alpha: 0.85),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                    color: hovered
-                                        ? C.primary.withValues(alpha: 0.6)
-                                        : C.onSurfaceA(0.15)),
-                              ),
-                              alignment: Alignment.center,
-                              child: Icon(Icons.add,
-                                  size: 15,
-                                  color: hovered
-                                      ? C.onSurface
-                                      : C.onSurfaceVariant),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: C.sm),
-                  Row(
-                    children: [
-                      Text(s.liveSubscription?.usedText ?? '13 GB / 21 GB used',
-                          style: T.monoMd(color: C.onSurface)),
-                      const Spacer(),
-                      Text(s.liveSubscription?.percentText ?? '62%',
-                          style: T.monoMd(color: C.primary)),
-                    ],
-                  ),
-                  const SizedBox(height: C.sm),
-                  Container(
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: C.surfaceDim,
-                      borderRadius: BorderRadius.circular(9999),
-                      border: Border.all(color: C.onSurfaceA(0.10)),
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: s.liveSubscription?.fraction ?? 0.62,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: C.primaryContainer,
-                            borderRadius: BorderRadius.circular(9999),
-                            boxShadow: [
-                              BoxShadow(
-                                  color:
-                                      C.primaryContainer.withValues(alpha: 0.5),
-                                  blurRadius: 10)
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: C.md),
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
                   children: [
@@ -1405,6 +1367,9 @@ class _DashboardPageState extends State<DashboardPage> {
                 _quickGrid(),
               ],
             ),
+            Text(
+                'Subscriptions live in the Servers panel — expand one to see its servers.',
+                style: T.bodySm(color: C.onSurfaceVariant)),
           ],
         ),
       ),
@@ -1505,6 +1470,203 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  Widget _subAction({
+    required Key key,
+    required IconData icon,
+    required String tip,
+    required VoidCallback? onTap,
+    bool danger = false,
+    bool spinning = false,
+  }) {
+    return HoverBuilder(
+      builder: (context, hovered) => GestureDetector(
+        key: key,
+        onTap: onTap,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Tooltip(
+            message: tip,
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: C.surfaceContainerHigh.withValues(alpha: 0.85),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: hovered
+                      ? (danger ? C.error.withValues(alpha: 0.6) : C.primary.withValues(alpha: 0.6))
+                      : C.onSurfaceA(0.15),
+                ),
+              ),
+              alignment: Alignment.center,
+              child: _SpinningIcon(
+                  icon: icon,
+                  spinning: spinning,
+                  size: 13,
+                  color: hovered
+                      ? (danger ? C.error : C.onSurface)
+                      : C.onSurfaceVariant),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Collapsible subscription header for the merged Servers panel:
+  /// tap anywhere toggles expansion; Update / Test all / Delete sit
+  /// beside the name and never toggle (inner detectors win the arena).
+  Widget _subHeader(_SubSection sec, List<_SubSection> sections, bool expanded) {
+    final syncing =
+        sec.manual ? false : (s.isLive ? s.syncingSubscription : _syncSpinning);
+    final testing = s.isLive ? s.testingServers : _pingSpinning;
+    return HoverBuilder(
+      builder: (context, hovered) => GestureDetector(
+        key: Key('dash-sub-header-${sec.id}'),
+        onTap: () => _toggleSection(sec, sections),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: AnimatedContainer(
+            duration: C.stateChange,
+            curve: C.easeStateChange,
+            padding: const EdgeInsets.symmetric(
+                horizontal: C.md, vertical: C.sm),
+            decoration: BoxDecoration(
+              color: C.surfaceContainer.withValues(alpha: hovered ? 0.85 : 0.60),
+              borderRadius: BorderRadius.circular(C.rDefault),
+              border: Border.all(
+                  color: hovered
+                      ? C.primary.withValues(alpha: 0.6)
+                      : C.onSurfaceA(0.10)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: C.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(C.rSm),
+                    border: Border.all(color: C.onSurfaceA(0.15)),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(sec.badge,
+                      style: T.titleMd(color: C.primary)),
+                ),
+                const SizedBox(width: C.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(sec.name,
+                          style: T.titleMd(color: C.onSurface),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      Text(sec.detail,
+                          style: T.monoSm(color: C.onSurfaceVariant),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                    ],
+                  ),
+                ),
+                if (!sec.manual) ...[
+                  _subAction(
+                    key: Key('dash-sub-update-${sec.id}'),
+                    icon: Icons.sync,
+                    tip: 'Update subscription',
+                    spinning: syncing,
+                    onTap: () {
+                      final cb = s.onSubscriptionUpdate;
+                      if (cb != null) {
+                        cb(sec.id);
+                      } else {
+                        _syncSubscription();
+                      }
+                    },
+                  ),
+                  const SizedBox(width: C.xs),
+                  _subAction(
+                    key: Key('dash-sub-test-${sec.id}'),
+                    icon: Icons.speed_outlined,
+                    tip: 'Test all servers',
+                    spinning: testing,
+                    onTap: () {
+                      final cb = s.onSubscriptionTestAll;
+                      if (cb != null) {
+                        cb(sec.id);
+                      } else {
+                        _pingAll();
+                      }
+                    },
+                  ),
+                  const SizedBox(width: C.xs),
+                  _subAction(
+                    key: Key('dash-sub-delete-${sec.id}'),
+                    icon: Icons.delete_outline,
+                    tip: 'Delete subscription',
+                    danger: true,
+                    onTap: () {
+                      final cb = s.onSubscriptionDelete;
+                      if (cb != null) {
+                        cb(context, sec.id);
+                      } else if (!s.isLive) {
+                        setState(() => _demoSubDeleted = true);
+                      }
+                    },
+                  ),
+                  const SizedBox(width: C.xs),
+                ],
+                AnimatedRotation(
+                  turns: expanded ? 0.5 : 0,
+                  duration: C.stateChange,
+                  curve: C.easeStateChange,
+                  child: const Icon(Icons.expand_more,
+                      size: 18, color: C.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Merged list body: subscription sections (header + expanded
+  /// server rows). Sections with no visible servers hide while
+  /// searching/filtering; unfiltered they stay (with an empty caption
+  /// when expanded) so subs never silently vanish.
+  List<Widget> _sectionWidgets() {
+    final sections = _sections();
+    final filtering = _search.text.trim().isNotEmpty || _filter != 'all';
+    final out = <Widget>[];
+    for (final sec in sections) {
+      final visible = sec.servers.where(_serverVisible).toList();
+      if (filtering && visible.isEmpty) continue;
+      if (out.isNotEmpty) out.add(const SizedBox(height: C.sm));
+      final expanded = _sectionExpanded(sec, sections);
+      out.add(_subHeader(sec, sections, expanded));
+      if (expanded) {
+        out.add(const SizedBox(height: C.sm));
+        if (visible.isEmpty) {
+          out.add(Padding(
+            padding: const EdgeInsets.symmetric(
+                horizontal: C.md, vertical: C.sm),
+            child: Text('No servers in this subscription yet',
+                style: T.monoSm(color: C.onSurfaceVariant)),
+          ));
+        }
+        for (final srv in visible) {
+          out.add(Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _serverRow(srv),
+          ));
+        }
+      }
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------------- servers
   Widget _serversPanel() {
     return _panelWithKey(
@@ -1584,6 +1746,42 @@ class _DashboardPageState extends State<DashboardPage> {
                           ),
                         ),
                       ),
+                      const SizedBox(width: C.sm),
+                      HoverBuilder(
+                        builder: (context, hovered) => GestureDetector(
+                          key: const Key('dash-add-subscription'),
+                          onTap: () => s.onAddSubscription?.call(context),
+                          // Right-click menu (secondary tap can't steal
+                          // the primary tap arena the way long-press can).
+                          onSecondaryTapDown: (d) => s.onSubscriptionMenu
+                              ?.call(context, d.globalPosition),
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: Tooltip(
+                              message: 'Add subscription',
+                              child: Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: C.surfaceContainerHigh
+                                      .withValues(alpha: 0.85),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                      color: hovered
+                                          ? C.primary.withValues(alpha: 0.6)
+                                          : C.onSurfaceA(0.15)),
+                                ),
+                                alignment: Alignment.center,
+                                child: Icon(Icons.add,
+                                    size: 15,
+                                    color: hovered
+                                        ? C.onSurface
+                                        : C.onSurfaceVariant),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1626,22 +1824,21 @@ class _DashboardPageState extends State<DashboardPage> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(C.rDefault),
                 child: Scrollbar(
+                  controller: _serverScroll,
                   child: SingleChildScrollView(
+                    controller: _serverScroll,
                     padding: const EdgeInsets.all(C.sm),
                     child: Column(
                       children: [
-                        if (_servers.where(_serverVisible).isEmpty)
+                        if (_servers.where(_serverVisible).isEmpty ||
+                            _sections().isEmpty)
                           Padding(
                             padding: const EdgeInsets.all(C.md),
                             child: Text(
                                 'No servers yet — add a subscription to get started',
                                 style: T.monoSm(color: C.onSurfaceVariant)),
                           ),
-                        for (final srv in _servers.where(_serverVisible))
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: _serverRow(srv),
-                          ),
+                        ..._sectionWidgets(),
                       ],
                     ),
                   ),

@@ -313,4 +313,46 @@ void main() {
     expect(store.settings.tunEnabled, isNot(tun));
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  testWidgets('servers panel merges subscriptions into expandable sections',
+      (tester) async {
+    await wide(tester);
+    await tester.pumpWidget(ConnectiveApp(store: store));
+    await settle(tester);
+    await seedLab(tester);
+    await settle(tester);
+
+    // One section per subscription, servers expanded by default.
+    await see(tester, find.text('Lab'));
+    final header = find.byWidgetPredicate(
+        (w) => w.key?.toString().contains('dash-sub-header-') ?? false);
+    expect(header, findsOneWidget);
+    expect(find.byTooltip('Update subscription'), findsOneWidget);
+    expect(find.byTooltip('Test all servers'), findsOneWidget);
+    expect(find.byTooltip('Delete subscription'), findsOneWidget);
+    await see(tester, find.text('T1'));
+    final expandedCount = find.text('T1').evaluate().length;
+    expect(expandedCount, greaterThanOrEqualTo(2),
+        reason: 'quick-switch card + server row both show T1');
+
+    // Tapping the header collapses the section: the server row goes,
+    // the quick-switch card stays.
+    await tester.tap(header);
+    await settle(tester);
+    expect(find.text('T1').evaluate().length, expandedCount - 1);
+
+    // Tapping again re-expands.
+    await tester.tap(header);
+    await settle(tester);
+    expect(find.text('T1').evaluate().length, expandedCount);
+
+    // Delete asks first; cancelling keeps the subscription.
+    await tester.tap(find.byTooltip('Delete subscription'));
+    await settle(tester);
+    expect(find.text('Delete subscription?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(store.subscriptions, isNotEmpty);
+    await flushTimers(tester);
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }

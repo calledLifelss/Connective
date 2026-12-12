@@ -135,6 +135,23 @@ func (d *Daemon) initUpdates() {
 	d.mu.Unlock()
 }
 
+// updateCheckLoop re-runs the automatic check policy hourly for the
+// daemon's whole lifetime (previously checks only happened at boot,
+// so a long-running install could sit on an available update for
+// days). MaybeCheckOnStartup re-applies every gate each tick —
+// the auto-check setting, the hourly stale bound, failure backoff
+// and minimum spacing — so the loop itself stays dumb. Process-
+// lifetime goroutine: the daemon exits with the process.
+func (d *Daemon) updateCheckLoop() {
+	t := time.NewTicker(update.CheckInterval)
+	defer t.Stop()
+	for range t.C {
+		if m := d.updateManager(); m != nil {
+			m.MaybeCheckOnStartup()
+		}
+	}
+}
+
 func (d *Daemon) updateManager() *update.Manager {
 	d.mu.Lock()
 	defer d.mu.Unlock()

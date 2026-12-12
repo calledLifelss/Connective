@@ -15,6 +15,11 @@ class StitchServerRow {
   final bool offline;
   final bool fav;
   final String protocolLine;
+
+  /// Owning subscription id ('' = manually added server). The
+  /// dashboard groups rows into collapsible per-subscription
+  /// sections by this.
+  final String subscriptionId;
   const StitchServerRow({
     required this.id,
     required this.name,
@@ -23,12 +28,15 @@ class StitchServerRow {
     required this.offline,
     required this.fav,
     required this.protocolLine,
+    this.subscriptionId = '',
   });
   String get msText => offline || ms < 0 ? '---' : '$ms ms';
 }
 
 /// Subscription summary for the dashboard card / settings profile row.
 class StitchSubInfo {
+  /// Backend subscription id ('' in demo). Sections/buttons key on it.
+  final String subId;
   final String name;
   final String detail; // e.g. '18 servers · Expires Jan 9, 2027'
   final String usedText; // e.g. '13 GB / 21 GB used'
@@ -36,6 +44,7 @@ class StitchSubInfo {
   final double fraction; // 0..1 quota bar width (0 when unlimited)
   final String badgeLetter;
   const StitchSubInfo({
+    this.subId = '',
     required this.name,
     required this.detail,
     required this.usedText,
@@ -152,6 +161,10 @@ class ConnectiveState extends ChangeNotifier {
 
   List<StitchServerRow>? get liveServers => null;
   StitchSubInfo? get liveSubscription => null;
+
+  /// Every subscription (merged Servers panel sections). Null in
+  /// demo, where the dashboard synthesizes one section.
+  List<StitchSubInfo>? get liveSubscriptions => null;
   List<StitchLogRow>? get liveLogs => null;
   List<StitchAppRow>? get liveApps => null;
   bool? get liveAutoMode => null;
@@ -203,6 +216,13 @@ class ConnectiveState extends ChangeNotifier {
   void Function(String serverId)? onToggleFavorite;
   Future<void> Function()? onPingAll;
   void Function()? onSyncSubscription;
+
+  /// Per-subscription actions for the merged Servers panel section
+  /// headers (beside each sub name): refresh its servers, latency-
+  /// test only its servers, delete it (with confirm). Null = demo.
+  void Function(String subId)? onSubscriptionUpdate;
+  void Function(String subId)? onSubscriptionTestAll;
+  void Function(BuildContext context, String subId)? onSubscriptionDelete;
   void Function(bool auto)? onAutoModeChanged;
   void Function(BuildContext context)? onAddSubscription;
   void Function(BuildContext context, Offset position)? onSubscriptionMenu;
@@ -240,9 +260,9 @@ class ConnectiveState extends ChangeNotifier {
   void Function()? onReconnect;
   void Function()? onReconnectToApply;
 
-  /// Builds the shared update banner (components/update_banner.dart)
-  /// when live; null in demo. Rendered above the bento grid only when
-  /// an update is available (the banner itself is zero-footprint
-  /// otherwise).
+  /// Builds the shared update sign (components/update_banner.dart)
+  /// when live; null in demo. Mounted by ConnectivePageShell under
+  /// the header on every tab; zero-footprint unless an update is
+  /// available.
   Widget Function()? updateBannerBuilder;
 }

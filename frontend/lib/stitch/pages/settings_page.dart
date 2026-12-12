@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -133,8 +134,12 @@ class _SettingsPageState extends State<SettingsPage> {
                                   ),
                                   SettingRow(
                                     title: 'Minimize to system tray',
-                                    subtitle:
-                                        'Keep tunnel active in background when window closes',
+                                    // Windows: close always exits; the
+                                    // tray catches minimize instead
+                                    // (main.dart shouldHideToTrayOnClose).
+                                    subtitle: Platform.isWindows
+                                        ? 'Keep tunnel active in background when minimized (right-click tray: Connect/Disconnect, Exit)'
+                                        : 'Keep tunnel active in background when window closes',
                                     trailing: _sw(_minTrayNow, () {
                                       final v = !_minTrayNow;
                                       setState(() => _minTray = v);

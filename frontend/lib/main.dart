@@ -137,6 +137,15 @@ Future<void> _initDesktop(AppStore store) async {
   }
 }
 
+/// Whether a window-close gesture should hide to the tray instead of
+/// quitting. Minimize-to-tray does that on Linux/macOS; on Windows
+/// close always exits (the tray, when enabled, catches minimize —
+/// see onWindowClose). Pure so the platform matrix is unit-testable
+/// on any host.
+bool shouldHideToTrayOnClose(
+        {required bool isWindows, required bool trayMode}) =>
+    !isWindows && trayMode;
+
 class ConnectiveApp extends StatefulWidget {
   final AppStore store;
   final BackendLauncher? launcher;
@@ -349,7 +358,13 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     // tunnel/app process stay alive in the background. Otherwise
     // closing (X, Alt+F4, taskbar Close) quits fully: tunnel and
     // daemon go down with it.
-    if (_stitchState.trayMode == true) {
+    //
+    // Windows exception: closing the window always quits. Windows
+    // users expect X / taskbar Close to exit; there the tray (when
+    // enabled) catches *minimize* instead, and the tray menu's Exit
+    // is the explicit quit path from the background.
+    if (shouldHideToTrayOnClose(
+        isWindows: Platform.isWindows, trayMode: _stitchState.trayMode == true)) {
       await _hideToTray();
       return;
     }
@@ -424,7 +439,7 @@ class _ConnectiveAppState extends State<ConnectiveApp>
             label: connected ? 'Disconnect' : 'Connect',
             onClick: (_) => widget.store.toggleConnection()),
         MenuItem.separator(),
-        MenuItem(label: 'Quit', onClick: (_) => _quit()),
+        MenuItem(label: 'Exit', onClick: (_) => _quit()),
       ]));
     } catch (_) {}
   }
@@ -444,7 +459,10 @@ class _ConnectiveAppState extends State<ConnectiveApp>
   void onTrayIconMouseDown() => _showWindow();
 
   @override
-  void onTrayIconRightMouseDown() {
+  void onTrayIconRightMouseDown() async {
+    // Rebuild right before showing so Connect/Disconnect always
+    // matches the tunnel state at click time, not at last refresh.
+    await _refreshTrayMenu();
     unawaited(trayManager.popUpContextMenu());
   }
 

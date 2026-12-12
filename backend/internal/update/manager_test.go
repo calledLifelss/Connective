@@ -404,6 +404,15 @@ func TestManagerCachePersists(t *testing.T) {
 	}
 }
 
+// Automatic checks are hourly (daemon ticks on CheckInterval and
+// the stale gate uses the same bound): pin it so a silent drift back
+// to a multi-hour cadence gets caught.
+func TestCheckIntervalIsHourly(t *testing.T) {
+	if CheckInterval != time.Hour {
+		t.Fatalf("automatic update checks must run hourly, got %s", CheckInterval)
+	}
+}
+
 type failingProvider struct{}
 
 func (failingProvider) Name() string { return "failing" }

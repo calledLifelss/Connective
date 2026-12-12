@@ -23,6 +23,10 @@ class RoutingPage extends StatefulWidget {
 }
 
 class _RoutingPageState extends State<RoutingPage> {
+  // Own controller for the apps list (see logs_page): a bare
+  // Scrollbar here binds to the page's outer scroll position, so
+  // its thumb drags the page instead of this list.
+  final ScrollController _appsScroll = ScrollController();
   String _routeMode = 'global';
   String _dnsMode = 'proxy';
   String _splitMode = 'bypass';
@@ -123,6 +127,7 @@ class _RoutingPageState extends State<RoutingPage> {
 
   @override
   void dispose() {
+    _appsScroll.dispose();
     _mtu.dispose();
     _addApp.dispose();
     _filter.dispose();
@@ -481,7 +486,9 @@ class _RoutingPageState extends State<RoutingPage> {
             radius: const Radius.circular(6),
           ),
           child: Scrollbar(
+            controller: _appsScroll,
             child: SingleChildScrollView(
+              controller: _appsScroll,
               padding: const EdgeInsets.all(C.sm),
               child: Column(
                 children: [

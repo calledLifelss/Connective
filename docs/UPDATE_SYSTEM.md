@@ -2,10 +2,11 @@
 
 ## User experience
 
-Connective opens → background check (cached; at most every 6h, manual
-always allowed) → small Dashboard banner only when an update applies:
+Connective opens → background check (cached; at most hourly while
+running, manual always allowed) → small animated banner on every
+tab only when an update applies (✕ dismisses until a newer version):
 
-> Connective 0.2.1 is available · 5.2 MB · [Update now] [Later]
+> Connective 0.2.1 is available · 5.2 MB · [Update] [✕]
 
 Update now → details dialog (current → new, notes, size, type) →
 Downloading (real bytes/percent/speed/ETA) → Verifying… → Install now →
@@ -18,7 +19,7 @@ touch the working install:
 - install failure: "The update could not be installed. Your current
   version is still safe."
 
-Dismissing (Later) hides the banner until a NEWER version appears;
+Dismissing (✕) hides the banner until a NEWER version appears;
 Settings → UPDATES holds version, channel (stable/beta/dev),
 auto-check, manual check, and last-checked time.
 

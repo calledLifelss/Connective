@@ -232,6 +232,9 @@ func run() error {
 	if m := d.updateManager(); m != nil {
 		go m.MaybeCheckOnStartup()
 	}
+	// Hourly automatic checks for long-running installs (gated by
+	// the auto-check setting + backoff inside the manager).
+	go d.updateCheckLoop()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)

@@ -191,8 +191,16 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('update-banner')), findsOneWidget);
 
-    // Later dismisses until a newer version appears.
-    await tester.tap(find.text('Later'));
+    // The sign hangs on every tab (shell-mounted), not just Dashboard.
+    await tester.tap(find.byIcon(Icons.alt_route));
+    await settle(tester);
+    expect(find.byKey(const Key('update-banner')), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.dashboard));
+    await settle(tester);
+    expect(find.byKey(const Key('update-banner')), findsOneWidget);
+
+    // ✕ dismisses until a newer version appears.
+    await tester.tap(find.byKey(const Key('update-banner-dismiss')));
     await waitState(tester, () => store.updateState == 'idle');
     await settle(tester);
     expect(find.byKey(const Key('update-banner')), findsNothing);
