@@ -215,6 +215,67 @@ func TestGenerateAndroidSplitPackages(t *testing.T) {
 	}
 }
 
+// Iran Direct on Android: same rule-sets/direct rules/DNS profile as
+// desktop, still without any process_name rule (per-app membership is
+// the VPN builder's job; destination rules are the core's).
+func TestGenerateAndroidIranDirect(t *testing.T) {
+	opts := DefaultAndroidOptions()
+	opts.Mode = ModeIranDirect
+	opts.RuleSetDir = "/data/files/rule-sets"
+	raw, err := GenerateAndroid(testVLESSServer(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dump := string(raw)
+	if strings.Contains(dump, "process_name") {
+		t.Fatal("android iran config must never contain process_name")
+	}
+	for _, want := range []string{
+		`"tag": "geoip-ir"`, `"tag": "geosite-ir"`,
+		`"initial_path": "/data/files/rule-sets/geoip-ir.srs"`,
+		`"initial_path": "/data/files/rule-sets/geosite-ir.srs"`,
+		`"detour": "proxy"`,
+		`"server": "178.22.122.100"`,
+		`"server": "cloudflare-dns.com"`,
+	} {
+		if !strings.Contains(dump, want) {
+			t.Fatalf("android iran config missing %s", want)
+		}
+	}
+	var cfg struct {
+		Route struct {
+			Final string           `json:"final"`
+			Rules []map[string]any `json:"rules"`
+		} `json:"route"`
+		DNS struct {
+			Final string `json:"final"`
+		} `json:"dns"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Route.Final != "proxy" || cfg.DNS.Final != "remote-dns" {
+		t.Fatalf("bad finals route=%q dns=%q", cfg.Route.Final, cfg.DNS.Final)
+	}
+	direct := 0
+	for _, r := range cfg.Route.Rules {
+		if _, ok := r["rule_set"]; ok && r["outbound"] == "direct" {
+			direct++
+		}
+	}
+	if direct != 2 {
+		t.Fatalf("want 2 iran direct rules (geoip+geosite), got %d: %v", direct, cfg.Route.Rules)
+	}
+	// Non-iran android configs stay rule_set-free.
+	raw, err = GenerateAndroid(testVLESSServer(), DefaultAndroidOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "rule_set") {
+		t.Fatal("default android config must not emit rule_set")
+	}
+}
+
 // Outbound reuse: all desktop-supported protocols must render on Android.
 func TestGenerateAndroidGroupOutbounds(t *testing.T) {
 	vless := testVLESSServer()

@@ -208,6 +208,36 @@ void main() {
     await flushTimers(tester);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
+  testWidgets('routing page Iran Direct bundles routing + DNS modes',
+      (tester) async {
+    Future<void> waitFor(bool Function() cond) async {
+      for (var i = 0; i < 10 && !cond(); i++) {
+        await tester
+            .runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
+        await settle(tester);
+      }
+    }
+
+    await wide(tester);
+    await tester.pumpWidget(ConnectiveApp(store: store));
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.alt_route));
+    await settle(tester);
+    expect(find.text('Routing mode'), findsOneWidget);
+    // Force System DNS first so the Iran bundle flip is observable.
+    await tester.tap(find.text('System'));
+    await waitFor(() => store.settings.dnsMode == 'system');
+    expect(store.settings.dnsMode, 'system');
+    // One tap on Iran Direct: routing mode + proxy-aware DNS (the
+    // backend renders that pair as the Iran DNS profile).
+    await tester.tap(find.text('Iran Direct'));
+    await waitFor(() => store.settings.routingMode == 'iran-direct');
+    expect(store.settings.routingMode, 'iran-direct');
+    await waitFor(() => store.settings.dnsMode == 'proxy-aware');
+    expect(store.settings.dnsMode, 'proxy-aware');
+    await flushTimers(tester);
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   testWidgets('large subscription stays usable', (tester) async {
     await wide(tester);
     await tester.runAsync(() => store.addSubscription(

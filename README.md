@@ -20,8 +20,10 @@ only and never claims a state the daemon didn't report.
   process (start/stop/restart, no orphans).
 - **TUN** — full-tunnel mode with foreign-tunnel conflict detection
   (fails safely instead of corrupting routes).
-- **Routing** — global and rules modes applied through the core,
--   plus per-app split tunneling (bypass listed apps, or VPN only
+- **Routing** — global, rules, and **Iran Direct** modes applied
+-   through the core (Iranian IPs/domains direct with Shecan DNS,
+-   everything else via VPN; see `docs/IRAN_DIRECT.md`), plus
+-   per-app split tunneling (bypass listed apps, or VPN only
 -   listed apps; running apps first in the picker).
 - **DNS** — system, custom, and proxy-aware modes with leak-aware
   handling.
@@ -68,8 +70,9 @@ sing-box core + connective-helper (privileged TUN/firewall ops)
 - `scripts/` — release automation skeleton (manifest/sign/delta/verify).
 
 Key docs: `docs/ARCHITECTURE.md`, `docs/IPC_CONTRACT.md`,
-`docs/UPDATE_SYSTEM.md`, `docs/UPDATE_SECURITY.md`,
-`docs/UPDATE_ARCHITECTURE.md`, `docs/GITHUB_RELEASE.md`.
+`docs/IRAN_DIRECT.md`, `docs/UPDATE_SYSTEM.md`,
+`docs/UPDATE_SECURITY.md`, `docs/UPDATE_ARCHITECTURE.md`,
+`docs/GITHUB_RELEASE.md`.
 
 ## Platform support
 

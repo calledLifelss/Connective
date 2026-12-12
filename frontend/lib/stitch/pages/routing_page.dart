@@ -60,6 +60,18 @@ class _RoutingPageState extends State<RoutingPage> {
   }
 
   void _setRoute(String v) {
+    // Iran Direct sends Iranian traffic outside the tunnel, which
+    // the kill switch blocks by design (backend rejects the pair).
+    // Say so here — this page has no error banner of its own.
+    if (v == 'iran-direct' && _killNow) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Iran Direct conflicts with the kill switch — turn it off first.'),
+        ),
+      );
+      return;
+    }
     setState(() => _routeMode = v);
     widget.state.onRoutingModeChanged?.call(v);
   }
@@ -171,6 +183,14 @@ class _RoutingPageState extends State<RoutingPage> {
                                         'Bypass LAN/private, route the rest by rule',
                                     active: _routeModeNow == 'rules',
                                     onTap: () => _setRoute('rules'),
+                                  ),
+                                  RadioOption(
+                                    icon: Icons.flag_outlined,
+                                    title: 'Iran Direct',
+                                    subtitle:
+                                        'Iranian sites direct (Shecan DNS), rest via VPN',
+                                    active: _routeModeNow == 'iran-direct',
+                                    onTap: () => _setRoute('iran-direct'),
                                   ),
                                 ],
                               ),

@@ -2,6 +2,7 @@ package configgen
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"connective/backend/internal/servers"
@@ -518,6 +519,222 @@ func TestSplitBypassPrecedesModeRule(t *testing.T) {
 		}
 		if _, ok := rules[0]["process_name"]; !ok {
 			t.Fatalf("%s: split rule must come first: %v", mode, rules[0])
+		}
+	}
+}
+
+// Iran Direct (docs/IRAN_DIRECT.md): remote geoip-ir/geosite-ir
+// rule-sets detouring via the proxy, direct rules for both after
+// sniff (and after split rules), private/LAN direct, final still
+// proxy; no rule_set leaks into global/rules configs.
+func TestIranDirectRouteAndRuleSets(t *testing.T) {
+	s := mustParse(t, "trojan://pw@trojan.example.org:443#T")
+	opts := DefaultOptions()
+	opts.Mode = ModeIranDirect
+	opts.RuleSetDir = "/data/rule-sets"
+	raw, err := Generate(s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Route struct {
+			Final   string           `json:"final"`
+			Rules   []map[string]any `json:"rules"`
+			RuleSet []struct {
+				Tag            string            `json:"tag"`
+				Type           string            `json:"type"`
+				Format         string            `json:"format"`
+				URL            string            `json:"url"`
+				UpdateInterval string            `json:"update_interval"`
+				HTTPClient     map[string]string `json:"http_client"`
+				InitialPath    string            `json:"initial_path"`
+			} `json:"rule_set"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Route.Final != "proxy" {
+		t.Fatalf("iran final must stay proxy, got %q", cfg.Route.Final)
+	}
+	if len(cfg.Route.RuleSet) != 2 {
+		t.Fatalf("want 2 rule-sets, got %+v", cfg.Route.RuleSet)
+	}
+	wantTags := []string{"geoip-ir", "geosite-ir"}
+	wantFiles := []string{"geoip-ir.srs", "geosite-ir.srs"}
+	for i, rs := range cfg.Route.RuleSet {
+		if rs.Tag != wantTags[i] || rs.Type != "remote" || rs.Format != "binary" {
+			t.Fatalf("rule-set %d shape: %+v", i, rs)
+		}
+		if rs.HTTPClient["detour"] != "proxy" {
+			t.Fatalf("rule-set %d must download via proxy detour: %+v", i, rs)
+		}
+		if rs.InitialPath != "/data/rule-sets/"+wantFiles[i] {
+			t.Fatalf("rule-set %d initial_path = %q", i, rs.InitialPath)
+		}
+	}
+	// Rule order: sniff ... geoip-ir direct, geosite-ir direct,
+	// ip_is_private direct. Split rules (none here) precede via
+	// existing code path; sniff must precede the domain matcher.
+	geoipAt, geositeAt, privAt, sniffSeen := -1, -1, -1, false
+	for i, r := range cfg.Route.Rules {
+		if r["action"] == "sniff" {
+			sniffSeen = true
+		}
+		if rs, ok := r["rule_set"].([]any); ok && len(rs) == 1 {
+			switch rs[0] {
+			case "geoip-ir":
+				geoipAt = i
+				if r["outbound"] != "direct" {
+					t.Fatalf("geoip-ir must route direct: %v", r)
+				}
+			case "geosite-ir":
+				geositeAt = i
+				if r["outbound"] != "direct" {
+					t.Fatalf("geosite-ir must route direct: %v", r)
+				}
+			}
+		}
+		if v, ok := r["ip_is_private"]; ok && v == true {
+			privAt = i
+		}
+	}
+	if !sniffSeen || geoipAt < 0 || geositeAt < 0 || privAt < 0 || !(geoipAt < geositeAt && geositeAt < privAt) {
+		t.Fatalf("bad iran rule order sniff=%v geoip=%d geosite=%d private=%d: %v",
+			sniffSeen, geoipAt, geositeAt, privAt, cfg.Route.Rules)
+	}
+	if _, deprecated := rawRuleSetField(t, s, opts, "download_detour"); deprecated {
+		t.Fatal("deprecated download_detour must not be emitted (sing-box 1.14)")
+	}
+	// Without a RuleSetDir there is no initial_path (tests/embedders).
+	opts.RuleSetDir = ""
+	raw, err = Generate(s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "initial_path") {
+		t.Fatal("empty RuleSetDir must omit initial_path")
+	}
+	// Global/rules configs carry no rule_set at all.
+	for _, m := range []Mode{ModeGlobal, ModeRules} {
+		o := DefaultOptions()
+		o.Mode = m
+		raw, _ := Generate(s, o)
+		if strings.Contains(string(raw), "rule_set") {
+			t.Fatalf("mode %s must not emit rule_set", m)
+		}
+	}
+	// Split bypass still wins over the iran rules.
+	o := DefaultOptions()
+	o.Mode = ModeIranDirect
+	o.SplitMode = "bypass"
+	o.SplitApps = []string{"firefox"}
+	_, rules := routeOf(t, o)
+	if _, ok := rules[0]["process_name"]; !ok {
+		t.Fatalf("split rule must precede iran rules: %v", rules[0])
+	}
+}
+
+// rawRuleSetField reports whether any route.rule_set object carries
+// the named JSON field (used to pin the deprecated-field ban).
+func rawRuleSetField(t *testing.T, s *servers.Server, opts Options, field string) (any, bool) {
+	t.Helper()
+	raw, err := Generate(s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Route struct {
+			RuleSet []map[string]any `json:"rule_set"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, rs := range cfg.Route.RuleSet {
+		if v, ok := rs[field]; ok {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// Iran Direct DNS: geosite-ir names via Shecan, rest via Cloudflare
+// DoH through the proxy, local resolver as bootstrap. Explicit
+// "system" DNS still wins over the bundled profile.
+func TestIranDirectDNS(t *testing.T) {
+	s := mustParse(t, "trojan://pw@trojan.example.org:443#T")
+	type dnsShape struct {
+		Servers []struct {
+			Tag    string `json:"tag"`
+			Type   string `json:"type"`
+			Server string `json:"server"`
+			Path   string `json:"path"`
+			Detour string `json:"detour"`
+		} `json:"servers"`
+		Rules []map[string]any `json:"rules"`
+		Final string           `json:"final"`
+	}
+	gen := func(dnsMode string) dnsShape {
+		opts := DefaultOptions()
+		opts.Mode = ModeIranDirect
+		opts.DNSMode = dnsMode
+		raw, err := Generate(s, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			DNS dnsShape `json:"dns"`
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg.DNS
+	}
+	d := gen("proxy-aware")
+	if d.Final != "remote-dns" {
+		t.Fatalf("iran final dns = %q", d.Final)
+	}
+	byTag := map[string]int{}
+	for i, srv := range d.Servers {
+		byTag[srv.Tag] = i
+	}
+	ir := d.Servers[byTag["iran-dns"]]
+	if ir.Type != "udp" || ir.Server != "178.22.122.100" {
+		t.Fatalf("iran-dns must be Shecan UDP: %+v", ir)
+	}
+	rem := d.Servers[byTag["remote-dns"]]
+	if rem.Type != "https" || rem.Server != "cloudflare-dns.com" || rem.Path != "/dns-query" || rem.Detour != "proxy" {
+		t.Fatalf("remote-dns must be Cloudflare DoH via proxy: %+v", rem)
+	}
+	found := false
+	for _, r := range d.Rules {
+		if rs, ok := r["rule_set"].([]any); ok && len(rs) == 1 && rs[0] == "geosite-ir" && r["server"] == "iran-dns" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("dns rule geosite-ir -> iran-dns missing: %v", d.Rules)
+	}
+	// Group config: detours resolve to the selector tag (same
+	// "proxy" name), rule-sets present identically.
+	opts := DefaultOptions()
+	opts.Mode = ModeIranDirect
+	raw, err := GenerateGroup(groupServers(t), "", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"tag": "geosite-ir"`) || !strings.Contains(string(raw), `"detour": "proxy"`) {
+		t.Fatal("group iran config missing rule-set/proxy detour")
+	}
+	// Explicit system DNS overrides the bundled iran profile.
+	d = gen("system")
+	if d.Final != "local-dns" {
+		t.Fatalf("system override: final = %q", d.Final)
+	}
+	for _, srv := range d.Servers {
+		if srv.Tag == "iran-dns" || srv.Tag == "remote-dns" {
+			t.Fatalf("system mode must not carry iran dns servers: %+v", d.Servers)
 		}
 	}
 }

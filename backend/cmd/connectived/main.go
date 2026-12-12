@@ -37,6 +37,7 @@ import (
 	"connective/backend/internal/persistence"
 	"connective/backend/internal/platform"
 	"connective/backend/internal/routing"
+	"connective/backend/internal/rulesets"
 	"connective/backend/internal/selector"
 	"connective/backend/internal/servers"
 	"connective/backend/internal/settings"
@@ -677,8 +678,25 @@ func (d *Daemon) renderConfig(targets []*servers.Server, activeID string) ([]byt
 	st := d.settings
 	d.mu.Unlock()
 	mode := configgen.ModeGlobal
-	if st.RoutingMode == "rules" {
+	switch st.RoutingMode {
+	case settings.RoutingRules:
 		mode = configgen.ModeRules
+	case settings.RoutingIranDirect:
+		mode = configgen.ModeIranDirect
+	}
+	// Iran Direct seeds its rule-set files before the core starts:
+	// with a seed on disk a failed via-proxy refresh is non-fatal,
+	// without one the core's startup fetch failure kills the connect
+	// (see internal/rulesets). Best-effort — the core fetch is the
+	// fallback when the direct download is filtered.
+	ruleSetDir := ""
+	if mode == configgen.ModeIranDirect {
+		ruleSetDir = rulesets.Dir(d.dataDir)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := rulesets.Ensure(ctx, ruleSetDir, rulesets.IranSources); err != nil {
+			d.log.Warn("iran rule-set seeds: %v", err)
+		}
+		cancel()
 	}
 	// Split tunneling matches on process_name, which sing-box can only
 	// observe on TUN traffic: with TUN off the rules are silently dead.
@@ -709,6 +727,7 @@ func (d *Daemon) renderConfig(targets []*servers.Server, activeID string) ([]byt
 		SplitMode:       st.SplitMode,
 		SplitApps:       st.SplitApps,
 		DNSMode:         st.DNSMode,
+		RuleSetDir:      ruleSetDir,
 	}
 	d.mu.Lock()
 	d.mu.Unlock()

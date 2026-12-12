@@ -13,6 +13,8 @@ class AppSettings {
 
   final bool autoConnect;
   final bool autoMode;
+  /// 'global' | 'rules' | 'iran-direct' (Iran split-tunnel preset,
+  /// docs/IRAN_DIRECT.md).
   final String routingMode;
   final String dnsMode;
   final bool tunEnabled;

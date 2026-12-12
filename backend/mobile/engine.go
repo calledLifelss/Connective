@@ -44,6 +44,7 @@ import (
 	"connective/backend/internal/logging"
 	"connective/backend/internal/persistence"
 	"connective/backend/internal/platform"
+	"connective/backend/internal/rulesets"
 	"connective/backend/internal/selector"
 	"connective/backend/internal/servers"
 	"connective/backend/internal/settings"
@@ -95,6 +96,9 @@ type Engine struct {
 	store      *persistence.Store
 	controller Controller
 	machine    *connection.Machine
+	// dataDir is the app-private files dir from Open; Iran Direct
+	// rule-set seeds live under it (rulesets.Dir).
+	dataDir string
 
 	mu         sync.Mutex
 	settings   settings.Settings
@@ -159,6 +163,7 @@ func Open(dataDir string, controller Controller) (*Engine, error) {
 		store:      store,
 		controller: controller,
 		machine:    connection.NewMachine(),
+		dataDir:    dir,
 		settings:   settings.Defaults(),
 		histories:  map[string][]int64{},
 	}
@@ -628,8 +633,23 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 	list := append([]*servers.Server(nil), e.serverList...)
 	e.mu.Unlock()
 	mode := configgen.ModeGlobal
-	if st.RoutingMode == "rules" {
+	switch st.RoutingMode {
+	case settings.RoutingRules:
 		mode = configgen.ModeRules
+	case settings.RoutingIranDirect:
+		mode = configgen.ModeIranDirect
+	}
+	// Iran Direct seeds its rule-set files under the app-private
+	// data dir first (best-effort; the core's via-proxy fetch is the
+	// fallback) — same rationale as the desktop daemon.
+	ruleSetDir := ""
+	if mode == configgen.ModeIranDirect {
+		ruleSetDir = rulesets.Dir(e.dataDir)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := rulesets.Ensure(ctx, ruleSetDir, rulesets.IranSources); err != nil {
+			e.log.Warn("mobile: iran rule-set seeds: %v", err)
+		}
+		cancel()
 	}
 	// Server endpoints are excluded from VPN routes so the core's own
 	// sockets cannot loop into the TUN. Hostnames must be resolved to
@@ -659,6 +679,7 @@ func (e *Engine) buildConfig(target *servers.Server) ([]byte, error) {
 		ExcludeAddrs: exclude,
 		ServerPins:   pins,
 		DNSMode:      st.DNSMode,
+		RuleSetDir:   ruleSetDir,
 		Split:        configgen.AndroidSplit{Mode: splitModeOrOff(st.SplitMode), Packages: pkgs},
 	}
 	if auto {

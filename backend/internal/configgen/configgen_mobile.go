@@ -34,6 +34,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"connective/backend/internal/rulesets"
 	"connective/backend/internal/servers"
 )
 
@@ -81,7 +82,13 @@ type AndroidOptions struct {
 	// stalling every proxy dial and proxy-DNS exchange with it).
 	ServerPins map[string]string
 	// DNSMode selects the DNS posture ("proxy-aware" default, "system").
+	// ModeIranDirect overrides it with the Iran DNS profile unless
+	// DNSMode is "system" (same as desktop).
 	DNSMode string
+	// RuleSetDir holds the Iran rule-set seed files referenced as
+	// initial_path in ModeIranDirect (app-private files dir; the
+	// engine seeds it via rulesets.Ensure). Empty omits initial_path.
+	RuleSetDir string
 	// Split records the Android per-app selection for auditability.
 	// It is enforced natively, never rendered into route rules.
 	Split AndroidSplit
@@ -102,7 +109,7 @@ func GenerateAndroid(s *servers.Server, opts AndroidOptions) ([]byte, error) {
 	applyServerPin(outbound, opts, s)
 	cfg := androidBase(opts)
 	cfg["outbounds"] = append([]any{outbound}, systemOutbounds()...)
-	cfg["route"] = androidRouteConfig(opts.Mode, "proxy")
+	cfg["route"] = androidRouteConfig(opts.Mode, "proxy", opts.RuleSetDir)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -153,7 +160,7 @@ func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts Android
 	outbounds = append(outbounds, systemOutbounds()...)
 	cfg := androidBase(opts)
 	cfg["outbounds"] = outbounds
-	cfg["route"] = androidRouteConfig(opts.Mode, ProxyTag)
+	cfg["route"] = androidRouteConfig(opts.Mode, ProxyTag, opts.RuleSetDir)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -178,7 +185,7 @@ func applyServerPin(outbound map[string]any, opts AndroidOptions, s *servers.Ser
 func androidBase(opts AndroidOptions) map[string]any {
 	cfg := map[string]any{
 		"log":      map[string]any{"level": firstNonEmpty(opts.LogLevel, "info")},
-		"dns":      dnsConfig(opts.DNSMode),
+		"dns":      dnsConfigFor(opts.Mode, opts.DNSMode),
 		"inbounds": androidInbounds(opts),
 	}
 	if opts.ClashPort > 0 {
@@ -294,13 +301,21 @@ func cleanAndroidPackages(in []string) []string {
 // androidRouteConfig renders routing without any process_name rules:
 // Android per-app membership is enforced by the VPN builder, never by
 // the core. Mode still decides LAN/private handling, exactly like the
-// desktop posture.
-func androidRouteConfig(mode Mode, final string) map[string]any {
+// desktop posture. Iran Direct adds the geoip-ir/geosite-ir direct
+// rules after the DNS hijack (destination-based, so per-app VPN
+// membership above still decides who enters the TUN at all).
+func androidRouteConfig(mode Mode, final string, ruleSetDir string) map[string]any {
 	rules := []any{
 		map[string]any{"action": "sniff"},
 		map[string]any{"protocol": "dns", "action": "hijack-dns"},
 	}
-	if mode == ModeRules {
+	if mode == ModeIranDirect {
+		rules = append(rules,
+			map[string]any{"rule_set": []string{rulesets.GeoIPIRTag}, "action": "route", "outbound": "direct"},
+			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "action": "route", "outbound": "direct"},
+		)
+	}
+	if mode == ModeRules || mode == ModeIranDirect {
 		rules = append(rules, map[string]any{"ip_is_private": true, "action": "route", "outbound": "direct"})
 	} else {
 		rules = append(rules, map[string]any{
@@ -312,10 +327,14 @@ func androidRouteConfig(mode Mode, final string) map[string]any {
 	if final == "" {
 		final = "proxy"
 	}
-	return map[string]any{
+	route := map[string]any{
 		"rules":                   rules,
 		"final":                   final,
 		"auto_detect_interface":   true,
 		"default_domain_resolver": "local-dns",
 	}
+	if mode == ModeIranDirect {
+		route["rule_set"] = iranRuleSets(final, ruleSetDir)
+	}
+	return route
 }

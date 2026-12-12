@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"connective/backend/internal/rulesets"
 	"connective/backend/internal/servers"
 )
 
@@ -27,6 +28,12 @@ const (
 	ModeGlobal Mode = "global"
 	// ModeRules bypasses LAN/private addresses and routes the rest by rule.
 	ModeRules Mode = "rules"
+	// ModeIranDirect is the Iran split-tunnel preset
+	// (docs/IRAN_DIRECT.md): geoip-ir/geosite-ir destinations go
+	// direct, everything else through the proxy, with Iranian DNS
+	// resolution for Iranian names. LAN/private stays direct like
+	// ModeRules.
+	ModeIranDirect Mode = "iran-direct"
 )
 
 // Options tunes generation.
@@ -60,8 +67,17 @@ type Options struct {
 	// DNSMode selects DNS posture: "proxy-aware" (default, DoT via the
 	// proxy — anti-leak), "system" (leave lookups to the OS resolver,
 	// no tunnel DNS), "custom" (falls back to proxy-aware until a
-	// custom server is configurable).
+	// custom server is configurable). ModeIranDirect overrides it with
+	// the Iran DNS profile unless DNSMode is "system".
 	DNSMode string
+	// RuleSetDir holds the Iran rule-set seed files
+	// (geoip-ir.srs/geosite-ir.srs) referenced as initial_path in
+	// ModeIranDirect. The daemon/mobile engine passes its data dir's
+	// rule-sets directory and seeds it (rulesets.Ensure); without a
+	// seed the core fetches the rule-sets via the proxy at startup,
+	// and a failed fetch with no seed is fatal — so production
+	// callers must set this. Empty omits initial_path (tests).
+	RuleSetDir string
 }
 
 // DefaultOptions returns standard desktop options.
@@ -77,7 +93,7 @@ func Generate(s *servers.Server, opts Options) ([]byte, error) {
 	}
 	cfg := baseConfig(opts)
 	cfg["outbounds"] = append([]any{outbound}, systemOutbounds()...)
-	cfg["route"] = routeConfig(opts.Mode, "proxy", opts.SplitMode, opts.SplitApps)
+	cfg["route"] = routeConfig(opts.Mode, "proxy", opts.SplitMode, opts.SplitApps, opts.RuleSetDir)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -139,7 +155,7 @@ func GenerateGroup(list []*servers.Server, defaultTag string, opts Options) ([]b
 	outbounds = append(outbounds, systemOutbounds()...)
 	cfg := baseConfig(opts)
 	cfg["outbounds"] = outbounds
-	cfg["route"] = routeConfig(opts.Mode, ProxyTag, opts.SplitMode, opts.SplitApps)
+	cfg["route"] = routeConfig(opts.Mode, ProxyTag, opts.SplitMode, opts.SplitApps, opts.RuleSetDir)
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -163,7 +179,7 @@ func systemOutbounds() []any {
 func baseConfig(opts Options) map[string]any {
 	cfg := map[string]any{
 		"log":      map[string]any{"level": firstNonEmpty(opts.LogLevel, "info")},
-		"dns":      dnsConfig(opts.DNSMode),
+		"dns":      dnsConfigFor(opts.Mode, opts.DNSMode),
 		"inbounds": inbounds(opts),
 	}
 	if opts.ClashPort > 0 {
@@ -306,6 +322,45 @@ func inbounds(opts Options) []any {
 	return in
 }
 
+// dnsConfigFor renders the DNS section for a routing mode + DNS
+// posture. Iran Direct bundles its own DNS profile (Iranian names via
+// Shecan, everything else via Cloudflare DoH through the proxy — the
+// DNS half of docs/IRAN_DIRECT.md) unless the user explicitly picked
+// "system" DNS, which always wins.
+func dnsConfigFor(routeMode Mode, dnsMode string) map[string]any {
+	if routeMode == ModeIranDirect && dnsMode != "system" {
+		return dnsConfigIran()
+	}
+	return dnsConfig(dnsMode)
+}
+
+// dnsConfigIran is the Iran Direct DNS profile:
+//
+//   - geosite-ir names resolve via Shecan (178.22.122.100, direct —
+//     it is an Iranian resolver and answers with Iranian CDN IPs);
+//   - everything else resolves via Cloudflare DoH detoured through
+//     the proxy (anti-leak, uncensored);
+//   - local-dns (OS resolver) stays as bootstrap/default resolver:
+//     sing-box uses it to resolve the DoH hostname and outbound
+//     server names before the tunnel exists. The v2rayN guide pins a
+//     router IP here; the OS resolver already points at the router
+//     on a normal LAN, and a hardcoded 192.168.1.1 would be wrong on
+//     any other network.
+func dnsConfigIran() map[string]any {
+	return map[string]any{
+		"servers": []any{
+			map[string]any{"tag": "iran-dns", "type": "udp", "server": "178.22.122.100"},
+			map[string]any{"tag": "remote-dns", "type": "https", "server": "cloudflare-dns.com", "path": "/dns-query", "detour": ProxyTag},
+			map[string]any{"tag": "local-dns", "type": "local"},
+		},
+		"rules": []any{
+			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "server": "iran-dns"},
+			map[string]any{"clash_mode": "direct", "server": "local-dns"},
+		},
+		"final": "remote-dns",
+	}
+}
+
 // dnsConfig renders the DNS section for the requested mode. New-style
 // server objects (sing-box >= 1.12; legacy string addresses were
 // removed in 1.14 — verified by `sing-box check`).
@@ -343,9 +398,43 @@ func dnsConfig(mode string) map[string]any {
 	}
 }
 
-func routeConfig(mode Mode, final string, splitMode string, splitApps []string) map[string]any {
+// iranRuleSets renders the remote rule-set definitions for ModeIranDirect.
+// Downloads detour via the proxy outbound (http_client.detour — the
+// sing-box 1.14 replacement for the deprecated download_detour field,
+// verified by `sing-box check` on 1.14.1) so the fetch works even
+// where github raw is filtered direct. initial_path seeds the set
+// from <RuleSetDir> when present: with a seed, a failed update fetch
+// is a non-fatal error and the seed carries the session; without one
+// the startup fetch is fatal, which is why production callers seed
+// the directory first (rulesets.Ensure).
+func iranRuleSets(proxyTag string, ruleSetDir string) []any {
+	var out []any
+	for _, s := range rulesets.IranSources {
+		rs := map[string]any{
+			"tag":             s.Tag,
+			"type":            "remote",
+			"format":          "binary",
+			"url":             s.URL,
+			"update_interval": "24h",
+			"http_client":     map[string]any{"detour": proxyTag},
+		}
+		if ruleSetDir != "" {
+			rs["initial_path"] = rulesets.Path(ruleSetDir, s)
+		}
+		out = append(out, rs)
+	}
+	return out
+}
+
+func routeConfig(mode Mode, final string, splitMode string, splitApps []string, ruleSetDir string) map[string]any {
 	apps := cleanSplitApps(splitApps)
 	rules := []any{}
+	// The proxy outbound tag, kept before split-"only" flips final to
+	// direct: rule-set downloads must detour via the proxy even then.
+	proxyTag := final
+	if proxyTag == "" {
+		proxyTag = "proxy"
+	}
 	// Global hijack: every app's DNS goes to the DNS module (whose own
 	// rules pick proxy-dns/local-dns). Split "only" mode replaces it
 	// with a process-scoped hijack below so non-listed apps' DNS
@@ -396,12 +485,25 @@ func routeConfig(mode Mode, final string, splitMode string, splitApps []string) 
 			map[string]any{"protocol": "dns", "action": "hijack-dns"},
 		)
 	}
+	// Iran Direct: Iranian destinations bypass the proxy (the v2rayN
+	// guide's Iran ips / Iran domains rules). After sniff so domain
+	// matching works on TUN traffic, after the split rules so
+	// per-app choices still win, before the mode rule/final. The
+	// geoip rule also catches Iran-IP traffic whose name never
+	// reaches a rule (hardcoded IPs, app-resolved DNS).
+	if mode == ModeIranDirect {
+		rules = append(rules,
+			map[string]any{"rule_set": []string{rulesets.GeoIPIRTag}, "action": "route", "outbound": "direct"},
+			map[string]any{"rule_set": []string{rulesets.GeoSiteIRTag}, "action": "route", "outbound": "direct"},
+		)
+	}
 	// Mode decides what happens to LAN/private traffic. Rules mode is
 	// the safe default posture (private stays direct); Global means
 	// "proxy everything" — the user asked for it — so private/LAN is
 	// proxied too, except the address classes no tunnel can carry
-	// (loopback and link-local must never leave the host).
-	if mode == ModeRules {
+	// (loopback and link-local must never leave the host). Iran
+	// Direct keeps the Rules posture for private traffic.
+	if mode == ModeRules || mode == ModeIranDirect {
 		rules = append(rules, map[string]any{"ip_is_private": true, "action": "route", "outbound": "direct"})
 	} else {
 		rules = append(rules, map[string]any{
@@ -413,14 +515,16 @@ func routeConfig(mode Mode, final string, splitMode string, splitApps []string) 
 	if final == "" {
 		final = "proxy"
 	}
-	// Rule mode keeps the same safe defaults; richer geosite/rule-set
-	// driven policy lives in the routing package.
-	return map[string]any{
+	route := map[string]any{
 		"rules":                   rules,
 		"final":                   final,
 		"auto_detect_interface":   true,
 		"default_domain_resolver": "local-dns",
 	}
+	if mode == ModeIranDirect {
+		route["rule_set"] = iranRuleSets(proxyTag, ruleSetDir)
+	}
+	return route
 }
 
 // cleanSplitApps normalizes process names for the core: trimmed,

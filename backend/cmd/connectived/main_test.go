@@ -440,6 +440,22 @@ func TestUpdateSettingsConflict(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "kill switch") {
 		t.Fatalf("conflict must be rejected with a clear error, got %v", err)
 	}
+	// Kill switch + Iran Direct conflicts the same way (direct
+	// egress blocked either way); Iran Direct alone is accepted and
+	// round-trips through persistence shape unchanged.
+	s = settings.Defaults()
+	s.KillSwitch = true
+	s.RoutingMode = settings.RoutingIranDirect
+	err = callErr(t, d, d.hUpdateSettings, s)
+	if err == nil || !strings.Contains(err.Error(), "Iran Direct") {
+		t.Fatalf("killswitch + iran-direct must be rejected by name, got %v", err)
+	}
+	s = settings.Defaults()
+	s.RoutingMode = settings.RoutingIranDirect
+	got := call(t, d, d.hUpdateSettings, s).(settings.Settings)
+	if got.RoutingMode != settings.RoutingIranDirect {
+		t.Fatalf("iran-direct update must persist, got %q", got.RoutingMode)
+	}
 }
 
 // settings.update is a partial update: fields absent from the request

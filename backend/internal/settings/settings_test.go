@@ -84,3 +84,27 @@ func TestValidateRangeFixes(t *testing.T) {
 		t.Fatalf("bad fixes: %+v", s)
 	}
 }
+
+// Iran Direct is a first-class routing mode: it survives validation,
+// conflicts with the kill switch (its direct egress would be blocked
+// by the same firewall rules that block split-tunnel apps), and a
+// legacy killswitch+iran document resolves to global on load.
+func TestIranDirectMode(t *testing.T) {
+	s := Defaults()
+	s.RoutingMode = RoutingIranDirect
+	s.Validate()
+	if s.RoutingMode != RoutingIranDirect {
+		t.Fatalf("iran-direct must survive validation, got %q", s.RoutingMode)
+	}
+	if err := s.Conflict(); err != nil {
+		t.Fatalf("iran-direct without killswitch must be fine: %v", err)
+	}
+	s.KillSwitch = true
+	if err := s.Conflict(); err == nil || !strings.Contains(err.Error(), "Iran Direct") {
+		t.Fatalf("killswitch + iran-direct must conflict by name, got %v", err)
+	}
+	s.Validate()
+	if s.RoutingMode != RoutingGlobal {
+		t.Fatalf("legacy killswitch+iran must resolve to global, got %q", s.RoutingMode)
+	}
+}

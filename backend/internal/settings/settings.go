@@ -54,6 +54,16 @@ const (
 	SplitOnly   = "only"
 )
 
+// Routing modes. "iran-direct" is the Iran split-tunnel preset
+// (docs/IRAN_DIRECT.md): Iranian IPs/domains go direct, everything
+// else through the proxy, with Shecan DNS for Iranian names and
+// Cloudflare DoH (via proxy) for the rest.
+const (
+	RoutingGlobal     = "global"
+	RoutingRules      = "rules"
+	RoutingIranDirect = "iran-direct"
+)
+
 // MTU bounds enforced by the daemon. Android's TUN accepts 1280 (the IPv6
 // minimum) through 9000 (the default); anything outside this range is
 // rejected instead of silently normalized so a value like 1500000 can never
@@ -96,12 +106,17 @@ func Defaults() Settings {
 
 // Conflict reports settings combinations the daemon must reject instead
 // of silently normalizing: a kill switch blocks all non-tunnel egress,
-// so split-tunneled (direct) apps could never reach the network. The
+// so split-tunneled (direct) apps could never reach the network — and
+// Iran Direct, whose Iranian destinations leave via the core's direct
+// outbound, would be rejected by the same firewall rules. The
 // settings.update handler checks this BEFORE Validate (which resolves
 // legacy combinations on load).
 func (s Settings) Conflict() error {
 	if s.KillSwitch && s.SplitMode != "" && s.SplitMode != SplitOff {
 		return fmt.Errorf("kill switch blocks non-tunnel egress and conflicts with split tunneling; turn off split tunneling or the kill switch first")
+	}
+	if s.KillSwitch && s.RoutingMode == RoutingIranDirect {
+		return fmt.Errorf("kill switch blocks non-tunnel egress and conflicts with Iran Direct (Iranian traffic intentionally bypasses the tunnel); turn off Iran Direct or the kill switch first")
 	}
 	return nil
 }
@@ -124,9 +139,9 @@ func (s *Settings) Validate() {
 		s.TestTimeoutMs = 5000
 	}
 	switch s.RoutingMode {
-	case "global", "rules":
+	case RoutingGlobal, RoutingRules, RoutingIranDirect:
 	default:
-		s.RoutingMode = "global"
+		s.RoutingMode = RoutingGlobal
 	}
 	switch s.DNSMode {
 	case "system", "custom", "proxy-aware":
@@ -165,10 +180,13 @@ func (s *Settings) Validate() {
 		s.SplitMode = SplitOff
 	}
 	// Auto-resolve legacy/foreign combinations (e.g. an older document
-	// written before the conflict existed): split tunneling loses, the
-	// kill switch is the stronger guarantee.
+	// written before the conflict existed): split tunneling and Iran
+	// Direct lose, the kill switch is the stronger guarantee.
 	if s.KillSwitch && s.SplitMode != SplitOff {
 		s.SplitMode = SplitOff
+	}
+	if s.KillSwitch && s.RoutingMode == RoutingIranDirect {
+		s.RoutingMode = RoutingGlobal
 	}
 	s.SplitApps = apps.NormalizeList(s.SplitApps, MaxSplitApps)
 }

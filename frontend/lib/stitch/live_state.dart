@@ -49,8 +49,16 @@ class StitchLiveState extends ConnectiveState {
     onAddSubscription = (ctx) => showSubscriptionDialog(ctx, store, null);
     onSubscriptionMenu = _subscriptionMenu;
     onServerMenu = _serverMenu;
-    onRoutingModeChanged =
-        (m) => store.updateSettings(store.settings.copyWith(routingMode: m));
+    // Iran Direct is a preset bundle (v2rayN guide steps 2+5): picking
+    // it also selects proxy-aware DNS, which the backend renders as
+    // the Iran DNS profile (Shecan for Iranian names, Cloudflare DoH
+    // via proxy for the rest). Picking System DNS afterwards still
+    // overrides it; picking any other routing mode leaves DNS alone.
+    onRoutingModeChanged = (m) => store.updateSettings(store.settings.copyWith(
+          routingMode: m,
+          dnsMode:
+              m == 'iran-direct' ? 'proxy-aware' : store.settings.dnsMode,
+        ));
     onDnsModeChanged = (m) => store.updateSettings(store.settings
         .copyWith(dnsMode: m == 'system' ? 'system' : 'proxy-aware'));
     onSplitModeChanged = (m) => store.setSplitMode(m);

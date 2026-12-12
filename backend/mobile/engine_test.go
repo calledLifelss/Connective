@@ -286,6 +286,38 @@ func TestRevokeAndLockdownHonesty(t *testing.T) {
 	}
 }
 
+// Iran Direct mode round-trips through settings.update on Android
+// and conflicts with the kill switch by name (shared settings rules).
+func TestEngineIranDirectSettings(t *testing.T) {
+	e := openTestEngine(t, &fakeController{})
+	raw, err := e.Handle("settings.get", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st map[string]any
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	st["routingMode"] = "iran-direct"
+	buf, _ := json.Marshal(st)
+	out, err := e.Handle("settings.update", string(buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"routingMode":"iran-direct"`) {
+		t.Fatalf("iran-direct must persist on Android: %s", out)
+	}
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	st["killSwitch"] = true
+	buf, _ = json.Marshal(st)
+	if _, err := e.Handle("settings.update", string(buf)); err == nil ||
+		!strings.Contains(err.Error(), "Iran Direct") {
+		t.Fatalf("killswitch + iran-direct must be rejected by name, got %v", err)
+	}
+}
+
 func TestUnknownMethodIsError(t *testing.T) {
 	e := openTestEngine(t, &fakeController{})
 	if _, err := e.Handle("update.check", ""); err == nil {

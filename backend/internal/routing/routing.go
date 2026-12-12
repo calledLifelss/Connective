@@ -20,6 +20,9 @@ const (
 	ModeGlobal Mode = "global"
 	// ModeRules bypasses LAN/private and applies rule sets.
 	ModeRules Mode = "rules"
+	// ModeIranDirect routes Iranian IPs/domains direct and the
+	// rest through the proxy (docs/IRAN_DIRECT.md).
+	ModeIranDirect Mode = "iran-direct"
 )
 
 // Manager selects and verifies routing state.
@@ -40,7 +43,7 @@ func NewStub() *Stub { return &Stub{mode: ModeGlobal} }
 
 // Apply implements Manager.
 func (s *Stub) Apply(m Mode) error {
-	if m != ModeGlobal && m != ModeRules {
+	if m != ModeGlobal && m != ModeRules && m != ModeIranDirect {
 		return errors.New("routing: unknown mode")
 	}
 	s.mode = m

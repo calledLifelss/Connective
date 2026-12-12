@@ -51,7 +51,12 @@ class _AndroidSettingsPageState extends State<AndroidSettingsPage> {
               groupValue: s.routingMode,
               onChanged: (v) {
                 if (v == null) return;
-                store.updateSettings(s.copyWith(routingMode: v));
+                // Iran Direct bundles proxy-aware DNS (rendered as
+                // the Iran DNS profile); see desktop live_state.
+                store.updateSettings(s.copyWith(
+                  routingMode: v,
+                  dnsMode: v == 'iran-direct' ? 'proxy-aware' : s.dnsMode,
+                ));
               },
               child: CGroup(
                 children: [
@@ -72,6 +77,17 @@ class _AndroidSettingsPageState extends State<AndroidSettingsPage> {
                         'Bypass LAN/private, route the rest by rule',
                     onTap: () => store.updateSettings(
                         s.copyWith(routingMode: 'rules')),
+                  ),
+                  _ChoiceRow(
+                    value: 'iran-direct',
+                    selected: s.routingMode == 'iran-direct',
+                    title: 'Iran Direct',
+                    description:
+                        'Iranian sites direct (Shecan DNS), rest via VPN',
+                    onTap: () => store.updateSettings(s.copyWith(
+                      routingMode: 'iran-direct',
+                      dnsMode: 'proxy-aware',
+                    )),
                   ),
                 ],
               ),
