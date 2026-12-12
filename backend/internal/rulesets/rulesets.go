@@ -18,6 +18,8 @@
 package rulesets
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"fmt"
 	"io"
@@ -65,6 +67,47 @@ var IranSources = []Source{
 // leaves generous headroom below both.
 const MinSeedBytes = 512
 
+// ValidateSeedBytes structurally validates one .srs seed: sing-box
+// binary rule-set format is "SRS" magic + 0x01 version + a zlib
+// stream (verified against the real upstream files). Size alone is
+// NOT enough — an HTML error page or captive-portal body over 512 B
+// used to be trusted as a seed forever, and sing-box then failed
+// decoding it at startup, bricking every Iran-Direct connect until
+// the file was deleted by hand. Truncated bodies fail the zlib
+// completeness check; the decompressed cap bounds zip bombs.
+func ValidateSeedBytes(body []byte) error {
+	if len(body) < MinSeedBytes {
+		return fmt.Errorf("rulesets: seed too small (%d bytes)", len(body))
+	}
+	if string(body[:3]) != "SRS" || body[3] != 0x01 {
+		return fmt.Errorf("rulesets: seed missing SRS v1 magic")
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(body[4:]))
+	if err != nil {
+		return fmt.Errorf("rulesets: seed zlib: %w", err)
+	}
+	defer zr.Close()
+	n, err := io.Copy(io.Discard, io.LimitReader(zr, 64<<20))
+	if err != nil {
+		return fmt.Errorf("rulesets: seed zlib incomplete/corrupt: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("rulesets: seed decompresses to nothing")
+	}
+	return nil
+}
+
+// ValidSeedFile reports whether path holds a structurally valid seed
+// (configgen gates initial_path on this so a seed deleted/corrupted
+// between Ensure and render can never brick the core).
+func ValidSeedFile(path string) bool {
+	body, err := os.ReadFile(path)
+	if err != nil || len(body) > 32<<20 {
+		return false
+	}
+	return ValidateSeedBytes(body) == nil
+}
+
 // Dir returns the rule-sets directory under a Connective data dir.
 func Dir(dataDir string) string {
 	return filepath.Join(dataDir, "rule-sets")
@@ -79,9 +122,10 @@ func Path(dir string, s Source) string {
 	return filepath.ToSlash(filepath.Join(dir, s.File))
 }
 
-// Ensure downloads any missing seed files into dir. Existing
-// plausible files are left untouched (the core refreshes them from
-// the remote URL on every start). A failed file does not stop the
+// Ensure downloads any missing or INVALID seed files into dir.
+// Existing structurally valid files are left untouched (the core
+// refreshes them from the remote URL on every start); invalid ones
+// are deleted and re-downloaded. A failed file does not stop the
 // others; the returned error names every file that is still missing,
 // so the caller can log it and proceed — the core's via-proxy fetch
 // may still succeed.
@@ -93,9 +137,13 @@ func Ensure(ctx context.Context, dir string, sources []Source) error {
 	var missing []string
 	for _, s := range sources {
 		path := Path(dir, s)
-		if st, err := os.Stat(path); err == nil && st.Size() >= MinSeedBytes {
+		if ValidSeedFile(path) {
 			continue
 		}
+		// Present-but-invalid (corrupt/truncated/HTML): remove it so
+		// neither this run's config nor a later one can trip over it,
+		// then fall through to a fresh download.
+		_ = os.Remove(path)
 		if err := download(ctx, client, s, path); err != nil {
 			missing = append(missing, fmt.Sprintf("%s (%v)", s.File, err))
 			// A stat-satisfying file was absent/unusable above, so
@@ -129,8 +177,8 @@ func download(ctx context.Context, client *http.Client, s Source, path string) e
 	if err != nil {
 		return err
 	}
-	if len(body) < MinSeedBytes {
-		return fmt.Errorf("GET %s: suspiciously small body (%d bytes)", s.URL, len(body))
+	if err := ValidateSeedBytes(body); err != nil {
+		return fmt.Errorf("GET %s: %w", s.URL, err)
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, body, 0o644); err != nil {

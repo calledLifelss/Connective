@@ -1,12 +1,48 @@
 package configgen
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"connective/backend/internal/rulesets"
 	"connective/backend/internal/servers"
 )
+
+// seedDirWithValidSeeds writes structurally valid .srs seeds for
+// every Iran source into a temp dir and returns it (configgen now
+// gates initial_path on ValidSeedFile).
+func seedDirWithValidSeeds(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	payload := make([]byte, 4096)
+	x := uint32(0x9e3779b9)
+	for i := range payload {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		payload[i] = byte(x >> 8)
+	}
+	var buf bytes.Buffer
+	buf.WriteString("SRS\x01")
+	zw := zlib.NewWriter(&buf)
+	if _, err := zw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range rulesets.IranSources {
+		if err := os.WriteFile(filepath.Join(dir, s.File), buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
 
 func mustParse(t *testing.T, link string) *servers.Server {
 	t.Helper()
@@ -594,7 +630,8 @@ func TestIranDirectRouteAndRuleSets(t *testing.T) {
 	s := mustParse(t, "trojan://pw@trojan.example.org:443#T")
 	opts := DefaultOptions()
 	opts.Mode = ModeIranDirect
-	opts.RuleSetDir = "/data/rule-sets"
+	seedDir := seedDirWithValidSeeds(t)
+	opts.RuleSetDir = seedDir
 	raw, err := Generate(s, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -632,7 +669,7 @@ func TestIranDirectRouteAndRuleSets(t *testing.T) {
 		if rs.HTTPClient["detour"] != "proxy" {
 			t.Fatalf("rule-set %d must download via proxy detour: %+v", i, rs)
 		}
-		if rs.InitialPath != "/data/rule-sets/"+wantFiles[i] {
+		if rs.InitialPath != filepath.ToSlash(filepath.Join(seedDir, wantFiles[i])) {
 			t.Fatalf("rule-set %d initial_path = %q", i, rs.InitialPath)
 		}
 	}

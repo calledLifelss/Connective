@@ -634,7 +634,13 @@ func iranRuleSets(proxyTag string, ruleSetDir string) []any {
 			"http_client":     map[string]any{"detour": proxyTag},
 		}
 		if ruleSetDir != "" {
-			rs["initial_path"] = rulesets.Path(ruleSetDir, s)
+			// Gate on structural validity: a corrupt/truncated seed
+			// fails sing-box decoding at startup and bricks the
+			// connect; without a valid seed the core's own
+			// via-proxy fetch is the fallback (non-fatal).
+			if p := rulesets.Path(ruleSetDir, s); rulesets.ValidSeedFile(p) {
+				rs["initial_path"] = p
+			}
 		}
 		out = append(out, rs)
 	}

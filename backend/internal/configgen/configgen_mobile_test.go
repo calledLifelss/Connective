@@ -221,7 +221,8 @@ func TestGenerateAndroidSplitPackages(t *testing.T) {
 func TestGenerateAndroidIranDirect(t *testing.T) {
 	opts := DefaultAndroidOptions()
 	opts.Mode = ModeIranDirect
-	opts.RuleSetDir = "/data/files/rule-sets"
+	seedDir := seedDirWithValidSeeds(t)
+	opts.RuleSetDir = seedDir
 	raw, err := GenerateAndroid(testVLESSServer(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -232,8 +233,8 @@ func TestGenerateAndroidIranDirect(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"tag": "geoip-ir"`, `"tag": "geosite-ir"`,
-		`"initial_path": "/data/files/rule-sets/geoip-ir.srs"`,
-		`"initial_path": "/data/files/rule-sets/geosite-ir.srs"`,
+		`"initial_path": "` + seedDir + `/geoip-ir.srs"`,
+		`"initial_path": "` + seedDir + `/geosite-ir.srs"`,
 		`"detour": "proxy"`,
 		`"server": "178.22.122.100"`,
 		`"server": "cloudflare-dns.com"`,
