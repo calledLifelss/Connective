@@ -146,6 +146,27 @@ bool shouldHideToTrayOnClose(
         {required bool isWindows, required bool trayMode}) =>
     !isWindows && trayMode;
 
+/// The tray context-menu items: Show app / Connect|Disconnect /
+/// Exit, always all present. Pure builder (callbacks injected) so
+/// the menu contract is unit-testable without a platform tray —
+/// a click that showed "no options menu" was the mouse-down
+/// handler showing the window instead of popping this menu.
+List<MenuItem> buildTrayMenuItems({
+  required bool connected,
+  required void Function() onShowApp,
+  required void Function() onToggleConnection,
+  required void Function() onExit,
+}) =>
+    [
+      MenuItem(key: 'show_app', label: 'Show app', onClick: (_) => onShowApp()),
+      MenuItem(
+          key: 'toggle_connection',
+          label: connected ? 'Disconnect' : 'Connect',
+          onClick: (_) => onToggleConnection()),
+      MenuItem.separator(),
+      MenuItem(key: 'exit_app', label: 'Exit', onClick: (_) => onExit()),
+    ];
+
 class ConnectiveApp extends StatefulWidget {
   final AppStore store;
   final BackendLauncher? launcher;
@@ -445,14 +466,13 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     final connected =
         ConnectionStates.isConnected(widget.store.connectionState);
     try {
-      await trayManager.setContextMenu(Menu(items: [
-        MenuItem(label: 'Open Connective', onClick: (_) => _showWindow()),
-        MenuItem(
-            label: connected ? 'Disconnect' : 'Connect',
-            onClick: (_) => widget.store.toggleConnection()),
-        MenuItem.separator(),
-        MenuItem(label: 'Exit', onClick: (_) => _quit()),
-      ]));
+      await trayManager.setContextMenu(Menu(
+          items: buildTrayMenuItems(
+        connected: connected,
+        onShowApp: _showWindow,
+        onToggleConnection: () => widget.store.toggleConnection(),
+        onExit: _quit,
+      )));
     } catch (_) {}
   }
 
@@ -467,16 +487,26 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     unawaited(windowManager.focus());
   }
 
-  @override
-  void onTrayIconMouseDown() => _showWindow();
+  /// Left-click (and right-click) open the tray options menu —
+  /// tray_manager's documented pattern is popUpContextMenu on
+  /// mouse-down. Showing the window directly here meant a click
+  /// produced no menu at all (user report). Linux hosts present
+  /// the setContextMenu menu on right-click natively
+  /// (popUpContextMenu is unsupported there and simply returns);
+  /// the refresh keeps Connect/Disconnect current either way.
+  /// Restoring the window is the menu's "Show app" item.
+  Future<void> _popTrayMenu() async {
+    await _refreshTrayMenu();
+    try {
+      await trayManager.popUpContextMenu();
+    } catch (_) {}
+  }
 
   @override
-  void onTrayIconRightMouseDown() async {
-    // Rebuild right before showing so Connect/Disconnect always
-    // matches the tunnel state at click time, not at last refresh.
-    await _refreshTrayMenu();
-    unawaited(trayManager.popUpContextMenu());
-  }
+  void onTrayIconMouseDown() => _popTrayMenu();
+
+  @override
+  void onTrayIconRightMouseDown() => _popTrayMenu();
 
   /// Maps the persisted `settings.theme` string to a [ThemeMode]. The
   /// desktop app ships both palettes; anything unrecognised stays dark,

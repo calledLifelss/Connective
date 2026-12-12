@@ -92,4 +92,36 @@ void main() {
     expect(store.authRequired, isFalse);
     expect(store.lastError, contains('Administrator permission'));
   });
+
+  test('tray menu always offers Show app / Connect|Disconnect / Exit', () {
+    var shown = 0, toggled = 0, exited = 0;
+    final items = buildTrayMenuItems(
+      connected: false,
+      onShowApp: () => shown++,
+      onToggleConnection: () => toggled++,
+      onExit: () => exited++,
+    );
+    final labels = items.map((i) => i.label).toList();
+    expect(labels, containsAll(<String>['Show app', 'Connect', 'Exit']));
+    expect(labels.indexOf('Show app'), lessThan(labels.indexOf('Connect')));
+    expect(labels.indexOf('Connect'), lessThan(labels.indexOf('Exit')));
+    expect(items.map((i) => i.key),
+        containsAll(<String>['show_app', 'toggle_connection', 'exit_app']));
+    // Callbacks fire through the tray_manager onClick signature.
+    for (final item in items) {
+      item.onClick?.call(item);
+    }
+    expect(shown, 1);
+    expect(toggled, 1);
+    expect(exited, 1);
+
+    final connectedItems = buildTrayMenuItems(
+      connected: true,
+      onShowApp: () {},
+      onToggleConnection: () {},
+      onExit: () {},
+    );
+    expect(connectedItems.map((i) => i.label),
+        containsAll(<String>['Show app', 'Disconnect', 'Exit']));
+  });
 }
