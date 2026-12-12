@@ -338,6 +338,15 @@ class _VpnRobotState extends State<VpnRobot>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduce = MediaQuery.of(context).disableAnimations;
+    // Reduced motion idles the ticker (bug50): springs freeze via
+    // act=0, but the per-frame tick + setState still ran forever.
+    // State changes under reduce snap + one-shot tick instead
+    // (see didUpdateWidget).
+    if (_reduce) {
+      _ticker.stop();
+    } else if (!_ticker.isActive) {
+      _ticker.start();
+    }
   }
 
   @override
@@ -358,6 +367,14 @@ class _VpnRobotState extends State<VpnRobot>
         } else {
           _sHr.v += 25;
         }
+      } else {
+        // Ticker stopped: snap params and assemble one static
+        // frame post-frame (bug50), matching the old reduced-motion
+        // look without a running ticker.
+        _snap(s);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _tick(_last + const Duration(milliseconds: 16));
+        });
       }
       _visualState = s;
     }

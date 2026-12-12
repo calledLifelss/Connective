@@ -715,11 +715,24 @@ class _CheckUpdateButtonState extends State<_CheckUpdateButton>
     );
   }
 
+  // Reduced motion: never start the spin ticker (bug50);
+  // the sync icon renders static instead.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.of(context).disableAnimations;
+    if (reduced) {
+      _spin.stop();
+    } else if (widget.checking && !_spin.isAnimating) {
+      _spin.repeat();
+    }
+  }
+
   @override
   void didUpdateWidget(_CheckUpdateButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.checking && !oldWidget.checking) {
-      _spin.repeat();
+      if (!MediaQuery.of(context).disableAnimations) _spin.repeat();
     } else if (!widget.checking && oldWidget.checking) {
       _spin.stop();
       setState(() => _justChecked = true);

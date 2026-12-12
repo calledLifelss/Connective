@@ -106,7 +106,32 @@ class _TrafficChartState extends State<TrafficChart>
         _phase.value += dt;
       }
     });
-    _ticker.start();
+  }
+
+  // The ticker runs ONLY while it can advance the phase (bug50):
+  // disconnected or reduced-motion charts previously kept a
+  // per-frame ticker alive doing nothing.
+  void _syncTicker() {
+    final animate = widget.connected &&
+        !MediaQuery.disableAnimationsOf(context);
+    if (animate && !_ticker.isActive) {
+      _last = Duration.zero;
+      _ticker.start();
+    } else if (!animate && _ticker.isActive) {
+      _ticker.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTicker();
+  }
+
+  @override
+  void didUpdateWidget(TrafficChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTicker();
   }
 
   @override

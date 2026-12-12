@@ -669,6 +669,9 @@ class VpnRobotState extends State<VpnRobot>
 
   void press() {
     sim.press(reducedMotion: MediaQuery.disableAnimationsOf(context));
+    // One-shot repaint so the snap lands even with the ticker
+    // stopped under reduced motion (bug50).
+    repaintTick.value++;
   }
 
   @override
@@ -701,14 +704,32 @@ class VpnRobotState extends State<VpnRobot>
           reducedMotion: reduced);
       repaintTick.value++;
     });
-    _ticker.start();
     widget.bentoEvents?.addListener(_onBento);
+  }
+
+  // Reduced motion idles the ticker completely (bug50): the sim
+  // already snaps internally, so running a per-frame ticker (and
+  // repaint bump) forever was pure waste. Presses/mode changes
+  // repaint once via repaintTick.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced) {
+      _ticker.stop();
+    } else if (!_ticker.isActive) {
+      _last = Duration.zero;
+      _ticker.start();
+    }
   }
 
   void _onBento() {
     final v = widget.bentoEvents?.value;
-    if (v != null)
-      sim.bentoReact(v, reducedMotion: MediaQuery.disableAnimationsOf(context));
+    if (v != null) {
+      sim.bentoReact(v,
+          reducedMotion: MediaQuery.disableAnimationsOf(context));
+      repaintTick.value++;
+    }
   }
 
   @override
@@ -717,6 +738,7 @@ class VpnRobotState extends State<VpnRobot>
     if (old.mode != widget.mode) {
       sim.setMode(widget.mode,
           reducedMotion: MediaQuery.disableAnimationsOf(context));
+      repaintTick.value++;
     }
     if (old.bentoEvents != widget.bentoEvents) {
       old.bentoEvents?.removeListener(_onBento);

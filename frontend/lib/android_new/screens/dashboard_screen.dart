@@ -1775,7 +1775,19 @@ class _PulseRingState extends State<_PulseRing>
     _controller = AnimationController(
       vsync: this,
       duration: AppMotion.pulseRing,
-    )..repeat();
+    );
+  }
+
+  // Reduced motion stops the ticker entirely (bug50): hiding the
+  // ring in build left the repeat() controller burning frames.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.of(context).disableAnimations) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -1845,7 +1857,18 @@ class _SpinIconState extends State<_SpinIcon>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 800),
-    )..repeat();
+    );
+  }
+
+  // Reduced motion stops the ticker entirely (bug50).
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.of(context).disableAnimations) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
