@@ -388,10 +388,13 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     // users expect X / taskbar Close to exit; there the tray (when
     // enabled) catches *minimize* instead, and the tray menu's Exit
     // is the explicit quit path from the background.
-    // _trayActive guard: trayMode is the persisted preference, but
-    // tray INIT can fail (headless/no panel) leaving no tray icon
-    // to restore from — hiding then strands the window invisibly.
+    // _trayActive+_trayMenuReady guard: trayMode is the persisted
+    // preference, but tray INIT can fail (headless/no panel) leaving
+    // no tray icon to restore from — or an icon with NO working menu
+    // (setContextMenu failed) — hiding then strands the window
+    // invisibly with no way back.
     if (_trayActive &&
+        _trayMenuReady &&
         shouldHideToTrayOnClose(
             isWindows: Platform.isWindows,
             trayMode: _stitchState.trayMode == true)) {
@@ -403,7 +406,9 @@ class _ConnectiveAppState extends State<ConnectiveApp>
 
   @override
   void onWindowMinimize() async {
-    if (_trayActive && _stitchState.trayMode == true) {
+    if (_trayActive &&
+        _trayMenuReady &&
+        _stitchState.trayMode == true) {
       await _hideToTray();
     }
   }
@@ -435,26 +440,75 @@ class _ConnectiveAppState extends State<ConnectiveApp>
     _stitchState.poke();
   }
 
-  Future<void> _initTray() async {
-    if (_trayActive) return;
+  bool _trayMenuReady = false;
+  Future<void>? _trayInitInFlight;
+
+  /// Single-flight tray init: _loadTrayPref (unawaited at boot) and
+  /// _setTrayMode (user toggle) raced here with only _trayActive as
+  /// a guard — neither was set until init completed, so both ran
+  /// setIcon/addListener concurrently.
+  Future<void> _initTray() {
+    if (_trayActive) return Future<void>.value();
+    final inFlight = _trayInitInFlight;
+    if (inFlight != null) return inFlight;
+    final f = _initTrayImpl();
+    _trayInitInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_trayInitInFlight, f)) _trayInitInFlight = null;
+    });
+  }
+
+  Future<void> _initTrayImpl() async {
+    var iconSet = false;
+    var listenerAdded = false;
     try {
       // Windows tray wants .ico; Linux/macOS tray render PNG
       // (feeding .ico to Linux tray hosts showed a broken glyph).
       await trayManager.setIcon(
           Platform.isWindows ? 'assets/tray.ico' : 'assets/tray.png');
+      iconSet = true;
       await trayManager.setToolTip('Connective');
       trayManager.addListener(this);
+      listenerAdded = true;
       _trayActive = true;
       _trayMenuState = widget.store.connectionState;
       await _refreshTrayMenu();
-    } catch (_) {
+      if (!_trayMenuReady) {
+        throw StateError('tray menu failed to install');
+      }
+    } catch (e) {
+      // Partial init must not leave a half-created icon behind, and
+      // the failure must be VISIBLE (previously swallowed: icon
+      // present, no menu, trayMode still on, window could hide
+      // onto nothing). Roll back fully, reset the preference, and
+      // surface the error where the user can see it.
       _trayActive = false;
+      _trayMenuReady = false;
+      if (listenerAdded) {
+        try {
+          trayManager.removeListener(this);
+        } catch (_) {}
+      }
+      if (iconSet) {
+        try {
+          await trayManager.destroy();
+        } catch (_) {}
+      }
+      _stitchState.trayMode = false;
+      widget.store.lastError =
+          'System tray unavailable ($e) — minimize-to-tray turned off.';
+      widget.store.notifyListeners();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('minimizeToTray', false);
+      } catch (_) {}
     }
   }
 
   Future<void> _destroyTray() async {
     if (!_trayActive) return;
     _trayActive = false;
+    _trayMenuReady = false;
     try {
       trayManager.removeListener(this);
       await trayManager.destroy();
@@ -473,7 +527,14 @@ class _ConnectiveAppState extends State<ConnectiveApp>
         onToggleConnection: () => widget.store.toggleConnection(),
         onExit: _quit,
       )));
-    } catch (_) {}
+      _trayMenuReady = true;
+    } catch (e) {
+      // Menu-less tray must never count as hideable: _trayMenuReady
+      // gates every hide path, and init treats this as init failure.
+      _trayMenuReady = false;
+      widget.store.lastError = 'Tray menu unavailable: $e';
+      widget.store.notifyListeners();
+    }
   }
 
   Future<void> _hideToTray() async {
@@ -497,9 +558,17 @@ class _ConnectiveAppState extends State<ConnectiveApp>
   /// Restoring the window is the menu's "Show app" item.
   Future<void> _popTrayMenu() async {
     await _refreshTrayMenu();
+    if (!_trayMenuReady) {
+      // No menu to pop: showing the window is the recoverable
+      // fallback — a dead click on the tray icon strands nothing.
+      _showWindow();
+      return;
+    }
     try {
       await trayManager.popUpContextMenu();
-    } catch (_) {}
+    } catch (_) {
+      _showWindow();
+    }
   }
 
   @override
