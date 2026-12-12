@@ -20,8 +20,11 @@
 #
 # Usage: FAKE_NDK=/tmp/fake-ndk BIONIC=/tmp/bionic sh scripts/make-fake-ndk.sh
 set -eu
+echo "== make-fake-ndk: DEV-ONLY fake NDK (host clang + bionic headers; NEVER for release builds) ==" >&2
 FAKE_NDK="${FAKE_NDK:-/tmp/fake-ndk}"
-BIONIC="${BIONIC:-/tmp/bionic}"
+# BIONIC has no silent default: pointing the wrapper at an arbitrary
+# stale /tmp checkout staged mismatched headers. Name it explicitly.
+: "${BIONIC:?set BIONIC to a bionic headers checkout (e.g. BIONIC=/path/to/bionic)}"
 JAVA_HOME_DEFAULT="$(java -XshowSettings:properties -version 2>&1 | grep 'java.home' | awk '{print $3}' || true)"
 JAVAHOME="${JAVA_HOME:-$JAVA_HOME_DEFAULT}"
 

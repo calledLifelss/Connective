@@ -88,15 +88,28 @@ APK="$ROOT/frontend/build/app/outputs/flutter-apk/app-debug.apk"
 ls -la "$APK"
 
 echo "== 5. APK verification =="
+# Assertions, not eyeballing: capture first, grep -q gate, display
+# after. (The old pipeline printed through `head`, whose exit code
+# masked every failure — a broken APK "verified" green.)
 # Multiple build-tools versions may be installed; pick one explicitly
 # so the glob never expands into several tool paths as arguments.
 BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-"$BT/aapt" dump badging "$APK" | head -8
+BADGING="$("$BT/aapt" dump badging "$APK")"
+echo "$BADGING" | grep -E "^package: name='com\.connective\.app'" >/dev/null \
+  || { echo "VERIFICATION FAILED: APK package is not com.connective.app" >&2; exit 1; }
+echo "$BADGING" | grep -q "application-debuggable" \
+  || { echo "VERIFICATION FAILED: debug APK is not debuggable (wrong build type?)" >&2; exit 1; }
+printf '%s\n' "$BADGING" | head -8
 echo "--- native libs ---"
-unzip -l "$APK" | grep -E "lib/(arm64-v8a|x86_64)/.*\.so" | head -20
-echo "--- debuggable + package ---"
-"$BT/aapt" dump badging "$APK" | grep -E "package:|application-debuggable" | head -4
+LIBS_LIST="$(unzip -l "$APK" | grep -E "lib/(arm64-v8a|x86_64)/.*\.so" || true)"
+[ -n "$LIBS_LIST" ] \
+  || { echo "VERIFICATION FAILED: no native .so libraries in APK" >&2; exit 1; }
+printf '%s\n' "$LIBS_LIST" | head -20
 echo "--- signature ---"
-"$BT/apksigner" verify --print-certs "$APK" 2>&1 | head -4 || jarsigner -verify "$APK" | head -3
+CERT_OUT="$("$BT/apksigner" verify --print-certs "$APK" 2>&1)" \
+  || { echo "VERIFICATION FAILED: apksigner verify failed: $CERT_OUT" >&2; exit 1; }
+printf '%s\n' "$CERT_OUT" | grep -qi "signer" \
+  || { echo "VERIFICATION FAILED: no signer certificate reported" >&2; exit 1; }
+printf '%s\n' "$CERT_OUT" | head -4
 
 echo "BUILD OK: $APK"

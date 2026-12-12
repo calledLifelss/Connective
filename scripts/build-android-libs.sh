@@ -60,14 +60,26 @@ if [ -d "$ANDROID_HOME/platforms/android-36" ]; then
   trap 'mv "$HIDDEN36" "$ANDROID_HOME/platforms/android-36" 2>/dev/null || true' EXIT
 fi
 
+# NDK sanity beyond presence: a real NDK root carries source.properties.
+[ -f "$ANDROID_NDK_HOME/source.properties" ] \
+  || { echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME is not an NDK root (no source.properties)" >&2; exit 1; }
+
 # --- gomobile ---
+# Pinned to the x/mobile version in android-bind/go.mod (was @latest:
+# a floating toolchain made local binds drift from CI binds). A CACHED
+# gomobile is verified against the pin before use — presence alone
+# used to be trusted, so stale/drifted installs silently bound AARs.
+GOMOBILE_PIN="v0.0.0-20260908204917-8b95e45f8d3e"
 export PATH="$PATH:$(go env GOPATH)/bin"
-if ! command -v gomobile >/dev/null 2>&1; then
-  echo "installing gomobile..."
-  # Pinned to the x/mobile version in android-bind/go.mod (was @latest:
-  # a floating toolchain made local binds drift from CI binds).
-  go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+_gomobile_ver() {
+  gomobile version 2>/dev/null | grep -oE 'v0\.0\.0-[0-9a-f]+' | head -1 || true
+}
+if ! command -v gomobile >/dev/null 2>&1 || [ "$(_gomobile_ver)" != "$GOMOBILE_PIN" ]; then
+  echo "installing gomobile $GOMOBILE_PIN (cached version mismatch or missing)..."
+  go install "golang.org/x/mobile/cmd/gomobile@$GOMOBILE_PIN"
   gomobile init
+  [ "$(_gomobile_ver)" = "$GOMOBILE_PIN" ] \
+    || { echo "gomobile pin verification failed after install" >&2; exit 1; }
 fi
 
 # --- combined.aar (ONE bind: engine + libbox, ONE Go runtime) ---

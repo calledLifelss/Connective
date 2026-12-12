@@ -23,7 +23,15 @@ FRONTEND="$ROOT/frontend"
 BACKEND="$ROOT/backend"
 BUNDLE="$FRONTEND/build/linux/x64/release/bundle"
 
+# Pins from the single source of truth (.github/versions.env).
 SINGBOX_VERSION="1.14.1"
+SINGBOX_SHA256=""
+# shellcheck disable=SC1091
+if [ -f "$ROOT/.github/versions.env" ]; then
+  . "$ROOT/.github/versions.env"
+  SINGBOX_VERSION="${SINGBOX_VERSION:-1.14.1}"
+  SINGBOX_SHA256="${SINGBOX_LINUX_SHA256:-}"
+fi
 SINGBOX_ARCH="linux-amd64"
 SINGBOX_LOCAL="$HOME/.local/share/connective/lab-bin/sing-box-${SINGBOX_VERSION}-${SINGBOX_ARCH}/sing-box"
 SINGBOX_URL="https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-${SINGBOX_ARCH}.tar.gz"
@@ -60,12 +68,25 @@ mkdir -p "$BUNDLE"
 # 3. sing-box --------------------------------------------------------------
 echo "== 3/5 stage sing-box ${SINGBOX_VERSION} (${SINGBOX_ARCH}) =="
 if [ -x "$SINGBOX_LOCAL" ]; then
-  echo "using local copy: $SINGBOX_LOCAL"
+  # A local copy is trusted only after a VERSION check (presence/
+  # executability alone staged wrong-version cores silently).
+  _sb_ver="$("$SINGBOX_LOCAL" version 2>/dev/null | head -1)"
+  case "$_sb_ver" in
+    *"${SINGBOX_VERSION}"*) ;;
+    *) echo "error: local sing-box at $SINGBOX_LOCAL reports '$_sb_ver', want pinned ${SINGBOX_VERSION}; refusing to stage it" >&2; exit 1 ;;
+  esac
+  echo "using local copy: $SINGBOX_LOCAL ($_sb_ver)"
   cp -f "$SINGBOX_LOCAL" "$BUNDLE/sing-box"
 else
   echo "local copy not found; downloading $SINGBOX_URL"
   TMP_DIR="$(mktemp -d)"
   curl -fsSL -o "$TMP_DIR/sing-box.tar.gz" "$SINGBOX_URL"
+  if [ -n "$SINGBOX_SHA256" ]; then
+    echo "$SINGBOX_SHA256  $TMP_DIR/sing-box.tar.gz" | sha256sum -c - \
+      || { echo "error: sing-box tarball sha256 mismatch" >&2; exit 1; }
+  else
+    echo "warning: no SINGBOX_LINUX_SHA256 pin available; skipping tarball verification" >&2
+  fi
   mkdir -p "$TMP_DIR/extract"
   tar -xzf "$TMP_DIR/sing-box.tar.gz" -C "$TMP_DIR/extract" --strip-components=1
   cp -f "$TMP_DIR/extract/sing-box" "$BUNDLE/sing-box"
