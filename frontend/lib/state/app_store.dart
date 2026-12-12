@@ -752,6 +752,13 @@ class AppStore extends ChangeNotifier {
   Future<void> _guarded(Future<void> Function() fn) async {
     try {
       await fn();
+      // Success clears stale errors (bug47): previously lastError
+      // survived until the next connected transition, so the NEXT
+      // operation's success path toasted the PREVIOUS failure.
+      if (lastError != null) {
+        lastError = null;
+        notifyListeners();
+      }
       if (!_backendAlive) {
         _backendAlive = true;
         _autoRetryAttempts = 0;
@@ -804,6 +811,10 @@ class AppStore extends ChangeNotifier {
     }
     try {
       await fn();
+      if (lastError != null) {
+        lastError = null;
+        notifyListeners();
+      }
       if (!_backendAlive) {
         _backendAlive = true;
         _autoRetryAttempts = 0;

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
-import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n_ext.dart';
 import '../state.dart';
 import '../theme.dart';
@@ -372,18 +371,13 @@ class _DashboardPageState extends State<DashboardPage> {
     if (livePing != null) {
       livePing().then((_) {
         if (!mounted) return;
+        // Completion of the *request* is not updated results (they
+        // stream in via health events): no fake "Updated" ✓ flash.
         setState(() {
           _pingSpinning = false;
-          _pingIcon = Icons.check;
-          _pingLabel = 'Updated';
-        });
-        _pingTimer2 = Timer(const Duration(milliseconds: 900), () {
-          if (!mounted) return;
-          setState(() {
-            _pingIcon = Icons.speed_outlined;
-            _pingLabel = 'Ping All';
-            _pingDisabled = false;
-          });
+          _pingIcon = Icons.speed_outlined;
+          _pingLabel = 'Ping All';
+          _pingDisabled = false;
         });
       });
       return;
@@ -613,15 +607,8 @@ class _DashboardPageState extends State<DashboardPage> {
       out.add(w);
     }
 
-    if (s.errorText != null) {
-      add(_notice(
-        icon: Icons.error_outline,
-        color: C.error,
-        message: s.errorText!,
-        actionLabel: 'Dismiss',
-        onAction: s.onDismissError,
-      ));
-    }
+    // lastError itself is rendered by the shared shell banner
+    // (bug47) on every tab — not duplicated here.
     if (!s.backendAlive) {
       add(_notice(
         icon: Icons.cloud_off_outlined,

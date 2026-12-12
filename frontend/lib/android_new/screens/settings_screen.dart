@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/connection_state.dart';
 import '../../models/settings.dart';
@@ -1049,6 +1048,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onBack: () => backToNamed(context, '/', popIfPossible: true),
             ),
           ),
+          if (store.lastError != null)
+            Positioned(
+              top: 76,
+              left: AppSpacing.lg,
+              right: AppSpacing.lg,
+              child: ErrorBanner(message: store.lastError!),
+            ),
         ],
       ),
     );

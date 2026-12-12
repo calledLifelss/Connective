@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/connection_state.dart';
 import '../../services/android_bridge.dart';
@@ -70,6 +69,8 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
   void initState() {
     super.initState();
     svc.addListener(_onSvc);
+    // Rebuild on store errors too (error banner under the header).
+    widget.store.addListener(_onSvc);
     _load();
   }
 
@@ -107,6 +108,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
   @override
   void dispose() {
     svc.removeListener(_onSvc);
+    widget.store.removeListener(_onSvc);
     _flushTimer?.cancel();
     _exportTimer?.cancel();
     super.dispose();
@@ -125,13 +127,17 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     // No cache-only flush exists in the engine: rebuilding the
     // tunnel (reconnectToApply: disconnect+connect) recreates its
     // resolver state. store.reconnect() only re-dials IPC and
-    // would leave resolver state untouched.
+    // would leave resolver state untouched. "Cleared" is claimed
+    // ONLY when a reconnect was actually triggered (bug47: it used
+    // to flash Cleared while doing nothing at all).
+    _flushTimer?.cancel();
     if (widget.store.connectionState == 'connected') {
       widget.store.reconnectToApply();
+      setState(() => _flushLabel = 'Reconnecting…');
+    } else {
+      setState(() => _flushLabel = 'Connect first');
     }
-    _flushTimer?.cancel();
-    setState(() => _flushLabel = 'Cleared');
-    _flushTimer = Timer(const Duration(milliseconds: 1200), () {
+    _flushTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted) setState(() => _flushLabel = 'Flush DNS');
     });
   }
@@ -379,6 +385,13 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
               },
             ),
           ),
+          if (widget.store.lastError != null)
+            Positioned(
+              top: 76,
+              left: AppSpacing.lg,
+              right: AppSpacing.lg,
+              child: ErrorBanner(message: widget.store.lastError!),
+            ),
         ],
       ),
     );

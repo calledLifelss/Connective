@@ -964,6 +964,36 @@ class ConnectivePageShell extends StatelessWidget {
                   // the Settings tab.
                   state.updateBannerBuilder?.call() ??
                       const SizedBox.shrink(),
+                  // Error banner on EVERY tab (bug47): previously
+                  // lastError was only rendered inside the dashboard,
+                  // so failures from routing/settings/logs were
+                  // invisible where they happened.
+                  if (state.errorText != null)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: C.md, vertical: C.xs),
+                      color: C.errorContainer.withValues(alpha: 0.85),
+                      child: Row(
+                        children: [
+                          Icon(Icons.error_outline,
+                              size: 16, color: C.error),
+                          const SizedBox(width: C.sm),
+                          Expanded(
+                            child: Text(
+                              state.errorText!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.bodySm(color: C.onErrorContainer),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: state.onDismissError,
+                            child: const Text('Dismiss'),
+                          ),
+                        ],
+                      ),
+                    ),
                   Expanded(child: child),
                 ],
               ),

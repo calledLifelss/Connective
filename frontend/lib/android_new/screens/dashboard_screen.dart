@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/connection_state.dart';
 import '../../models/server.dart';
@@ -235,7 +234,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _toast = msg;
       _toastSeq++;
     });
-    _toastTimer = Timer(const Duration(milliseconds: 2000), () {
+    _toastTimer = Timer(const Duration(milliseconds: 4000), () {
       if (mounted) setState(() => _toast = null);
     });
   }
@@ -384,15 +383,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return;
     }
     await store.testServers(ids);
-    int? best;
-    for (final srv in store.servers) {
-      if (ids.contains(srv.id) && srv.latencyMs >= 0) {
-        if (best == null || srv.latencyMs < best) best = srv.latencyMs;
-      }
-    }
-    _showToast(best == null
-        ? 'Tested ${ids.length} servers'
-        : 'Tested ${ids.length} servers · best $best ms');
+    // testServers only STARTS the backend tests; results stream in
+    // via health events. Claiming "Tested N · best X ms" here read
+    // STALE latencies as fresh results (fake success, bug47).
+    _showToast('Testing ${ids.length} servers…');
   }
 
   /// Selected subscription id, or null when it was deleted (or
@@ -528,7 +522,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
               left: 0,
               right: 0,
               child: Center(
-                child: IgnorePointer(
+                // Tap to dismiss (was IgnorePointer: toasts blocked
+                // nothing but also couldn't be dismissed, and at 2s
+                // were gone before reading).
+                child: GestureDetector(
+                  onTap: () {
+                    _toastTimer?.cancel();
+                    if (mounted) setState(() => _toast = null);
+                  },
                   child: _PopIn(
                     key: ValueKey(_toastSeq),
                     child: Container(

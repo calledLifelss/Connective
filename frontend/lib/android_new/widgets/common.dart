@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n_ext.dart';
 import '../theme/app_tokens.dart';
 
@@ -215,6 +214,32 @@ class ProtectedBadge extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Store error banner for secondary screens (bug47): lastError was
+/// only rendered on the dashboard, so failures on Settings/Updates
+/// were invisible where they happened.
+class ErrorBanner extends StatelessWidget {
+  const ErrorBanner({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.errorContainer.withValues(alpha: 0.85),
+        borderRadius: AppRadius.mdAll,
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.45)),
+      ),
+      child: Text(message, style: AppText.bodySm(AppColors.error)),
     );
   }
 }
