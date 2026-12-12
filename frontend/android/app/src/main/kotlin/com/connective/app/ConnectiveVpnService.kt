@@ -92,6 +92,28 @@ class ConnectiveVpnService :
             }
         }
 
+        /** Reset at a new instance's onCreate entry: a successor must
+         * never inherit a predecessor's ready=true. */
+        fun resetReady() {
+            synchronized(readyLock) {
+                ready = false
+                readyLock.notifyAll()
+            }
+        }
+
+        /** Generation-guarded clear: only the CURRENT instance may
+         * clear readiness. A dying predecessor's onDestroy/onRevoke
+         * racing a successor's onCreate previously clobbered the new
+         * instance's ready=true, stranding callers in awaitReady. */
+        fun clearReadyFor(owner: ConnectiveVpnService) {
+            synchronized(readyLock) {
+                if (instance === owner) {
+                    ready = false
+                    readyLock.notifyAll()
+                }
+            }
+        }
+
         /** Bounded wait for libbox setup; called off the UI thread. */
         fun awaitReady(timeoutMs: Long): Boolean {
             val deadline = System.currentTimeMillis() + timeoutMs
@@ -110,7 +132,12 @@ class ConnectiveVpnService :
         }
 
         fun ensureRunning(context: android.content.Context) {
-            if (instance == null) EngineHolder.startVpnService(context)
+            // Check-then-start under the ready lock: two racing
+            // callers (engine recover + UI connect) must not both
+            // fire startForegroundService for one successor.
+            synchronized(readyLock) {
+                if (instance == null) EngineHolder.startVpnService(context)
+            }
         }
     }
 
@@ -142,6 +169,7 @@ class ConnectiveVpnService :
     override fun onCreate() {
         super.onCreate()
         DebugLog.init(this)
+        resetReady()
         instance = this
         DebugLog.i("Kotlin", "VpnService onCreate sdk=${Build.VERSION.SDK_INT} abi=${Build.SUPPORTED_ABIS.firstOrNull()}")
         createChannel()
@@ -173,7 +201,7 @@ class ConnectiveVpnService :
             val server = Libbox.newCommandServer(this, this)
             server.start()
             commandServer = server
-            setReady(true)
+            if (instance === this) setReady(true)
             DebugLog.i("Kotlin", "libbox CommandServer started in ${System.currentTimeMillis() - t0}ms")
             Log.i(TAG, "libbox command server started")
         } catch (e: Exception) {
@@ -185,8 +213,10 @@ class ConnectiveVpnService :
             )
             // Never leave a fake-alive instance: ensureRunning must
             // be able to retry on the next connect tap.
-            setReady(false)
-            if (instance === this) instance = null
+            if (instance === this) {
+                setReady(false)
+                instance = null
+            }
             stopSelf()
         }
     }
@@ -195,7 +225,7 @@ class ConnectiveVpnService :
         DebugLog.i("Kotlin", "VpnService onStartCommand action=${intent?.action} flags=$flags startId=$startId")
         when (intent?.action) {
             ACTION_STOP -> {
-                setReady(false)
+                clearReadyFor(this)
                 stopVpn("service stop requested")
                 stopSelf()
                 return START_NOT_STICKY
@@ -209,7 +239,7 @@ class ConnectiveVpnService :
     }
 
     override fun onRevoke() {
-        setReady(false)
+        clearReadyFor(this)
         DebugLog.e("Kotlin", "VPN REVOKED by system (unexpected failure, not user action)")
         Log.w(TAG, "VPN revoked by system")
         try {
@@ -226,7 +256,7 @@ class ConnectiveVpnService :
 
     override fun onDestroy() {
         DebugLog.i("Kotlin", "VpnService onDestroy")
-        setReady(false)
+        clearReadyFor(this)
         if (instance === this) instance = null
         stopVpn("service destroyed")
         try {

@@ -27,6 +27,7 @@ package mobile
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -1267,6 +1268,13 @@ func (e *Engine) runTestsLocked(ctx context.Context, ids []string) error {
 		e.mu.Lock()
 		for _, s := range e.serverList {
 			if s.ID == r.ServerID {
+				if errors.Is(r.Err, errProtectUnavailable) {
+					// Never reached the network: inconclusive, do
+					// not mark the server unhealthy or record a
+					// history sample for a socket-layer refusal.
+					e.log.Warn("mobile: test %s inconclusive (protect unavailable), keeping prior health", serverSummary(s))
+					break
+				}
 				tester.Outcome(s, r)
 				e.histories[s.ID] = append(e.histories[s.ID], s.LatencyMs)
 				if len(e.histories[s.ID]) > 10 {
@@ -1298,6 +1306,14 @@ func (e *Engine) runTestsLocked(ctx context.Context, ids []string) error {
 	return nil
 }
 
+// errProtectUnavailable marks a probe that never reached the network
+// because VpnService.protect refused the socket (service not ready /
+// revoked). That is inconclusive about the SERVER: marking it
+// unhealthy (the previous behavior) poisoned rankings whenever the
+// service hiccuped, while dialing unprotected would loop into the
+// TUN and measure nothing. The bulk runner skips Outcome for it.
+var errProtectUnavailable = errors.New("mobile: socket protect unavailable")
+
 // protectedTCPTestFunc is TCPTestFunc with VpnService.protect applied
 // to every probe socket so connected-state tests measure the endpoint,
 // not the tunnel loop.
@@ -1311,7 +1327,7 @@ func (e *Engine) protectedTCPTestFunc(opts tester.Options) func(context.Context,
 		}
 		for i := 0; i <= retries; i++ {
 			latency, err = e.protectedTCPing(ctx, s.Address, s.Port, opts.Timeout)
-			if err == nil || ctx.Err() != nil {
+			if err == nil || ctx.Err() != nil || errors.Is(err, errProtectUnavailable) {
 				break
 			}
 		}
@@ -1328,11 +1344,11 @@ func (e *Engine) protectedTCPing(ctx context.Context, address string, port int, 
 				ctrlErr = e.controller.ProtectFd(int32(fd))
 			})
 			if ctrlErr != nil {
-				e.log.Warn("mobile: ProtectFd failed (probe will traverse TUN): %v", ctrlErr)
-			} else {
-				e.log.Debug("mobile: protected dial fd marked VPN-bypassed")
+				e.log.Warn("mobile: ProtectFd failed (probe inconclusive): %v", ctrlErr)
+				return fmt.Errorf("%w: %v", errProtectUnavailable, ctrlErr)
 			}
-			return ctrlErr
+			e.log.Debug("mobile: protected dial fd marked VPN-bypassed")
+			return nil
 		},
 	}
 	start := time.Now()

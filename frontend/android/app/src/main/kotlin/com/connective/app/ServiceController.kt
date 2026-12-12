@@ -15,6 +15,13 @@ class ServiceController(appContext: Context) : Controller {
     private val app = appContext
 
     private fun service(): ConnectiveVpnService {
+        // Self-start when absent (e.g. engine recovery after the
+        // service died): consent persists system-wide until revoked,
+        // and openTun re-checks prepare() loudly if it does not. The
+        // service still never starts ITSELF (no boot receiver, no
+        // START_STICKY resurrection) — this is an explicit engine
+        // action on a user-initiated connect/recover path.
+        ConnectiveVpnService.ensureRunning(app)
         // Consent granted != service ready: onCreate/libbox setup is
         // async. Wait (bounded, Go calling thread, never UI) instead
         // of failing the first connect tap spuriously.
@@ -23,6 +30,18 @@ class ServiceController(appContext: Context) : Controller {
         }
         return ConnectiveVpnService.instance
             ?: throw IllegalStateException("vpn service not running")
+    }
+
+    /** Ready-or-throw for the bypass-ready ops: instance existence
+     * during the setup window (before libbox is up) must fail loudly
+     * instead of dereferencing a half-built service. */
+    private fun readyService(op: String): ConnectiveVpnService {
+        val s = ConnectiveVpnService.instance
+            ?: throw IllegalStateException("vpn service not running ($op)")
+        if (!ConnectiveVpnService.ready) {
+            throw IllegalStateException("vpn service not ready ($op)")
+        }
+        return s
     }
 
     override fun startCore(configJSON: String?) {
@@ -52,8 +71,19 @@ class ServiceController(appContext: Context) : Controller {
         try {
             val inst = ConnectiveVpnService.instance
             if (inst == null) {
+                // Nothing to stop: libbox lives inside the service,
+                // so an absent service means no live core (truthful
+                // idempotent no-op, not a fake success over a core).
                 DebugLog.w("Kotlin", "Controller.stopCore: service already absent")
             } else {
+                if (!ConnectiveVpnService.ready) {
+                    // Setup may still be racing a stop (disconnect
+                    // during first connect): give it a bounded
+                    // chance to become stoppable, then fail loud.
+                    if (!ConnectiveVpnService.awaitReady(5_000)) {
+                        throw IllegalStateException("vpn service not ready (stopCore)")
+                    }
+                }
                 inst.stopCore()
             }
             DebugLog.i("Kotlin", "Controller.stopCore ok in ${System.currentTimeMillis() - t0}ms")
@@ -65,9 +95,7 @@ class ServiceController(appContext: Context) : Controller {
 
     // Go int32 maps to Java int in gomobile bindings.
     override fun protectFd(fd: Int) {
-        val s = ConnectiveVpnService.instance ?: throw IllegalStateException(
-            "vpn service not running (protectFd)",
-        )
+        val s = readyService("protectFd")
         if (!s.protect(fd)) {
             // A refused bypass must fail loudly: swallowing it made the
             // engine believe control-plane sockets bypass the TUN when
@@ -81,8 +109,7 @@ class ServiceController(appContext: Context) : Controller {
     }
 
     override fun fetchStats(): String {
-        val s = ConnectiveVpnService.instance
-            ?: throw IllegalStateException("not connected")
+        val s = readyService("fetchStats")
         try {
             val out = s.fetchStats()
             DebugLog.d("Kotlin", "Controller.fetchStats ok bytes=${out.length}")
