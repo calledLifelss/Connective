@@ -35,7 +35,7 @@ class _RoutingPageState extends State<RoutingPage> {
   bool _routingTun = true;
   bool _killswitch = false;
 
-  final TextEditingController _mtu = TextEditingController(text: '9000');
+  final TextEditingController _mtu = TextEditingController(text: '1500');
   Timer? _mtuDebounce;
   final TextEditingController _addApp = TextEditingController();
   final TextEditingController _filter = TextEditingController();

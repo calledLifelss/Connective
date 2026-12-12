@@ -712,7 +712,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                           ),
                                         ),
                                         Text(
-                                          '1280–9000 · default 9000',
+                                          '1280–9000 · default 1500',
                                           style: AppText.monoSm(
                                             AppColors.onSurfaceVariant,
                                           ).copyWith(
