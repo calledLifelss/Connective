@@ -1,0 +1,13 @@
+{
+  "@@locale": "fa",
+  "settingsTitle": "تنظیمات",
+  "updatesTitle": "به‌روزرسانی‌ها",
+  "dashboardTitle": "داشبورد",
+  "protectedBadge": "محافظت‌شده",
+  "notProtectedBadge": "بدون محافظت",
+  "statusDisconnected": "قطع شده",
+  "statusLoading": "در حال بارگذاری…",
+  "statusConnected": "متصل است",
+  "statusConnecting": "در حال اتصال…",
+  "statusDisconnecting": "در حال قطع اتصال…"
+}

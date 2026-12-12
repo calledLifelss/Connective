@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../models/connection_state.dart';
 import '../../models/settings.dart';
 import '../../models/stats.dart' show LogEntry;
@@ -1004,7 +1005,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             left: 0,
             right: 0,
             child: StitchTopHeader(
-              title: 'Settings',
+              title: AppLocalizations.of(context)!.settingsTitle,
               connected: ConnectionStates.isConnected(
                 store.connectionState,
               ),

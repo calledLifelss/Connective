@@ -1,0 +1,13 @@
+{
+  "@@locale": "en",
+  "settingsTitle": "Settings",
+  "updatesTitle": "Updates",
+  "dashboardTitle": "Dashboard",
+  "protectedBadge": "Protected",
+  "notProtectedBadge": "Not protected",
+  "statusDisconnected": "Disconnected",
+  "statusLoading": "Loading…",
+  "statusConnected": "Connected",
+  "statusConnecting": "Connecting…",
+  "statusDisconnecting": "Disconnecting…"
+}

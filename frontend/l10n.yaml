@@ -1,0 +1,10 @@
+# Localization (bug35): en template + fa translation. Generated
+# AppLocalizations is committed under lib/l10n (synthetic-package
+# off) so builds never depend on generation timing. Strings not yet
+# extracted still render their hardcoded English text — extraction
+# is incremental; new user-facing strings should land here first.
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+output-dir: lib/l10n

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets/bento.dart';
@@ -533,7 +534,7 @@ class _DashboardPageState extends State<DashboardPage> {
             builder: (context, _) {
               return ConnectivePageShell(
                 currentIndex: 0,
-                title: 'Dashboard',
+                title: AppLocalizations.of(context)!.dashboardTitle,
                 state: s,
                 onNavigate: widget.onNavigate,
                 headerActions: _headerActions(),

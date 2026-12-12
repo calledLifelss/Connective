@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'l10n/app_localizations.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tray_manager/tray_manager.dart';
@@ -620,6 +623,13 @@ class _ConnectiveAppState extends State<ConnectiveApp>
       return MaterialApp(
         navigatorKey: _navigatorKey,
         title: 'Connective',
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('en'), Locale('fa')],
         theme: ConnectiveTheme.buildLightTheme(),
         darkTheme: ConnectiveTheme.buildDarkTheme(),
         themeMode: _themeMode(widget.store.settings.theme),
@@ -1076,6 +1086,13 @@ class _ConnectiveAndroidAppState extends State<ConnectiveAndroidApp>
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: 'Connective',
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en'), Locale('fa')],
       theme: ConnectiveTheme.buildLightTheme(),
       darkTheme: ConnectiveTheme.buildDarkTheme(),
       // Dark-forced: the android_new palette (AppColors/AppText) is

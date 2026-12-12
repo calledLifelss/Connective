@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../models/connection_state.dart';
 import '../../services/android_bridge.dart';
 import '../../services/android_update_service.dart';
@@ -362,7 +363,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
             left: 0,
             right: 0,
             child: StitchTopHeader(
-              title: 'Updates',
+              title: AppLocalizations.of(context)!.updatesTitle,
               connected: ConnectionStates.isConnected(
                 widget.store.connectionState,
               ),

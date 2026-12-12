@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../models/connection_state.dart';
 import '../../models/server.dart';
 import '../../models/subscription.dart';
@@ -454,13 +455,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final hintText = store.connectionState == ConnectionStates.unknown
-        ? 'Loading…'
+        ? l10n.statusLoading
         : _toggling
-        ? (_isConnected ? 'Disconnecting...' : 'Connecting...')
+        ? (_isConnected ? l10n.statusDisconnecting : l10n.statusConnecting)
         : _isConnected
-        ? 'Connected · tap dial to disconnect'
-        : 'Disconnected · tap dial to connect';
+        ? '${l10n.statusConnected} · tap dial to disconnect'
+        : '${l10n.statusDisconnected} · tap dial to connect';
     final hintColor = _toggling
         ? (_isConnected ? AppColors.tertiary : AppColors.onSurfaceVariant)
         : _isConnected
@@ -646,10 +648,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(width: AppSpacing.xs),
                 Text(
                   store.connectionState == ConnectionStates.unknown
-                      ? 'Loading…'
+                      ? AppLocalizations.of(context)!.statusLoading
                       : _isConnected
-                      ? 'Protected · $_activeMs'
-                      : 'Disconnected',
+                      ? '${AppLocalizations.of(context)!.protectedBadge} · $_activeMs'
+                      : AppLocalizations.of(context)!.statusDisconnected,
                   style: AppText.monoSm(
                     _isConnected
                         ? AppColors.tertiary
