@@ -417,7 +417,10 @@ class _ConnectiveAppState extends State<ConnectiveApp>
   Future<void> _initTray() async {
     if (_trayActive) return;
     try {
-      await trayManager.setIcon('assets/tray.ico');
+      // Windows tray wants .ico; Linux/macOS tray render PNG
+      // (feeding .ico to Linux tray hosts showed a broken glyph).
+      await trayManager.setIcon(
+          Platform.isWindows ? 'assets/tray.ico' : 'assets/tray.png');
       await trayManager.setToolTip('Connective');
       trayManager.addListener(this);
       _trayActive = true;

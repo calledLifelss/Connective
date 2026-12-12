@@ -241,6 +241,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   void dispose() {
+    _bento.dispose();
     _trafficTimer?.cancel();
     _pingTimer1?.cancel();
     _pingTimer2?.cancel();

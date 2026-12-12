@@ -119,10 +119,12 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
   }
 
   void _flushDns() {
-    // No cache-only flush exists in the engine: restarting the
-    // tunnel rebuilds its resolver state (brief drop, honest label).
+    // No cache-only flush exists in the engine: rebuilding the
+    // tunnel (reconnectToApply: disconnect+connect) recreates its
+    // resolver state. store.reconnect() only re-dials IPC and
+    // would leave resolver state untouched.
     if (widget.store.connectionState == 'connected') {
-      widget.store.reconnect();
+      widget.store.reconnectToApply();
     }
     _flushTimer?.cancel();
     setState(() => _flushLabel = 'Cleared');

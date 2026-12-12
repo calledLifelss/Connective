@@ -64,7 +64,9 @@ fi
 export PATH="$PATH:$(go env GOPATH)/bin"
 if ! command -v gomobile >/dev/null 2>&1; then
   echo "installing gomobile..."
-  go install golang.org/x/mobile/cmd/gomobile@latest
+  # Pinned to the x/mobile version in android-bind/go.mod (was @latest:
+  # a floating toolchain made local binds drift from CI binds).
+  go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
   gomobile init
 fi
 

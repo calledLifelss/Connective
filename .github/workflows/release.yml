@@ -163,7 +163,9 @@ jobs:
           VER="${GITHUB_REF_NAME#v}"
           test -n "$UPDATE_SIGNING_KEY" || { echo "missing UPDATE_SIGNING_KEY secret"; exit 1; }
           test -n "$UPDATE_KEY_ID" || { echo "missing UPDATE_KEY_ID secret"; exit 1; }
-          printf '%s' "$UPDATE_SIGNING_KEY" > /tmp/op.key && chmod 600 /tmp/op.key
+          KEYFILE="$(mktemp)"
+          trap 'shred -u "$KEYFILE" 2>/dev/null || rm -f "$KEYFILE"' EXIT
+          printf '%s' "$UPDATE_SIGNING_KEY" > "$KEYFILE" && chmod 600 "$KEYFILE"
           CH="stable"; case "$VER" in *-*) CH="beta";; esac
           # Notes for the GitHub body and the in-app update dialog come
           # from the "What's new" bullets of the matching release-notes
@@ -187,7 +189,7 @@ jobs:
             --out /tmp/upd/update-manifest.json "${NOTES[@]}" "${ARTS[@]}")
           (cd backend && go run ./cmd/update-tool sign \
             --manifest /tmp/upd/update-manifest.json \
-            --private /tmp/op.key --key-id "$UPDATE_KEY_ID" \
+            --private "$KEYFILE" --key-id "$UPDATE_KEY_ID" \
             --out /tmp/upd/update-manifest.json)
           (cd backend && go run ./cmd/update-tool verify \
             --manifest /tmp/upd/update-manifest.json \
@@ -203,7 +205,7 @@ jobs:
               assert h == a['sha256'], a['filename']
           print('artifact hashes re-verified')
           EOF
-          shred -u /tmp/op.key || rm -f /tmp/op.key
+          # Key shredding happens in the EXIT trap above (all paths).
 
       - name: publish release
         env:

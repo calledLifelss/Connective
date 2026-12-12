@@ -243,6 +243,7 @@ class ConnectiveState extends ChangeNotifier {
   void Function()? onRefreshApps;
   void Function()? onRefreshLogs;
   void Function()? onClearLogs;
+  void Function()? onFlushDns;
   void Function(BuildContext context)? onCopyLogs;
   void Function(bool v)? onAutoConnectChanged;
   void Function(int v)? onMixedPortChanged;

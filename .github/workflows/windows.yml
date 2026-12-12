@@ -397,7 +397,7 @@ jobs:
         run: |
           if ([string]::IsNullOrEmpty($env:UPDATE_SIGNING_KEY)) { throw 'missing UPDATE_SIGNING_KEY secret' }
           if ([string]::IsNullOrEmpty($env:UPDATE_KEY_ID)) { throw 'missing UPDATE_KEY_ID secret' }
-          $keyFile = 'C:\op.key'
+          $keyFile = Join-Path $env:RUNNER_TEMP ("op-" + [guid]::NewGuid().ToString('N') + ".key")
           try {
             $env:UPDATE_SIGNING_KEY | Out-File -FilePath $keyFile -NoNewline -Encoding ascii
             icacls $keyFile /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
@@ -448,7 +448,11 @@ jobs:
             if ($sig -ne ([string]$man.signature).Trim()) { throw '.sig sidecar does not match embedded signature' }
             Write-Host 'artifact hashes + signature sidecar verified'
           } finally {
-            if (Test-Path $keyFile) { Remove-Item $keyFile -Force }
+            if (Test-Path $keyFile) {
+              # Overwrite before unlink (shred equivalent) on every path.
+              [IO.File]::WriteAllBytes($keyFile, (New-Object byte[] 4096))
+              Remove-Item $keyFile -Force
+            }
           }
 
       # Hand the built release files to the write-scoped

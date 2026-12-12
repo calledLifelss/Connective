@@ -38,3 +38,4 @@ flutter:
   assets:
     - assets/flags/
     - assets/tray.ico
+    - assets/tray.png

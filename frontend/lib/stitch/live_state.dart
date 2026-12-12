@@ -95,6 +95,14 @@ class StitchLiveState extends ConnectiveState {
     onRefreshApps = () => store.refreshRunningApps();
     onRefreshLogs = () => store.refreshLogs();
     onClearLogs = () => store.clearLogs();
+    // No cache-only flush exists in the engine: rebuilding the
+    // tunnel (reconnectToApply) recreates resolver state. Only
+    // meaningful while connected; a no-op otherwise.
+    onFlushDns = () {
+      if (ConnectionStates.isConnected(store.connectionState)) {
+        store.reconnectToApply();
+      }
+    };
     onAutoConnectChanged =
         (v) => store.updateSettings(store.settings.copyWith(autoConnect: v));
     onMixedPortChanged = (v) {

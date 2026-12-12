@@ -381,8 +381,10 @@ class _SettingsPageState extends State<SettingsPage> {
                                     title: 'Flush DNS cache',
                                     subtitle:
                                         'Clear local resolver entries without dropping tunnel',
-                                    // Flush DNS has no handler in code3.html; visual-only.
-                                    trailing: PillButton(label: 'Flush DNS'),
+                                    trailing: PillButton(
+                                        label: 'Flush DNS',
+                                        onPressed: () => widget.state.onFlushDns
+                                            ?.call()),
                                   ),
                                   SettingRow(
                                     title: 'Reset all settings',
