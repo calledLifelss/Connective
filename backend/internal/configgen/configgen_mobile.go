@@ -99,9 +99,31 @@ func DefaultAndroidOptions() AndroidOptions {
 	return AndroidOptions{Mode: ModeGlobal, LogLevel: "info", DNSMode: "proxy-aware"}
 }
 
+func validateAndroidSplit(opts AndroidOptions) error {
+	if err := validateDNSMode(opts.DNSMode); err != nil {
+		return err
+	}
+	switch opts.Split.Mode {
+	case "", "off", "bypass":
+		return nil
+	case "only":
+		// Empty include_package captures EVERY app into the VPN —
+		// the exact opposite of "only". Refuse loudly instead.
+		if len(cleanAndroidPackages(opts.Split.Packages)) == 0 {
+			return fmt.Errorf("configgen: android split \"only\" mode needs at least one package (empty list would capture everything)")
+		}
+		return nil
+	default:
+		return fmt.Errorf("configgen: unknown android split mode %q", opts.Split.Mode)
+	}
+}
+
 // GenerateAndroid renders a complete sing-box config for one active
 // server on the Android/libbox path.
 func GenerateAndroid(s *servers.Server, opts AndroidOptions) ([]byte, error) {
+	if err := validateAndroidSplit(opts); err != nil {
+		return nil, err
+	}
 	outbound, err := outboundFor(s, "proxy")
 	if err != nil {
 		return nil, err
@@ -116,6 +138,9 @@ func GenerateAndroid(s *servers.Server, opts AndroidOptions) ([]byte, error) {
 // GenerateAndroidGroup renders a multi-server config with core-native
 // auto selection for the Android/libbox path.
 func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts AndroidOptions) ([]byte, error) {
+	if err := validateAndroidSplit(opts); err != nil {
+		return nil, err
+	}
 	if len(list) == 0 {
 		return nil, fmt.Errorf("no servers for group config")
 	}
@@ -139,7 +164,7 @@ func GenerateAndroidGroup(list []*servers.Server, defaultID string, opts Android
 		"outbounds":                   tags,
 		"url":                         firstNonEmpty(opts.URLTestURL, "https://www.gstatic.com/generate_204"),
 		"interrupt_exist_connections": false,
-		"tolerance":                   1000,
+		"tolerance":                   50,
 	}
 	if opts.URLTestInterval != "" {
 		urltest["interval"] = opts.URLTestInterval

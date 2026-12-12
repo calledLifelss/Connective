@@ -139,22 +139,32 @@ func killswitch(on bool, args []string) error {
 	if state == "" {
 		return fmt.Errorf("killswitch-on: --state is required")
 	}
-	pols, err := firewall.ReadPolicies(winRunner)
-	if err != nil {
-		return fmt.Errorf("killswitch on: read policy: %w", err)
-	}
-	// Snapshot format: one "<profile>=<policy>" line per profile.
-	// killswitchOff also accepts the legacy single-value format.
-	var snap strings.Builder
-	for _, p := range []string{"domain", "private", "public"} {
-		v := pols[p]
-		if v == "" {
-			v = pols["domain"]
+	// Preserve an existing snapshot: it exists only when a previous
+	// ON was never OFFed (reconnect re-apply, crash). The current
+	// policy then is OUR blocked policy, and overwriting the
+	// snapshot with it made a later OFF "restore" blockoutbound
+	// forever. killswitchOff deletes the file after a successful
+	// restore, so a fresh ON after a clean OFF snapshots anew.
+	if raw, err := os.ReadFile(state); err == nil && strings.TrimSpace(string(raw)) != "" {
+		// Snapshot already held from the still-active lockdown.
+	} else {
+		pols, err := firewall.ReadPolicies(winRunner)
+		if err != nil {
+			return fmt.Errorf("killswitch on: read policy: %w", err)
 		}
-		fmt.Fprintf(&snap, "%s=%s\n", p, v)
-	}
-	if err := os.WriteFile(state, []byte(snap.String()), 0o600); err != nil {
-		return fmt.Errorf("killswitch on: snapshot policy: %w", err)
+		// Snapshot format: one "<profile>=<policy>" line per profile.
+		// killswitchOff also accepts the legacy single-value format.
+		var snap strings.Builder
+		for _, p := range []string{"domain", "private", "public"} {
+			v := pols[p]
+			if v == "" {
+				v = pols["domain"]
+			}
+			fmt.Fprintf(&snap, "%s=%s\n", p, v)
+		}
+		if err := os.WriteFile(state, []byte(snap.String()), 0o600); err != nil {
+			return fmt.Errorf("killswitch on: snapshot policy: %w", err)
+		}
 	}
 	if err := mgr.Enable(); err != nil {
 		return fmt.Errorf("killswitch on: %w", err)
@@ -196,6 +206,13 @@ func killswitchOff(mgr *firewall.NetshManager, state string) error {
 	// report policy errors but do not wedge callers.
 	if err := mgr.Disable(); err != nil {
 		return fmt.Errorf("killswitch off: %w", err)
+	}
+	// A successful restore consumes the snapshot: the next ON must
+	// snapshot the then-current policy, not resurrect this one (and
+	// an ON re-applied without an OFF in between must preserve it —
+	// see killswitch).
+	if state != "" {
+		_ = os.Remove(state)
 	}
 	return nil
 }

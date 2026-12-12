@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 )
@@ -41,14 +42,27 @@ type Config struct {
 	HideWindow bool
 }
 
-// Manager supervises at most one core process at a time.
-type Manager struct {
-	mu     sync.Mutex
+// coreRun is one supervised process generation. The waiter goroutine
+// owns err/exited: err is written before exited is closed, so readers
+// that observe the close may read err safely. A stale generation's
+// waiter can never touch the current generation's fields.
+type coreRun struct {
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
-	done   chan error
-	// gen increments per Start; a stale generation's waiter must not
-	// mutate the current generation's status.
+	exited chan struct{}
+	err    error
+	gen    int
+}
+
+// Manager supervises at most one core process at a time.
+type Manager struct {
+	// opMu serializes Start/Stop/Restart end to end. Without it two
+	// concurrent Starts could both pass the not-running check, spawn,
+	// and the second assignment orphaned the first process. internal
+	// *Locked helpers assume opMu is held and never re-acquire it.
+	opMu   sync.Mutex
+	mu     sync.Mutex
+	run    *coreRun
 	gen    int
 	status Status
 	Config Config
@@ -69,7 +83,7 @@ func New(cfg Config) *Manager {
 func (m *Manager) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cmd != nil && m.status == StatusRunning
+	return m.run != nil && m.status == StatusRunning
 }
 
 // Status returns the current status.
@@ -79,17 +93,17 @@ func (m *Manager) GetStatus() Status {
 	return m.status
 }
 
-func (m *Manager) setStatus(s Status) {
-	m.mu.Lock()
-	m.status = s
-	m.mu.Unlock()
-}
-
 // Start launches the core and waits for readiness. A second Start while
 // running is a no-op returning nil (duplicate prevention).
 func (m *Manager) Start() error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	return m.startLocked()
+}
+
+func (m *Manager) startLocked() error {
 	m.mu.Lock()
-	if m.cmd != nil && m.status == StatusRunning {
+	if m.run != nil && m.status == StatusRunning {
 		m.mu.Unlock()
 		return nil
 	}
@@ -121,24 +135,22 @@ func (m *Manager) Start() error {
 		return fmt.Errorf("core start %q: %w", m.Config.Binary, err)
 	}
 
-	done := make(chan error, 1)
 	m.mu.Lock()
-	m.cmd, m.cancel, m.status = cmd, cancel, StatusRunning
-	m.done = done
 	m.gen++
-	gen := m.gen
+	run := &coreRun{cmd: cmd, cancel: cancel, exited: make(chan struct{}), gen: m.gen}
+	m.run = run
+	m.status = StatusRunning
 	m.mu.Unlock()
 
 	go drainLogs(stdout, m.Config.OnLog)
 	go drainLogs(stderr, m.Config.OnLog)
 	go func() {
-		// Capture this generation's channel: evaluating m.done at
-		// send time (and reading it unlocked in Stop/Start) let a
-		// Stop->Start reuse deliver the OLD core's exit into the NEW
-		// generation's startup loop and clobber its status.
-		done <- cmd.Wait()
+		// Capture this generation's run struct: a stale generation's
+		// waiter must not mutate the current generation's status.
+		run.err = cmd.Wait()
+		close(run.exited)
 		m.mu.Lock()
-		if m.gen == gen && m.status == StatusRunning {
+		if m.gen == run.gen && m.status == StatusRunning {
 			m.status = StatusFailed
 		}
 		m.mu.Unlock()
@@ -146,17 +158,26 @@ func (m *Manager) Start() error {
 
 	deadline := time.Now().Add(m.Config.StartupTimeout)
 	for {
-		if m.Config.Ready == nil || m.Config.Ready() {
-			return nil
-		}
+		// Exit check BEFORE the readiness probe: a stale/foreign
+		// listener on the probed port must never mask this process
+		// having already died (false-positive "ready").
 		select {
-		case err := <-done:
-			m.kill()
-			return fmt.Errorf("core exited during startup: %v", err)
+		case <-run.exited:
+			m.killLocked(run)
+			return fmt.Errorf("core exited during startup: %v", run.err)
 		default:
 		}
+		if m.Config.Ready == nil || m.Config.Ready() {
+			select {
+			case <-run.exited:
+				m.killLocked(run)
+				return fmt.Errorf("core exited during startup: %v", run.err)
+			default:
+			}
+			return nil
+		}
 		if time.Now().After(deadline) {
-			m.kill()
+			m.killLocked(run)
 			return fmt.Errorf("core failed to become ready within %s", m.Config.StartupTimeout)
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -169,19 +190,25 @@ func (m *Manager) Start() error {
 // the unprivileged daemon, so after a bounded grace the caller proceeds
 // and finishes privileged cleanup via the helper instead of wedging.
 func (m *Manager) Stop() error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	return m.stopLocked()
+}
+
+func (m *Manager) stopLocked() error {
 	m.mu.Lock()
-	cmd, cancel, done := m.cmd, m.cancel, m.done
+	run := m.run
 	m.mu.Unlock()
-	if cmd == nil || cmd.Process == nil {
+	if run == nil || run.cmd == nil || run.cmd.Process == nil {
 		return nil
 	}
-	_ = cmd.Process.Signal(terminatedSignal())
+	_ = run.cmd.Process.Signal(terminatedSignal())
 	select {
-	case <-done:
+	case <-run.exited:
 	case <-time.After(m.Config.ShutdownTimeout):
-		_ = cmd.Process.Kill()
+		_ = run.cmd.Process.Kill()
 		select {
-		case <-done:
+		case <-run.exited:
 		case <-time.After(5 * time.Second):
 			// Unreaped (e.g. EPERM on a root-owned core): the
 			// daemon-level stopCore() follows up via the
@@ -189,9 +216,18 @@ func (m *Manager) Stop() error {
 			// forever with the UI stuck on "Disconnecting...".
 		}
 	}
-	cancel()
+	if run.cancel != nil {
+		run.cancel()
+	}
 	m.mu.Lock()
-	m.cmd, m.cancel, m.status = nil, nil, StatusStopped
+	// Generation guard: only clear state still owned by this run. A
+	// newer generation started in the meantime (possible only via a
+	// direct internal call, since opMu serializes public ops) must
+	// never be clobbered back to stopped/failed.
+	if m.run == run {
+		m.run = nil
+		m.status = StatusStopped
+	}
 	m.mu.Unlock()
 	return nil
 }
@@ -202,49 +238,78 @@ func (m *Manager) Stop() error {
 func (m *Manager) Pid() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cmd == nil || m.cmd.Process == nil {
+	if m.run == nil || m.run.cmd == nil || m.run.cmd.Process == nil {
 		return 0
 	}
-	return m.cmd.Process.Pid
+	return m.run.cmd.Process.Pid
 }
 
-// Restart is Stop followed by Start.
+// Restart is Stop followed by Start, serialized as one operation.
 func (m *Manager) Restart() error {
-	if err := m.Stop(); err != nil {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	if err := m.stopLocked(); err != nil {
 		return err
 	}
-	return m.Start()
+	return m.startLocked()
 }
 
-func (m *Manager) kill() {
+// killLocked force-kills one generation (opMu held) and clears state
+// only if that generation is still current.
+func (m *Manager) killLocked(run *coreRun) {
+	if run == nil {
+		return
+	}
+	if run.cmd != nil && run.cmd.Process != nil {
+		_ = run.cmd.Process.Kill()
+	}
+	if run.cancel != nil {
+		run.cancel()
+	}
+	select {
+	case <-run.exited:
+	case <-time.After(2 * time.Second):
+	}
 	m.mu.Lock()
-	cmd, cancel, done := m.cmd, m.cancel, m.done
-	m.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+	if m.run == run {
+		m.run = nil
+		m.status = StatusFailed
 	}
-	if cancel != nil {
-		cancel()
-	}
-	if done != nil {
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
-	}
-	m.mu.Lock()
-	m.cmd, m.cancel, m.status = nil, nil, StatusFailed
 	m.mu.Unlock()
 }
+
+// maxLogLine caps one emitted log line. Longer core output is emitted
+// in capped chunks instead of killing the drain loop: the previous
+// bufio.Scanner stopped at its 64KiB token limit, after which nobody
+// read the pipe and a chatty sing-box blocked writing to stdout
+// forever (one scanner-flagged startup wedge).
+const maxLogLine = 256 << 10
 
 func drainLogs(r io.Reader, onLog func(string)) {
 	if onLog == nil {
 		io.Copy(io.Discard, r)
 		return
 	}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 64*1024)
-	for sc.Scan() {
-		onLog(sc.Text())
+	br := bufio.NewReaderSize(r, 32*1024)
+	var buf []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > 0 {
+			buf = append(buf, frag...)
+			if len(buf) >= maxLogLine {
+				onLog(strings.TrimRight(string(buf), "\r\n"))
+				buf = buf[:0]
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if len(buf) > 0 {
+			onLog(strings.TrimRight(string(buf), "\r\n"))
+			buf = buf[:0]
+		}
+		if err != nil {
+			return
+		}
 	}
 }

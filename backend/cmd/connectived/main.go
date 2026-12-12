@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -308,11 +309,25 @@ func (d *Daemon) onClientsChanged(n int) {
 	}
 	// Short grace: a UI restart may reconnect, and an in-flight
 	// shutdown request still needs its response written.
+	//
+	// The callback MUST re-check under clientMu and clear the timer
+	// pointer: the old version checked ClientCount() unlocked, so a
+	// UI reconnecting in the gap still got its daemon shut down —
+	// and when the check saw a client, the fired timer stayed
+	// non-nil forever, so no later client-drop could ever re-arm
+	// the grace (daemon never exits). Serializing callback vs
+	// onClientsChanged under clientMu makes exactly one of them win.
 	d.graceTimer = time.AfterFunc(lastClientGrace, func() {
-		if d.ipc.ClientCount() == 0 {
-			d.log.Info("last IPC client disconnected; shutting down")
-			d.requestShutdown()
+		d.clientMu.Lock()
+		if d.ipc.ClientCount() > 0 {
+			d.graceTimer = nil
+			d.clientMu.Unlock()
+			return
 		}
+		d.graceTimer = nil
+		d.clientMu.Unlock()
+		d.log.Info("last IPC client disconnected; shutting down")
+		d.requestShutdown()
 	})
 }
 
@@ -782,6 +797,28 @@ func (d *Daemon) startCore(cfgPath, clashSecret string) (*core.Manager, int, err
 		return nil, 0, err
 	}
 	ready := func() bool {
+		if st.ClashAPIPort > 0 {
+			// Prove it is OUR core: the clash API requires this
+			// session's random secret. A stale previous core or any
+			// foreign listener on the port accepts TCP just as
+			// happily and previously produced a false "ready" even
+			// when the new sing-box had already died.
+			req, err := http.NewRequest(http.MethodGet,
+				fmt.Sprintf("http://127.0.0.1:%d/version", st.ClashAPIPort), nil)
+			if err != nil {
+				return false
+			}
+			if clashSecret != "" {
+				req.Header.Set("Authorization", "Bearer "+clashSecret)
+			}
+			resp, err := (&http.Client{Timeout: 300 * time.Millisecond}).Do(req)
+			if err != nil {
+				return false
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return resp.StatusCode == http.StatusOK
+		}
 		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", st.MixedPort), 300*time.Millisecond)
 		if err != nil {
 			return false
@@ -1857,6 +1894,14 @@ func (d *Daemon) reconnectLocked() {
 }
 
 func (d *Daemon) reconnectWith(serverID string) error {
+	// Undo the previous session's applied state BEFORE anything
+	// re-applies it: callers stop the core but left the kill switch
+	// in force, so bringUp's applyKillSwitch snapshot the CURRENT
+	// (already blocked) policy on Windows — a later killswitch-off
+	// then "restored" blockoutbound and stranded the machine
+	// blocked forever. cleanupApplied is a no-op when nothing was
+	// applied, and also re-opens egress for the quick test below.
+	d.cleanupApplied()
 	// Re-enter the connect path below the connected-state guard.
 	// NOTE: the full candidate set is used (not just the previous
 	// server): reconnecting to a dead server in a loop helps nobody.
@@ -1988,24 +2033,35 @@ func (d *Daemon) refreshSubscriptions(onlyID string) (int, error) {
 	fresh, updated := subscriptions.UpdateAll(ctx, f, targets)
 
 	d.mu.Lock()
-	byID := map[string]*subscriptions.Subscription{}
-	for _, s := range d.subs {
-		byID[s.ID] = s
-	}
+	// Apply fetch results onto the CURRENT subscription records, in
+	// their current order. The previous map-overlay rebuilt d.subs
+	// from a Go map (random order every refresh), resurrected
+	// subscriptions deleted while the fetch was in flight (their
+	// stale copies were overlaid back into byID and their fresh
+	// servers merged in), and clobbered edits made during the fetch
+	// with the snapshot taken before it.
+	updatedByID := map[string]*subscriptions.Subscription{}
 	for _, u := range updated {
-		byID[u.ID] = u
-	}
-	d.subs = d.subs[:0]
-	for _, s := range byID {
-		d.subs = append(d.subs, s)
+		updatedByID[u.ID] = u
 	}
 	// Membership: locals always survive; servers of successfully
 	// refreshed subs are replaced by the merge; everything else
-	// (untouched or failed subs) is preserved stale.
+	// (untouched, failed, disabled, or deleted subs) is preserved
+	// stale / kept out entirely.
 	refreshed := map[string]bool{}
-	for _, u := range updated {
-		if u.LastError == "" {
-			refreshed[u.ID] = true
+	for _, cur := range d.subs {
+		u, ok := updatedByID[cur.ID]
+		if !ok {
+			continue
+		}
+		// Only fetch metadata transfers; the current record keeps
+		// any name/url/enabled edits made during the fetch.
+		cur.LastError = u.LastError
+		cur.LastUpdate = u.LastUpdate
+		cur.Traffic = u.Traffic
+		cur.ServerCount = u.ServerCount
+		if u.LastError == "" && cur.Enabled {
+			refreshed[cur.ID] = true
 		}
 	}
 	merged := subscriptions.Merge(d.serverList, fresh)
@@ -2017,17 +2073,19 @@ func (d *Daemon) refreshSubscriptions(onlyID string) (int, error) {
 			next = append(next, s) // stale but preserved
 		}
 	}
-	d.serverList = append(next, merged...)
+	// Fresh servers only enter for subs still present and actually
+	// refreshed (a mid-fetch delete/disable discards its fetch).
+	for _, s := range merged {
+		if refreshed[s.SubscriptionID] {
+			next = append(next, s)
+		}
+	}
+	d.serverList = next
 	d.persistServers()
 	d.mu.Unlock()
 	d.broadcastServers()
 	d.broadcastSubs()
-	n := 0
-	for _, u := range updated {
-		if u.LastError == "" {
-			n++
-		}
-	}
+	n := len(refreshed)
 	if onlyID != "" && n == 0 {
 		return 0, fmt.Errorf("subscription update failed")
 	}
@@ -2035,15 +2093,25 @@ func (d *Daemon) refreshSubscriptions(onlyID string) (int, error) {
 }
 
 func (d *Daemon) broadcastServers() {
+	// Deep-copy under the lock: Broadcast marshals AFTER this
+	// returns, concurrently with health/latency mutations of the
+	// live records — marshaling the live slice raced those writes
+	// (hListServers already copies for exactly this reason).
 	d.mu.Lock()
-	list := d.serverList
+	list := make([]servers.Server, len(d.serverList))
+	for i, s := range d.serverList {
+		list[i] = *s
+	}
 	d.mu.Unlock()
 	d.ipc.Broadcast(ipc.EventServers, list)
 }
 
 func (d *Daemon) broadcastSubs() {
 	d.mu.Lock()
-	subs := d.subs
+	subs := make([]subscriptions.Subscription, len(d.subs))
+	for i, s := range d.subs {
+		subs[i] = *s
+	}
 	d.mu.Unlock()
 	d.ipc.Broadcast(ipc.EventSubscriptions, subs)
 }

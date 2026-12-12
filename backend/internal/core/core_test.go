@@ -164,6 +164,22 @@ func TestReadinessTimeout(t *testing.T) {
 	}
 }
 
+// A line longer than the old 64KiB scanner limit must not stop the
+// drain loop: lines after it still arrive (the pipe stays drained).
+func TestDrainLogsLongLine(t *testing.T) {
+	long := strings.Repeat("x", 200*1024)
+	input := long + "\nhello-after-long\n"
+	var lines []string
+	drainLogs(strings.NewReader(input), func(l string) { lines = append(lines, l) })
+	joined := strings.Join(lines, "")
+	if !strings.Contains(joined, long) {
+		t.Fatalf("long line lost (%d lines, %d bytes joined)", len(lines), len(joined))
+	}
+	if len(lines) == 0 || lines[len(lines)-1] != "hello-after-long" {
+		t.Fatalf("line after long line missing: %d lines, last %q", len(lines), lines[len(lines)-1])
+	}
+}
+
 func TestLogCapture(t *testing.T) {
 	done := make(chan string, 10)
 	cfg := helperConfig(t, "echo", func(c *Config) { c.OnLog = func(l string) { done <- l } })

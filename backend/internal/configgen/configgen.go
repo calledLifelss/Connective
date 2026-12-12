@@ -85,8 +85,44 @@ func DefaultOptions() Options {
 	return Options{MixedPort: 10808, Mode: ModeGlobal, LogLevel: "info"}
 }
 
+// validateSplitMode rejects split configurations that would silently
+// invert the user's intent: "only" with an empty app list (nothing
+// would be proxied if honored literally, and everything was proxied
+// when the empty list fell through to the global final) and unknown
+// mode strings (previously rendered as global-proxied silently).
+func validateSplitMode(mode string, appCount int) error {
+	switch mode {
+	case "", "off", "bypass":
+		return nil
+	case "only":
+		if appCount == 0 {
+			return fmt.Errorf("configgen: split tunneling \"only\" mode needs at least one app (empty list would proxy everything)")
+		}
+		return nil
+	default:
+		return fmt.Errorf("configgen: unknown split mode %q", mode)
+	}
+}
+
+// validateDNSMode rejects unknown DNS postures instead of silently
+// rendering the proxy-aware default for a typo'd value.
+func validateDNSMode(mode string) error {
+	switch mode {
+	case "", "system", "custom", "proxy-aware":
+		return nil
+	default:
+		return fmt.Errorf("configgen: unknown dns mode %q", mode)
+	}
+}
+
 // Generate renders a complete sing-box config for one active server.
 func Generate(s *servers.Server, opts Options) ([]byte, error) {
+	if err := validateSplitMode(opts.SplitMode, len(cleanSplitApps(opts.SplitApps))); err != nil {
+		return nil, err
+	}
+	if err := validateDNSMode(opts.DNSMode); err != nil {
+		return nil, err
+	}
 	outbound, err := outboundFor(s, "proxy")
 	if err != nil {
 		return nil, err
@@ -110,6 +146,12 @@ const (
 // and a selector whose default is the urltest group (AUTO) unless
 // defaultTag names a specific server outbound (manual mode).
 func GenerateGroup(list []*servers.Server, defaultTag string, opts Options) ([]byte, error) {
+	if err := validateSplitMode(opts.SplitMode, len(cleanSplitApps(opts.SplitApps))); err != nil {
+		return nil, err
+	}
+	if err := validateDNSMode(opts.DNSMode); err != nil {
+		return nil, err
+	}
 	if len(list) == 0 {
 		return nil, fmt.Errorf("no servers for group config")
 	}
@@ -134,7 +176,10 @@ func GenerateGroup(list []*servers.Server, defaultTag string, opts Options) ([]b
 		"interrupt_exist_connections": false,
 		// Tolerance is a millisecond number (uint16): the challenger must
 		// beat the incumbent by this margin to take over — anti-flap.
-		"tolerance": 1000,
+		// 50ms (sing-box's own default territory): 1000ms meant a
+		// challenger almost never won, so AUTO effectively never
+		// switched away from a degraded incumbent.
+		"tolerance": 50,
 	}
 	if opts.URLTestInterval > 0 {
 		urltest["interval"] = opts.URLTestInterval.String()
@@ -240,7 +285,11 @@ func outboundFor(s *servers.Server, tag string) (map[string]any, error) {
 	if tls, ok := tlsConfig(s); ok {
 		base["tls"] = tls
 	}
-	if tr, ok := transportConfig(s); ok {
+	tr, err := transportConfig(s)
+	if err != nil {
+		return nil, err
+	}
+	if tr != nil {
 		base["transport"] = tr
 	}
 	return base, nil
@@ -256,7 +305,18 @@ func tlsConfig(s *servers.Server) (map[string]any, bool) {
 		"server_name": firstNonEmpty(s.SNI, s.Address),
 	}
 	if s.ALPN != "" {
-		t["alpn"] = []string{s.ALPN}
+		// Share links carry ALPN as one comma-joined value
+		// ("h2,http/1.1"); sing-box wants one list entry per protocol.
+		// Emitting the raw string made a single bogus ALPN value.
+		var alpn []string
+		for _, p := range strings.Split(s.ALPN, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				alpn = append(alpn, p)
+			}
+		}
+		if len(alpn) > 0 {
+			t["alpn"] = alpn
+		}
 	}
 	if s.Fingerprint != "" {
 		t["utls"] = map[string]any{"enabled": true, "fingerprint": s.Fingerprint}
@@ -272,23 +332,36 @@ func tlsConfig(s *servers.Server) (map[string]any, bool) {
 }
 
 // transportConfig builds the sing-box transport object (nil for plain TCP).
-func transportConfig(s *servers.Server) (map[string]any, bool) {
+// http and h2 are the same sing-box "http" transport; both carry the
+// Host when the link provided one (h2 previously dropped it). quic is
+// accepted by server validation (share links use it) but sing-box has
+// no quic transport for these outbounds — fail loudly instead of
+// silently rendering plain TCP against a QUIC endpoint.
+func transportConfig(s *servers.Server) (map[string]any, error) {
 	switch s.Transport {
+	case "", servers.TransportTCP:
+		return nil, nil
 	case servers.TransportWS:
 		t := map[string]any{"type": "ws", "path": firstNonEmpty(s.Path, "/")}
 		if s.Host != "" {
 			t["headers"] = map[string]any{"Host": s.Host}
 		}
-		return t, true
+		return t, nil
 	case servers.TransportGRPC:
 		return map[string]any{
 			"type":         "grpc",
 			"service_name": firstNonEmpty(s.ServiceName, "grpc"),
-		}, true
-	case servers.TransportH2:
-		return map[string]any{"type": "http", "path": firstNonEmpty(s.Path, "/")}, true
+		}, nil
+	case servers.TransportH2, servers.TransportHTTP:
+		t := map[string]any{"type": "http", "path": firstNonEmpty(s.Path, "/")}
+		if s.Host != "" {
+			t["host"] = []string{s.Host}
+		}
+		return t, nil
+	case servers.TransportQUIC:
+		return nil, fmt.Errorf("configgen: quic transport is not supported for %s outbounds (server %q)", s.Protocol, s.Address)
 	default:
-		return nil, false
+		return nil, fmt.Errorf("configgen: unsupported transport %q", s.Transport)
 	}
 }
 

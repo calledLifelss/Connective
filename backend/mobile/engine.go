@@ -545,6 +545,11 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	e.log.Info("mobile: StartCore begin (libbox CommandServer.startOrReloadService)")
 	if err := e.controller.StartCore(string(cfg)); err != nil {
 		e.log.Error("mobile: start core: %v", logging.Redact(err.Error()))
+		// Partial-start cleanup: libbox may have established the TUN
+		// before failing — never leave a live core/TUN behind an
+		// error state that claims nothing is running.
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		_ = e.machine.Transition(connection.StError, err.Error())
 		derr := fmt.Errorf("mobile: core start failed: %w", err)
 		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("start-core", derr, false))
@@ -554,8 +559,8 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	e.log.Info("mobile: StartCore ok in %dms (libbox running, TUN handed over)", since(t0))
 	e.activeCfg = string(cfg)
 	if err := e.machine.Transition(connection.StInitializingTUN, "vpn interface established"); err != nil {
-		_ = e.controller.StopCore()
-		e.libboxRunning = false
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		return "", err
 	}
 	e.tunEstablished = true
@@ -563,16 +568,16 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	// tunnel before reporting connected. This dial is deliberately
 	// UNPROTECTED so it must traverse the VPN TUN into sing-box.
 	if err := e.machine.Transition(connection.StApplyingRouting, "verify traffic"); err != nil {
-		_ = e.controller.StopCore()
-		e.libboxRunning = false
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		return "", err
 	}
 	v0 := time.Now()
 	e.log.Info("mobile: traffic verification begin url=%s (unprotected dial, must traverse TUN)", RedactURL(e.verifyURL()))
 	if err := e.verifyTraffic(); err != nil {
 		e.log.Error("mobile: traffic verification failed: %v", err)
-		_ = e.controller.StopCore()
-		e.libboxRunning = false
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		_ = e.machine.Transition(connection.StError, "traffic verification failed")
 		derr := fmt.Errorf("mobile: connected but no traffic flowed: %w", err)
 		e.log.Error("mobile: CONNECT FAILED %s", e.failContext("verify-traffic", derr, false))
@@ -581,8 +586,8 @@ func (e *Engine) Connect(serverID string) (string, error) {
 	e.verifySucceeded = true
 	e.log.Info("mobile: traffic verification SUCCEEDED in %dms (real tunneled traffic)", since(v0))
 	if err := e.machine.Transition(connection.StConnected, target.DisplayName()); err != nil {
-		_ = e.controller.StopCore()
-		e.libboxRunning = false
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		return "", err
 	}
 	e.statsMu.Lock()
@@ -766,6 +771,20 @@ func (e *Engine) verifyOnce(url string) error {
 	return nil
 }
 
+// cleanupCoreLocked stops a (possibly partially started) core and
+// resets the session flags that describe it. Callers hold connMu.
+// Every failure path after a StartCore attempt goes through here so
+// state=error can never coexist with a live core/TUN, and
+// tunEstablished/libboxRunning never claim a session that was torn
+// down (they previously stayed true on the verify-failure path).
+func (e *Engine) cleanupCoreLocked() {
+	if err := e.controller.StopCore(); err != nil {
+		e.log.Warn("mobile: cleanup StopCore: %v", err)
+	}
+	e.libboxRunning = false
+	e.tunEstablished = false
+}
+
 // Disconnect stops the core and tears down the session. Idempotent:
 // disconnecting while already disconnected is a no-op success.
 func (e *Engine) Disconnect() (string, error) {
@@ -848,6 +867,8 @@ func (e *Engine) recover(reason string) {
 	t0 := time.Now()
 	if err := e.controller.StartCore(e.activeCfg); err != nil {
 		e.log.Error("mobile: recovery restart failed: %v", err)
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		_ = e.machine.Transition(connection.StError, reason)
 		e.log.Error("mobile: RECOVER FAILED %s", e.failContext("recover-restart", err, false))
 		return
@@ -857,8 +878,8 @@ func (e *Engine) recover(reason string) {
 	e.tunEstablished = true
 	if err := e.verifyTraffic(); err != nil {
 		e.log.Error("mobile: recovery verification failed: %v", err)
-		_ = e.controller.StopCore()
-		e.libboxRunning = false
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		_ = e.machine.Transition(connection.StError, reason)
 		e.log.Error("mobile: RECOVER FAILED %s", e.failContext("recover-verify", err, false))
 		return
@@ -1073,6 +1094,8 @@ func (e *Engine) failover() {
 	e.tunEstablished = false
 	t0 := time.Now()
 	if err := e.controller.StartCore(string(cfg)); err != nil {
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		_ = e.machine.Transition(connection.StError, err.Error())
 		e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-restart", err, false))
 		return
@@ -1082,8 +1105,8 @@ func (e *Engine) failover() {
 	e.log.Info("mobile: failover core restarted in %dms", since(t0))
 	e.activeCfg = string(cfg)
 	if err := e.verifyTraffic(); err != nil {
-		_ = e.controller.StopCore()
-		e.libboxRunning = false
+		e.cleanupCoreLocked()
+		e.activeCfg = ""
 		_ = e.machine.Transition(connection.StError, err.Error())
 		e.log.Error("mobile: FAILOVER FAILED %s", e.failContext("failover-verify", err, false))
 		return
@@ -1366,21 +1389,27 @@ func (e *Engine) editSub(p map[string]any) (string, error) {
 	defer e.mu.Unlock()
 	for _, s := range e.subs {
 		if s.ID == id {
+			// Validate a candidate copy first: mutating the live
+			// subscription before validation left invalid values
+			// in place (and persisted by the next unrelated save)
+			// when validation rejected the edit.
+			candidate := *s
 			if v, ok := p["name"].(string); ok && v != "" {
-				s.Name = v
+				candidate.Name = v
 			}
 			if v, ok := p["url"].(string); ok && v != "" {
-				s.URL = v
+				candidate.URL = v
 			}
 			if v, ok := p["enabled"].(bool); ok {
-				s.Enabled = v
+				candidate.Enabled = v
 			}
 			if v, ok := p["updateIntervalMin"].(float64); ok {
-				s.UpdateInterval = time.Duration(v) * time.Minute
+				candidate.UpdateInterval = time.Duration(v) * time.Minute
 			}
-			if err := subscriptions.Validate(s); err != nil {
+			if err := subscriptions.Validate(&candidate); err != nil {
 				return "", err
 			}
+			*s = candidate
 			_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
 			e.emit("event.subscriptions", e.subsSnapshotLocked())
 			return mustJSON(s), nil
@@ -1389,19 +1418,59 @@ func (e *Engine) editSub(p map[string]any) (string, error) {
 	return "", fmt.Errorf("mobile: subscription %q not found", id)
 }
 
+// findSubLocked returns the live subscription with id (e.mu held).
+func (e *Engine) findSubLocked(id string) *subscriptions.Subscription {
+	for _, s := range e.subs {
+		if s.ID == id {
+			return s
+		}
+	}
+	return nil
+}
+
+// repairSelectionLocked resets a dangling manual selection to AUTO
+// (e.mu held); persists when it changed the selection.
+func (e *Engine) repairSelectionLocked() {
+	if e.sel.ServerID == "" {
+		e.sel.Auto = true
+		return
+	}
+	for _, s := range e.serverList {
+		if s.ID == e.sel.ServerID {
+			return
+		}
+	}
+	e.sel = selection{Auto: true}
+	_ = e.store.Save(persistence.DocSelection, &e.sel)
+}
+
 func (e *Engine) removeSub(id string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for i, s := range e.subs {
 		if s.ID == id {
+			// Never delete the server the live tunnel is using:
+			// the tunnel would keep running on a server record
+			// that no longer exists (and a later refresh could
+			// resurrect it under the same ID).
+			if e.machine.Connected() {
+				for _, srv := range e.serverList {
+					if srv.SubscriptionID == id && srv.ID == e.activeID {
+						return "", fmt.Errorf("mobile: subscription contains the connected server; Disconnect first")
+					}
+				}
+			}
 			e.subs = append(e.subs[:i], e.subs[i+1:]...)
 			var kept []*servers.Server
 			for _, srv := range e.serverList {
 				if srv.SubscriptionID != id {
 					kept = append(kept, srv)
+				} else {
+					delete(e.histories, srv.ID)
 				}
 			}
 			e.serverList = kept
+			e.repairSelectionLocked()
 			e.saveServers()
 			_ = e.store.Save(persistence.DocSubscriptions, &e.subs)
 			e.emit("event.subscriptions", e.subsSnapshotLocked())
@@ -1418,11 +1487,16 @@ func (e *Engine) removeSub(id string) (string, error) {
 // names/IDs/test results. Dials are protected while connected so the
 // fetch does not loop into the TUN.
 func (e *Engine) updateSubs(id string) (string, error) {
+	// Snapshot subscription VALUES under the lock. The fetch runs
+	// unlocked for minutes; the previous code carried live pointers
+	// and mutated them unlocked, so a concurrent removeSub/editSub
+	// raced the writes, and a subscription deleted mid-fetch had
+	// its servers merged straight back (resurrected).
 	e.mu.Lock()
-	var targets []*subscriptions.Subscription
+	var targets []subscriptions.Subscription
 	for _, s := range e.subs {
 		if (id == "" || s.ID == id) && s.Enabled {
-			targets = append(targets, s)
+			targets = append(targets, *s)
 		}
 	}
 	protected := e.machine.Connected()
@@ -1439,7 +1513,8 @@ func (e *Engine) updateSubs(id string) (string, error) {
 		fetcher.Client = protectedHTTPClient(30*time.Second, e.controller.ProtectFd)
 	}
 	updated := 0
-	for _, sub := range targets {
+	for i := range targets {
+		sub := &targets[i]
 		st0 := time.Now()
 		e.log.Info("mobile: subscription fetch begin name=%q url=%s protected=%v",
 			logging.Redact(sub.Name), RedactURL(sub.URL), protected)
@@ -1448,19 +1523,43 @@ func (e *Engine) updateSubs(id string) (string, error) {
 		cancel()
 		if err != nil {
 			e.log.Warn("mobile: subscription %q update failed: %v", logging.Redact(sub.Name), err)
-			sub.LastError = err.Error()
+			e.mu.Lock()
+			if cur := e.findSubLocked(sub.ID); cur != nil {
+				cur.LastError = err.Error()
+			}
+			e.mu.Unlock()
 			continue
 		}
-		sub.LastError = ""
-		sub.LastUpdate = time.Now()
-		sub.Traffic = res.Traffic
 		for _, s := range res.Servers {
 			s.SubscriptionID = sub.ID
 		}
 		e.mu.Lock()
-		merged := subscriptions.Merge(e.serverList, res.Servers)
-		e.serverList = merged
-		sub.ServerCount = len(res.Servers)
+		cur := e.findSubLocked(sub.ID)
+		if cur == nil {
+			// Deleted while the fetch was in flight: applying the
+			// merge would resurrect the subscription's servers.
+			e.log.Warn("mobile: subscription %q removed during refresh; discarding fetch result", logging.Redact(sub.Name))
+			e.mu.Unlock()
+			continue
+		}
+		// Apply only fetch metadata to the CURRENT record: user
+		// edits made during the fetch (name/url/enabled) win.
+		cur.LastError = ""
+		cur.LastUpdate = time.Now()
+		cur.Traffic = res.Traffic
+		cur.ServerCount = len(res.Servers)
+		// Membership-preserving merge (Merge alone returns only the
+		// fresh servers — assigning it wholesale dropped every
+		// other subscription's and all local servers).
+		fresh := subscriptions.Merge(e.serverList, res.Servers)
+		var next []*servers.Server
+		for _, srv := range e.serverList {
+			if srv.SubscriptionID != sub.ID {
+				next = append(next, srv)
+			}
+		}
+		e.serverList = append(next, fresh...)
+		e.repairSelectionLocked()
 		e.saveServers()
 		e.mu.Unlock()
 		updated++

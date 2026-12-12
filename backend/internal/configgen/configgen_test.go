@@ -197,8 +197,8 @@ func TestGroupURLTestSelector(t *testing.T) {
 	if len(cfg.Outbounds[ut].Outbounds) != 2 || cfg.Outbounds[ut].URL == "" {
 		t.Errorf("bad urltest: %+v", cfg.Outbounds[ut])
 	}
-	if cfg.Outbounds[ut].Tolerance != 1000 {
-		t.Errorf("urltest tolerance should be 1000ms, got %d", cfg.Outbounds[ut].Tolerance)
+	if cfg.Outbounds[ut].Tolerance != 50 {
+		t.Errorf("urltest tolerance should be 50ms, got %d", cfg.Outbounds[ut].Tolerance)
 	}
 	sel, ok := byTag[ProxyTag]
 	if !ok || cfg.Outbounds[sel].Type != "selector" {
@@ -374,18 +374,35 @@ func TestSplitOnlyRoutesAppsProxyRestDirect(t *testing.T) {
 }
 
 func TestSplitEmptyAppsNoChange(t *testing.T) {
-	for _, mode := range []string{"bypass", "only"} {
-		opts := DefaultOptions()
-		opts.SplitMode = mode
-		final, rules := routeOf(t, opts)
-		if final != "proxy" {
-			t.Fatalf("mode %s with no apps must keep proxy final, got %q", mode, final)
+	// bypass with no apps is a no-op (everything proxied, as before).
+	opts := DefaultOptions()
+	opts.SplitMode = "bypass"
+	final, rules := routeOf(t, opts)
+	if final != "proxy" {
+		t.Fatalf("bypass with no apps must keep proxy final, got %q", final)
+	}
+	for _, r := range rules {
+		if _, ok := r["process_name"]; ok {
+			t.Fatalf("bypass with no apps must not emit process rules")
 		}
-		for _, r := range rules {
-			if _, ok := r["process_name"]; ok {
-				t.Fatalf("mode %s with no apps must not emit process rules", mode)
-			}
-		}
+	}
+	// only with no apps must FAIL: falling through to the global
+	// proxy final proxied everything — the opposite of "only".
+	opts = DefaultOptions()
+	opts.SplitMode = "only"
+	if _, err := Generate(mustParse(t, "vless://11111111-2222-4333-8444-555555555555@10.0.0.1:443?encryption=none#A"), opts); err == nil {
+		t.Fatal("only mode with no apps must error, not proxy everything")
+	}
+	// Unknown split/dns modes must fail loudly, not render global.
+	opts = DefaultOptions()
+	opts.SplitMode = "sideways"
+	if _, err := Generate(mustParse(t, "vless://11111111-2222-4333-8444-555555555555@10.0.0.1:443?encryption=none#A"), opts); err == nil {
+		t.Fatal("unknown split mode must error")
+	}
+	opts = DefaultOptions()
+	opts.DNSMode = "smoke-signals"
+	if _, err := Generate(mustParse(t, "vless://11111111-2222-4333-8444-555555555555@10.0.0.1:443?encryption=none#A"), opts); err == nil {
+		t.Fatal("unknown dns mode must error")
 	}
 }
 
