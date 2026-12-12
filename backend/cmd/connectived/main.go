@@ -124,6 +124,11 @@ type Daemon struct {
 	clientMu     sync.Mutex
 	hadClient    bool
 	graceTimer   *time.Timer
+
+	// instanceLock is the held flock/LockFileEx on the pidfile: the
+	// atomic single-instance guard (the pidfile+dial probe remains
+	// as the fallback for daemons started before locking existed).
+	instanceLock *os.File
 }
 
 func main() {
@@ -206,6 +211,21 @@ func run() error {
 		c.Close()
 		return fmt.Errorf("connectived already running (socket %s answers); refusing to start a second instance", sockPath)
 	}
+	// Atomic serialization for simultaneous starters: the checks
+	// above still have a window (both pass, both Remove+Listen).
+	// The flock on the pidfile closes it — exactly one starter
+	// wins; the loser refuses here instead of stealing the
+	// endpoint. A lock-infra failure falls back to the probes
+	// above rather than refusing to start at all.
+	pidPath := sockPath + ".pid"
+	if lockFile, lerr := platform.AcquireInstanceLock(pidPath); lerr == nil {
+		d.instanceLock = lockFile
+		defer lockFile.Close()
+	} else if errors.Is(lerr, platform.ErrInstanceRunning) {
+		return fmt.Errorf("connectived already running (instance lock held); refusing to start a second instance")
+	} else {
+		log.Warn("could not take instance lock (%v); falling back to pidfile/dial checks", lerr)
+	}
 	os.Remove(sockPath)
 	l, err := net.Listen("unix", sockPath)
 	if err != nil {
@@ -214,8 +234,13 @@ func run() error {
 	os.Chmod(sockPath, 0o600)
 	// A pid file next to the socket lets the UI force-stop an adopted
 	// daemon (one it did not spawn) if the graceful IPC shutdown stalls.
-	pidPath := sockPath + ".pid"
-	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+	// Written through the locked handle when we hold the lock.
+	if d.instanceLock != nil {
+		if _, werr := d.instanceLock.Seek(0, 0); werr == nil {
+			_ = d.instanceLock.Truncate(0)
+			_, _ = d.instanceLock.WriteString(strconv.Itoa(os.Getpid()))
+		}
+	} else if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		log.Warn("could not write pid file %s: %v", pidPath, err)
 	}
 	go d.ipc.Serve(l)
@@ -248,9 +273,16 @@ func run() error {
 	d.shutdownTunnel()
 	closeErr := d.ipc.Close()
 	// Remove the endpoint last so a concurrent UI connect sees a closed
-	// socket rather than a stale path that will never answer.
-	os.Remove(pidPath)
-	os.Remove(sockPath)
+	// socket rather than a stale path that will never answer — but
+	// ONLY if the pidfile still names us: a replacement daemon that
+	// already took over must not lose its endpoint to our exit path.
+	if raw, rerr := os.ReadFile(pidPath); rerr == nil &&
+		strings.TrimSpace(string(raw)) == strconv.Itoa(os.Getpid()) {
+		os.Remove(pidPath)
+		os.Remove(sockPath)
+	} else {
+		log.Warn("pidfile no longer names us; leaving endpoint for its owner")
+	}
 	return closeErr
 }
 
@@ -281,8 +313,12 @@ func liveDaemonPid(sockPath string) int {
 	if len(fields) == 0 {
 		return 0
 	}
-	base := filepath.Base(fields[0])
-	if strings.Contains(base, "connectived") {
+	base := strings.ToLower(filepath.Base(fields[0]))
+	// Exact basename only: a substring match qualified lookalikes
+	// ("malware-connectived", "connectived-evil") for the
+	// already-running refusal (and, on the UI side, SIGTERM/SIGKILL
+	// after PID reuse).
+	if base == "connectived" || base == "connectived.exe" {
 		return pid
 	}
 	return 0

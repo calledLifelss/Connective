@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,7 +11,28 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"connective/backend/internal/platform"
 )
+
+func TestAcquireInstanceLockExcludesSecondHolder(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "connectived.sock.pid")
+	first, err := platform.AcquireInstanceLock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := platform.AcquireInstanceLock(p); !errors.Is(err, platform.ErrInstanceRunning) {
+		t.Fatalf("second acquire: err=%v, want ErrInstanceRunning", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := platform.AcquireInstanceLock(p)
+	if err != nil {
+		t.Fatalf("acquire after release: %v", err)
+	}
+	second.Close()
+}
 
 // liveDaemonPid must recognise a live connectived from its pidfile
 // (so a duplicate daemon refuses WITHOUT dialing the socket — a dial
@@ -65,6 +87,14 @@ func TestLiveDaemonPid(t *testing.T) {
 	writePid(foreign.Process.Pid)
 	if got := liveDaemonPid(sock); got != 0 {
 		t.Fatalf("foreign argv0: got %d, want 0", got)
+	}
+
+	// Lookalike names containing "connectived" must NOT qualify
+	// (the old substring match accepted them after PID reuse).
+	lookalike := spawnNamed("malware-connectived")
+	writePid(lookalike.Process.Pid)
+	if got := liveDaemonPid(sock); got != 0 {
+		t.Fatalf("lookalike argv0: got %d, want 0", got)
 	}
 
 	// Live connectived-shaped process: recognised. (/proc cmdline is

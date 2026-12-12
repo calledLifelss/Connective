@@ -136,10 +136,20 @@ class BackendLauncher {
   static bool tasklistNamesConnectived(String out) {
     for (final line in out.split('\n')) {
       final t = line.trim().toLowerCase();
-      if (t.startsWith('"connectived')) return true;
+      // Exact quoted image name only: a prefix match also qualified
+      // lookalikes ("connectived-malware.exe") for termination.
+      if (t.startsWith('"connectived.exe","') ||
+          t.startsWith('"connectived","')) {
+        return true;
+      }
     }
     return false;
   }
+
+  /// Platform-dispatching daemon identity check for [pid].
+  static bool pidIsConnectived(int pid) => Platform.isWindows
+      ? _pidIsConnectivedWindows(pid)
+      : pidIsConnectivedLinux(pid);
 
   /// Windows identity check for a pid-file PID: `tasklist` must report
   /// the image as connectived.exe. Without this, PID reuse after a
@@ -169,8 +179,11 @@ class BackendLauncher {
   /// True when a path/name's basename is a connectived binary name.
   /// Pure — unit-tested.
   static bool daemonNameMatches(String pathOrName) {
-    final base = pathOrName.split('/').last.split('\\').last;
-    return base.contains('connectived');
+    final base = pathOrName.split('/').last.split('\\').last.toLowerCase();
+    // Exact basename only. The old contains() matched log files
+    // ("connectived.log") and lookalikes ("malware-connectived")
+    // left behind by PID reuse — qualifying them for SIGKILL.
+    return base == 'connectived' || base == 'connectived.exe';
   }
 
   static bool pidIsConnectivedLinux(int pid) {
@@ -291,13 +304,35 @@ class BackendLauncher {
   /// engine runs in-process behind the Kotlin VpnService layer (see
   /// AndroidBridge). Returns true immediately so the Android boot path
   /// proceeds to attach via channels.
-  Future<bool> ensure(String? explicitPath) async {
-    if (Platform.isAndroid) return true;
+  Future<bool>? _ensureInFlight;
+
+  /// Single-flight ensure: overlapping callers (boot retry loop +
+  /// manual reconnect racing) previously each ran cleanup+spawn
+  /// and competed — one cleanup could unlink the endpoint the
+  /// other's fresh daemon had just bound. All concurrent callers
+  /// now share one attempt.
+  Future<bool> ensure(String? explicitPath) {
+    if (Platform.isAndroid) return Future.value(true);
+    final inFlight = _ensureInFlight;
+    if (inFlight != null) return inFlight;
+    final f = _ensureInner(explicitPath);
+    _ensureInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_ensureInFlight, f)) _ensureInFlight = null;
+    });
+  }
+
+  Future<bool> _ensureInner(String? explicitPath) async {
     final sock = socketPath();
     if (await socketAlive(sock)) return true;
     // Stale endpoint from a crashed daemon: remove it so the fresh spawn
     // can bind, and never spawn a second daemon while one is alive.
-    await _cleanupStaleEndpoint(sock);
+    final safeToSpawn = await _cleanupStaleEndpoint(sock);
+    if (!safeToSpawn) {
+      // A live/replacement daemon owns the endpoint now (or the
+      // old one refused to die): never spawn a competitor.
+      return socketAlive(sock);
+    }
     final bin = resolveBackend(explicitPath);
     if (bin == null) return false;
     try {
@@ -320,9 +355,17 @@ class BackendLauncher {
   /// re-verified first) before the endpoint files are unlinked and a
   /// replacement is spawned — unlinking under a live daemon let the
   /// old process's exit cleanup delete the NEW daemon's endpoint.
-  Future<void> _cleanupStaleEndpoint(String sock) async {
+  /// Returns true when the endpoint files are clear for a fresh
+  /// spawn. False means a live daemon still owns (or has just
+  /// reclaimed) the endpoint: unlinking then would delete the NEW
+  /// daemon's socket/pid from under it — the race behind "stale
+  /// cleanup deletes socket/pid while daemon alive".
+  Future<bool> _cleanupStaleEndpoint(String sock) async {
     int? pid;
+    String? pidContentAtStart;
     try {
+      final pf = File(pidPath());
+      if (pf.existsSync()) pidContentAtStart = pf.readAsStringSync();
       pid = _readDaemonPid();
     } catch (_) {}
     if (pid != null) {
@@ -334,7 +377,7 @@ class BackendLauncher {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         alive = pidAlive(pid);
       }
-      if (alive && pidIsConnectivedLinux(pid)) {
+      if (alive && pidIsConnectived(pid)) {
         try {
           Process.killPid(pid, ProcessSignal.sigkill);
         } catch (_) {}
@@ -343,7 +386,22 @@ class BackendLauncher {
           alive = pidAlive(pid);
         }
       }
+      if (alive) {
+        // Still running after SIGTERM+SIGKILL waits: its exit
+        // cleanup (or a replacement it attracts) must not race
+        // our unlink. Leave the endpoint alone.
+        return false;
+      }
     }
+    // Re-verify ownership immediately before unlinking: if the
+    // socket answers again or the pidfile content changed, a
+    // replacement daemon claimed the endpoint during cleanup.
+    if (await socketAlive(sock)) return false;
+    try {
+      final pf = File(pidPath());
+      final now = pf.existsSync() ? pf.readAsStringSync() : null;
+      if (now != pidContentAtStart) return false;
+    } catch (_) {}
     try {
       final s = File(sock);
       if (s.existsSync()) s.deleteSync();
@@ -352,6 +410,7 @@ class BackendLauncher {
       final p = File(pidPath());
       if (p.existsSync()) p.deleteSync();
     } catch (_) {}
+    return true;
   }
 
   /// Stop a daemon WE started (never touch foreign ones).
@@ -390,7 +449,7 @@ class BackendLauncher {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       alive = pidAlive(pid);
     }
-    if (alive && pidIsConnectivedLinux(pid)) {
+    if (alive && pidIsConnectived(pid)) {
       try {
         Process.killPid(pid, ProcessSignal.sigkill);
       } catch (_) {

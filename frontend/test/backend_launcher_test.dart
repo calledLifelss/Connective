@@ -17,6 +17,10 @@ void main() {
       const out = '"notepad.exe","1234","Console","1","8,000 K"\r\n';
       expect(BackendLauncher.tasklistNamesConnectived(out), isFalse);
     });
+    test('lookalike image names do not match', () {
+      const out = '"connectived-malware.exe","42","Console","1","8,000 K"';
+      expect(BackendLauncher.tasklistNamesConnectived(out), isFalse);
+    });
 
     test('localized no-tasks output does not match', () {
       // DE/FR-style info lines: no quoted connectived row.
@@ -37,9 +41,13 @@ void main() {
     test('rejects argv mentions that are not the binary itself', () {
       // PID-reuse shapes that the old substring check accepted:
       expect(BackendLauncher.daemonNameMatches('/usr/bin/vim'), isFalse);
-      expect(BackendLauncher.daemonNameMatches('/tmp/connectived.log'), isTrue,
-          reason: 'basename is what matches; cmdline argv0 of an '
-              'editor is the editor path, never the log file');
+      // Exact basename only: log files and lookalike names that
+      // merely CONTAIN "connectived" must not qualify for SIGKILL.
+      expect(BackendLauncher.daemonNameMatches('/tmp/connectived.log'),
+          isFalse);
+      expect(BackendLauncher.daemonNameMatches('/tmp/malware-connectived'),
+          isFalse);
+      expect(BackendLauncher.daemonNameMatches('connectived-evil'), isFalse);
       expect(BackendLauncher.daemonNameMatches(''), isFalse);
     });
   });
